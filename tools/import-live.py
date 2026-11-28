@@ -7,7 +7,8 @@
 `csv` runs tools/import-forever-ah-csv-pg.py, `saves` runs
 tools/import-savedvariables-pg.py and `map-house` runs
 tools/map-forever-house-pg.py (publish a verified Forever auction house), `journalator` runs
-tools/import-journalator-pg.py (Journalator/TSM/Auctionator ledgers), `dungeon-runs` runs
+tools/import-journalator-pg.py (Journalator/TSM/Auctionator ledgers), `auctionator` runs
+tools/import-auctionator-prices-pg.py (players' Auctionator price databases), `dungeon-runs` runs
 tools/import-dungeon-runs-pg.py (boss kills and drops from Dungeon Journal run logs), `forever-dungeons` runs
 tools/build-forever-dungeons.py (the dungeon/boss/loot/quest tables from the Dungeon Journal add-on), `dungeon-guides`
 runs tools/import-dungeon-guides-pg.py (Forever Journal overviews and artwork), `combatlog` runs
@@ -62,6 +63,7 @@ IMPORTERS = {"csv": REPO / "tools" / "import-forever-ah-csv-pg.py",
              "saves": REPO / "tools" / "import-savedvariables-pg.py",
              "map-house": REPO / "tools" / "map-forever-house-pg.py",
              "journalator": REPO / "tools" / "import-journalator-pg.py",
+             "auctionator": REPO / "tools" / "import-auctionator-prices-pg.py",
              "dungeon-runs": REPO / "tools" / "import-dungeon-runs-pg.py",
              "forever-dungeons": REPO / "tools" / "build-forever-dungeons.py",
              "dungeon-guides": REPO / "tools" / "import-dungeon-guides-pg.py",
