@@ -30,16 +30,23 @@ $bannerSets = [
   // Entries starting with / are image URLs, drawn cropped like an art URL.
   'deadmines' => ['deadmines-1', 'deadmines-2', 'deadmines-3', 'deadmines-4', '/wow2008/dungeons/the-deadmines-card.webp'],
 ];
-$randomBanner = in_array($art, $fixedBanners, true) ? $art
-  : (isset($bannerSets[$art]) ? $bannerSets[$art][random_int(0, count($bannerSets[$art]) - 1)]
-  : (in_array($art, $paintedBanners, true) ? $paintedBanners[random_int(0, count($paintedBanners) - 1)] : null));
+$rotation = in_array($art, $fixedBanners, true) ? [$art]
+  : ($bannerSets[$art] ?? (in_array($art, $paintedBanners, true) ? $paintedBanners : []));
+$randomBanner = $rotation ? $rotation[random_int(0, count($rotation) - 1)] : null;
 if ($randomBanner !== null && str_starts_with($randomBanner, '/')) { $art = $randomBanner; $randomBanner = null; }
+// Pages are cached, so the browser picks again on each visit: [url, drawn cropped like an art URL].
+$choices = count($rotation) > 1 ? array_map(fn($b) => str_starts_with($b, '/') ? [$b, 1] : [asset("banner-{$b}.webp"), 0], $rotation) : null;
 ?>
 <div class="census-banner<?= !empty($intro) ? ' has-intro' : '' ?>">
 <?php if (str_starts_with($art, '/')): ?>
-<img class="banner-art banner-art-wide" src="<?= e($art) ?>" alt="" width="880" height="150">
+<img class="banner-art banner-art-wide" src="<?= e($art) ?>" alt="" width="880" height="150"<?= $choices ? ' data-banners="' . e(json_encode($choices, JSON_UNESCAPED_SLASHES)) . '"' : '' ?>>
 <?php elseif ($randomBanner !== null): ?>
-<img class="banner-art" src="<?= e(asset("banner-{$randomBanner}.webp")) ?>" alt="" width="880" height="150">
+<img class="banner-art" src="<?= e(asset("banner-{$randomBanner}.webp")) ?>" alt="" width="880" height="150"<?= $choices ? ' data-banners="' . e(json_encode($choices, JSON_UNESCAPED_SLASHES)) . '"' : '' ?>>
+<?php endif; ?>
+<?php if ($choices): ?>
+<script>(function(i){try{var l=JSON.parse(i.getAttribute('data-banners')),c=l[Math.floor(Math.random()*l.length)];if(i.getAttribute('src')!==c[0]){i.src=c[0];i.classList.toggle('banner-art-wide',!!c[1]);}}catch(x){}})(document.currentScript.previousElementSibling);</script>
+<?php endif; ?>
+<?php if (str_starts_with($art, '/') || $randomBanner !== null): ?>
 <?php elseif ($art === 'none'): ?>
 <?php else: ?>
 <?= render("art/banners/{$art}.php") ?>
