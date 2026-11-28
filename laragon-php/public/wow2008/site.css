@@ -273,7 +273,7 @@
 .sb-count{line-height:20px;white-space:nowrap}
 .sb-check-field{font-weight:normal!important}
 .sb-check-field input{width:32px}
-.sb input.post{box-sizing:border-box;height:20px;padding:1px 3px;border:1px solid #5a3a14;background:#fffdf6;color:#1a0e02;font:11px Verdana, sans-serif}
+.sb input.post{box-sizing:border-box;height:20px;margin:0;padding:1px 3px;border:1px solid #5a3a14;background:#fffdf6;color:#1a0e02;font:11px Verdana, sans-serif}
 .sb input.post:focus{background:#fff;border-color:#a03a00;outline:0}
 .sb .mainoption{height:20px;padding:0 10px;border:1px solid #3a2208;background:linear-gradient(#fff3cf,#d8bc80);color:#3a1a00;font:bold 11px Verdana, sans-serif;cursor:pointer}
 .sb .mainoption:hover{background:linear-gradient(#fff9e6,#e6cd94)}
@@ -283,9 +283,6 @@
 .shoutbox-ok,.shoutbox-error{margin:0 0 5px;padding:3px 6px;border:1px solid;font-weight:bold}
 .shoutbox-ok{border-color:#4f7a2a;background:#e4f0cc;color:#2c5410}
 .shoutbox-error{border-color:#a03a20;background:#f9dcd2;color:#8a1a00}
-/* The /shoutbox/ page centres its shouts, form and notes; the home page's mini shoutbox stays left-aligned. */
-.main.shoutbox .sb-log,.main.shoutbox .sb-post-cell,.main.shoutbox .catBottom{text-align:center}
-.main.shoutbox .sb-form{justify-content:center}
 
 /* ===== Guild list links and guild roster pages ===== */
 a.gname{text-decoration:none}
