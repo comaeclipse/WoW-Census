@@ -260,6 +260,7 @@ function bestiary_sections(array $m, bool $withLoot = true): string {
   $out .= '<section class="dg-boss"><h3>Attacks</h3>' . ($atk !== '' ?
     bestiary_attack_table('Ability', $atk) :
     '<p class="hint">No attacks on players logged yet.</p>') . '</section>';
+  $out .= forever_mob_mechanics_html($m);
 
   if ($withLoot) {
     $windows = 0;

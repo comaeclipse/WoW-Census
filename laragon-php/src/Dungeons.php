@@ -302,6 +302,35 @@ function forever_dungeon_spell_notes(array $x): array {
   return [$tags, $notes];
 }
 
+/** One mob's spells as list items with what they did to players; '' when the logs say nothing about them. */
+function forever_mob_mechanics_items(array $m, array $mech): string {
+  // Keyed by name: one spell can have several ids (ranks, versions); the first with something to say wins.
+  $spells = [];
+  foreach ($m['ids'] as $id) foreach ($mech[$id] ?? [] as $sp => $x) {
+    if ($x['ability'] === 'Dazed' || isset($spells[$x['ability']])) continue;  // every melee mob dazes from behind
+    [$tags, $notes] = forever_dungeon_spell_notes($x);
+    if ($notes) $spells[$x['ability']] = [$sp, $tags, $notes];
+  }
+  foreach ($m['abilities'] as $a) if ($a[0] !== 0 && !isset($spells[$a[1]]) && $a[3] > 0 && $a[1] !== 'Dazed')
+    $spells[$a[1]] = [$a[0], [], [js_locale($a[3]) . ' cast' . ($a[3] === 1 ? '' : 's') . ' logged']];
+  $rows = '';
+  foreach ($spells as $name => [$sp, $tags, $notes])
+    $rows .= '<li><span class="sp">' . bestiary_spell_link((int)$sp, $name) . '</span>' .
+      implode('', array_map(fn($t) => '<span class="dg-mtag">' . esc($t) . '</span>', $tags)) .
+      '<span class="nt">' . esc(ucfirst(implode('; ', $notes))) . '</span></li>';
+  return $rows;
+}
+
+const FOREVER_MECHANICS_HINT = 'Debuff times are how long a debuff stayed on a player; "players per cast" counts players hit within the same instant. Interrupts are the ones players landed in these logs.';
+
+/** "What it does" on a mob's own page: the same spell notes as the dungeon page's card for it. */
+function forever_mob_mechanics_html(array $m): string {
+  $rows = forever_mob_mechanics_items($m, forever_dungeon_mechanics($m['ids']));
+  if ($rows === '') return '';
+  return '<section class="dg-boss dg-mech"><h3>What it does <small>measured from players\' combat logs</small></h3>' .
+    '<div class="dg-mech-mob dg-mech-solo"><ul>' . $rows . '</ul></div><p class="hint">' . FOREVER_MECHANICS_HINT . '</p></section>';
+}
+
 /** "What the mobs do": each measured mob's spells with what they did to players, trash first. */
 function forever_dungeon_mechanics_html(string $dungeon): string {
   $mobs = forever_dungeon_mobs($dungeon);
@@ -309,28 +338,15 @@ function forever_dungeon_mechanics_html(string $dungeon): string {
   $mech = forever_dungeon_mechanics(array_merge(...array_map(fn($m) => $m['ids'], array_values($mobs))));
   $cards = '';
   foreach ($mobs as $slug => $m) {
-    // Keyed by name: one spell can have several ids (ranks, versions); the first with something to say wins.
-    $spells = [];
-    foreach ($m['ids'] as $id) foreach ($mech[$id] ?? [] as $sp => $x) {
-      if ($x['ability'] === 'Dazed' || isset($spells[$x['ability']])) continue;  // every melee mob dazes from behind
-      [$tags, $notes] = forever_dungeon_spell_notes($x);
-      if ($notes) $spells[$x['ability']] = [$sp, $tags, $notes];
-    }
-    foreach ($m['abilities'] as $a) if ($a[0] !== 0 && !isset($spells[$a[1]]) && $a[3] > 0 && $a[1] !== 'Dazed')
-      $spells[$a[1]] = [$a[0], [], [js_locale($a[3]) . ' cast' . ($a[3] === 1 ? '' : 's') . ' logged']];
-    if (!$spells) continue;
-    $rows = '';
-    foreach ($spells as $name => [$sp, $tags, $notes])
-      $rows .= '<li><span class="sp">' . bestiary_spell_link((int)$sp, $name) . '</span>' .
-        implode('', array_map(fn($t) => '<span class="dg-mtag">' . esc($t) . '</span>', $tags)) .
-        '<span class="nt">' . esc(ucfirst(implode('; ', $notes))) . '</span></li>';
+    $rows = forever_mob_mechanics_items($m, $mech);
+    if ($rows === '') continue;
     $cards .= '<div class="dg-mech-mob"><h4><a href="' . esc(forever_npc_path($slug)) . '">' . esc($m['name']) . '</a>' .
       ($m['boss'] ? ' <span class="dg-rare">BOSS</span>' : '') . ' <small>Lv ' . esc(bestiary_levels($m)) . '</small></h4><ul>' . $rows . '</ul></div>';
   }
   if ($cards === '') return '';
   return '<section class="dg-boss dg-mech"><h3>What the mobs do <small>measured from players\' combat logs</small></h3>' .
     '<div class="dg-mech-grid">' . $cards . '</div>' .
-    '<p class="hint">Debuff times are how long a debuff stayed on a player; "players per cast" counts players hit within the same instant. Interrupts are the ones players landed in these logs.</p></section>';
+    '<p class="hint">' . FOREVER_MECHANICS_HINT . '</p></section>';
 }
 
 function forever_dungeon_mobs_html(string $dungeon): string {
@@ -437,10 +453,10 @@ const DUNGEON_STYLE = <<<'CSS'
 .dg-list th,.dg-list td{padding:6px 8px;border-bottom:1px solid rgba(255,255,255,.08);text-align:left;vertical-align:middle}
 .dg-list td.r,.dg-list th.r{text-align:right}
 .dg-name{display:flex;align-items:center;gap:8px}
-.dg-name img{width:24px;height:24px;border:1px solid rgba(0,0,0,.6);flex:none}
+.dg-name img{width:24px;height:24px;flex:none}
 .dg-new{display:inline-block;font-size:10px;font-weight:bold;letter-spacing:.05em;padding:1px 5px;border-radius:3px;background:#2a64c0;color:#fff;vertical-align:middle;margin-left:6px}
 .dg-head{display:flex;gap:14px;align-items:flex-start;margin-bottom:10px}
-.dg-head img{width:56px;height:56px;border:1px solid rgba(0,0,0,.6);flex:none}
+.dg-head img{width:56px;height:56px;flex:none}
 .dg-npc-heading{align-items:center}
 .dg-npc-heading .iname{margin:0}
 .dg-meta{margin:2px 0;opacity:.85}
@@ -454,7 +470,7 @@ const DUNGEON_STYLE = <<<'CSS'
 .dg-loot td.o{text-align:right;font-size:12px;opacity:.85;white-space:nowrap}
 .dg-loot tr.dg-extra td.s{font-style:italic;opacity:.85}
 .dg-it{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
-.dg-it img{width:18px;height:18px;border:1px solid rgba(0,0,0,.6)}
+.dg-it img{width:18px;height:18px}
 .dg-it.q0{color:#9d9d9d}.dg-it.q1{color:#fff}.dg-it.q2{color:#1eff00}.dg-it.q3{color:#3d8bff}.dg-it.q4{color:#b579ff}.dg-it.q5{color:#ff8c32}
 .dg-credit{font-size:12px;opacity:.75;margin-top:14px}
 .dg-pick{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px;font-size:12px}
@@ -558,7 +574,7 @@ const DUNGEON_STYLE = <<<'CSS'
 .dg-desc{margin:0 0 6px}
 .dg-loot2 td{padding:5px 4px}
 .dg-big{display:flex;align-items:center;gap:8px;text-decoration:none}
-.dg-big img{width:30px;height:30px;border:1px solid rgba(0,0,0,.7);border-radius:3px;flex:none}
+.dg-big img{width:30px;height:30px;flex:none}
 .dg-big b{display:block}
 .dg-big small{display:block;font-size:10.5px;opacity:.75;color:#ccc}
 .dg-big:hover b{text-decoration:underline}
@@ -570,7 +586,7 @@ const DUNGEON_STYLE = <<<'CSS'
 .dg-recipes{margin-top:8px;border:1px dashed rgba(255,255,255,.25)}
 .dg-recipes summary{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:7px 9px;cursor:pointer;list-style:none;font-size:12px}
 .dg-recipes summary::-webkit-details-marker{display:none}
-.dg-recipes summary img{width:22px;height:22px;border:1px solid rgba(0,0,0,.7);border-radius:3px}
+.dg-recipes summary img{width:22px;height:22px}
 .dg-pchip{font-size:10.5px;padding:1px 6px;border-radius:8px;border:1px solid rgba(255,255,255,.25);opacity:.85}
 .dg-more{margin-left:auto;font-size:11px;opacity:.7}
 .dg-more:after{content:" \25BE"}
@@ -591,7 +607,7 @@ const DUNGEON_STYLE = <<<'CSS'
 .dg-q summary:hover .qn{text-decoration:underline}
 .dg-q .ql{font-size:10.5px;opacity:.75}
 .dg-q .rw{flex-basis:100%;display:flex;align-items:center;gap:3px;padding-left:16px}
-.dg-q .rw img{width:20px;height:20px;border:1px solid rgba(0,0,0,.7);border-radius:2px}
+.dg-q .rw img{width:18px;height:18px}
 .dg-fac{width:9px;height:9px;border-radius:50%;flex:none;background:#8a7a5a}
 .dg-fac.horde{background:#b3261c}.dg-fac.alliance{background:#2a5fbf}
 .dg-btag{margin-left:4px;font-size:10px;padding:1px 5px;border-radius:2px;background:#7a1e10;color:#fff}
@@ -619,6 +635,8 @@ const DUNGEON_STYLE = <<<'CSS'
 .dg-mech-mob li{margin:4px 0;font-size:11.5px;line-height:1.4}
 .dg-mech-mob .sp{font-weight:bold;margin-right:4px}
 .dg-mech-mob .nt{display:block;opacity:.85}
+.dg-mech-solo{columns:2 300px;column-gap:18px}
+.dg-mech-solo li{break-inside:avoid}
 .dg-mtag{display:inline-block;margin-right:3px;padding:0 5px;font-size:9.5px;border-radius:2px;background:#5a2a10;color:#ffd75a;text-transform:uppercase;letter-spacing:.03em}
 @media (max-width:640px){.dg-mech-grid{grid-template-columns:minmax(0,1fr)}}
 .w8-framed .dg-mech-mob{border-color:#c9a86a;background:rgba(243,226,184,.5)}
@@ -626,13 +644,13 @@ const DUNGEON_STYLE = <<<'CSS'
 .w8-framed .dg-mtag{background:#7a1e10;color:#fff}
 .dg-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}
 .dg-tile{display:flex;align-items:center;gap:8px;padding:6px;border:1px solid rgba(255,255,255,.15);text-decoration:none}
-.dg-tile img{width:36px;height:36px;border:1px solid rgba(0,0,0,.7);border-radius:3px;flex:none}
+.dg-tile img{width:36px;height:36px;flex:none}
 .dg-tile b{display:block;font-size:11.5px}
 .dg-tile small{display:block;font-size:10.5px;opacity:.75;color:#ccc}
 .dg-tile:hover b,.dg-chip:hover{text-decoration:underline}
 .dg-chips{display:flex;flex-wrap:wrap;gap:6px}
 .dg-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 7px 3px 3px;font-size:11.5px;font-weight:bold;border:1px solid rgba(255,255,255,.15);text-decoration:none}
-.dg-chip img{width:22px;height:22px;border:1px solid rgba(0,0,0,.7);border-radius:2px}
+.dg-chip img{width:22px;height:22px}
 .dg-tile.q2,.dg-chip.q2{color:#1eff00}.dg-tile.q3,.dg-chip.q3{color:#3d8bff}.dg-tile.q4,.dg-chip.q4{color:#b579ff}.dg-tile.q1,.dg-chip.q1{color:#fff}.dg-tile.q0,.dg-chip.q0{color:#9d9d9d}
 @media (max-width:760px){.dg-main{grid-template-columns:minmax(0,1fr)}.dg-recipes ul{columns:1}.dg-loot2 td.o{width:96px}}
 .w8-framed .dg-facts2{background:#ead4a2;border-color:#c9a86a}
