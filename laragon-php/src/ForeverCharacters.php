@@ -154,71 +154,70 @@ function forever_armory_item(int $id): ?array {
 }
 
 /**
- * Who wears each item on the Armory characters' newest snapshots, built in one pass and cached in APCu until a new
- * profile is fetched: '_chars' => n, '_class' => [faction => [class_id => n]], and per item id
- * [characters, classes, races, factions, regions, levels, item levels, slots, paired item ids (rings and trinkets)].
+ * Armory characters with stored equipment per faction and class (tools/forever-armory-equipment-pg.sql):
+ * ['chars' => n, 'class' => [faction => [class_id => n]]], the pool an item's wearers are compared with.
  */
-function forever_armory_wear_index(): array {
-  static $index = null;
-  if ($index !== null) return $index;
+function forever_armory_wear_pool(): array {
+  static $pool = null;
+  if ($pool !== null) return $pool;
   try {
-    $ver = (string)(Db::uncached('SELECT max(fetched_at) v FROM forever_armory_profiles')[0]['v'] ?? '');
+    $rows = Db::all('SELECT p.faction, p.class_id, count(*) AS n FROM forever_armory_equipment_chars c
+      JOIN forever_armory_profiles p USING (region, character_id)
+      WHERE EXISTS (SELECT 1 FROM forever_armory_equipped e WHERE e.region = c.region AND e.character_id = c.character_id) GROUP BY 1, 2');
   } catch (PDOException $e) {
-    if ($e->getCode() === '42P01') return $index = [];
+    if ($e->getCode() === '42P01') return $pool = ['chars' => 0, 'class' => []];
     throw $e;
   }
-  $key = 'ml:forever-armory-wear:' . $ver;
-  $apcu = getenv('ML_APCU_CACHE') === '1' && function_exists('apcu_enabled') && apcu_enabled();
-  if ($apcu) { $hit = apcu_fetch($key, $ok); if ($ok) return $index = $hit; }
-  $rows = Db::uncached("WITH latest AS (SELECT DISTINCT ON (region, character_id) region, character_id, equipment_json
-        FROM forever_armory_snapshots WHERE equipment_json IS NOT NULL ORDER BY region, character_id, snapshot_at DESC)
-      SELECT l.region, l.character_id ch, p.class_id, p.race_name, p.faction, p.level, p.equipped_item_level ilvl,
-        (e->'item'->>'id')::int item, e->'slot'->>'type' slot
-      FROM latest l JOIN forever_armory_profiles p USING (region, character_id)
-      CROSS JOIN LATERAL jsonb_array_elements(l.equipment_json->'equipped_items') e
-      ORDER BY l.region, l.character_id");
-  $index = ['_chars' => 0, '_class' => []];
-  $pairOf = ['FINGER_1' => 'FINGER_2', 'FINGER_2' => 'FINGER_1', 'TRINKET_1' => 'TRINKET_2', 'TRINKET_2' => 'TRINKET_1'];
-  $flush = function (array $ch) use (&$index, $pairOf) {
-    if (!$ch) return;
-    $p = $ch['p'];
-    $index['_chars']++;
-    $index['_class'][$p['faction']][(int)$p['class_id']] = ($index['_class'][$p['faction']][(int)$p['class_id']] ?? 0) + 1;
-    $seen = [];
-    foreach ($ch['slots'] as $slot => $item) {
-      $e = &$index[$item];
-      $e ??= [0, [], [], [], [], [], [], [], []];
-      $e[7][$slot] = ($e[7][$slot] ?? 0) + 1;
-      if (isset($pairOf[$slot]) && ($other = $ch['slots'][$pairOf[$slot]] ?? null) !== null && $other !== $item) $e[8][$other] = ($e[8][$other] ?? 0) + 1;
-      if (isset($seen[$item])) { unset($e); continue; }
-      $seen[$item] = true;
-      $e[0]++;
-      foreach ([1 => (int)$p['class_id'], 2 => $p['race_name'], 3 => $p['faction'], 4 => $p['region'], 5 => (int)$p['level'], 6 => $p['ilvl'] === null ? null : (int)$p['ilvl']] as $k => $v)
-        if ($v !== null && $v !== '') $e[$k][$v] = ($e[$k][$v] ?? 0) + 1;
-      unset($e);
-    }
-  };
-  $cur = null; $ch = [];
+  $pool = ['chars' => 0, 'class' => []];
   foreach ($rows as $r) {
-    $id = $r['region'] . ':' . $r['ch'];
-    if ($id !== $cur) { $flush($ch); $cur = $id; $ch = ['p' => $r, 'slots' => []]; }
-    if ($r['item']) $ch['slots'][$r['slot']] = (int)$r['item'];
+    $pool['chars'] += (int)$r['n'];
+    $pool['class'][$r['faction']][(int)$r['class_id']] = (int)$r['n'];
   }
-  $flush($ch);
-  if ($apcu) apcu_store($key, $index, 24 * 3600);
-  return $index;
+  return $pool;
 }
 
-/** One item's Armory wearers for its page (forever_armory_wear_index()), or null when no Armory character wears it. */
+/**
+ * Who wears one item on the Armory characters' newest equipment, or null: [characters, classes, races, factions,
+ * regions, levels, item levels, slots, paired item ids (rings and trinkets)], each a value => count map.
+ */
+function forever_armory_wear(int $id): ?array {
+  try {
+    $rows = Db::all('SELECT e.region, e.character_id, e.slot, p.class_id, p.race_name, p.faction, p.level, p.equipped_item_level AS ilvl
+      FROM forever_armory_equipped e JOIN forever_armory_profiles p USING (region, character_id) WHERE e.item_id = ?', [$id]);
+  } catch (PDOException $e) {
+    if ($e->getCode() === '42P01') return null;
+    throw $e;
+  }
+  if (!$rows) return null;
+  $e = [0, [], [], [], [], [], [], [], []];
+  $seen = [];
+  foreach ($rows as $r) {
+    $e[7][$r['slot']] = ($e[7][$r['slot']] ?? 0) + 1;
+    $ch = $r['region'] . ':' . $r['character_id'];
+    if (isset($seen[$ch])) continue;
+    $seen[$ch] = true;
+    $e[0]++;
+    foreach ([1 => (int)$r['class_id'], 2 => $r['race_name'], 3 => $r['faction'], 4 => $r['region'], 5 => (int)$r['level'], 6 => $r['ilvl'] === null ? null : (int)$r['ilvl']] as $k => $v)
+      if ($v !== null && $v !== '') $e[$k][$v] = ($e[$k][$v] ?? 0) + 1;
+  }
+  // The other ring or trinket worn beside it.
+  foreach (Db::all("SELECT o.item_id, count(*) AS n FROM forever_armory_equipped e
+      JOIN forever_armory_equipped o ON o.region = e.region AND o.character_id = e.character_id AND o.item_id <> e.item_id
+        AND o.slot = CASE e.slot WHEN 'FINGER_1' THEN 'FINGER_2' WHEN 'FINGER_2' THEN 'FINGER_1' WHEN 'TRINKET_1' THEN 'TRINKET_2' WHEN 'TRINKET_2' THEN 'TRINKET_1' END
+      WHERE e.item_id = ? GROUP BY 1", [$id]) as $r) $e[8][(int)$r['item_id']] = (int)$r['n'];
+  return $e;
+}
+
+/** One item's Armory wearers for its page (forever_armory_wear()), or null when no Armory character wears it. */
 function forever_armory_wearers(int $id, ?int $itemLevel): ?array {
-  $index = forever_armory_wear_index();
-  $e = $index[$id] ?? null;
+  $e = forever_armory_wear($id);
   if ($e === null) return null;
+  $wearPool = forever_armory_wear_pool();
   [$n, $classes, $races, $factions, $regions, $levels, $ilvls, $slots, $pairs] = $e;
   arsort($classes); arsort($races); arsort($factions); arsort($regions); arsort($levels); arsort($pairs);
   // "Of class" compares with every Armory character of that class in the factions that wear it.
   $pool = [];
-  foreach (array_keys($factions) as $f) foreach ($index['_class'][$f] ?? [] as $cid => $c) $pool[$cid] = ($pool[$cid] ?? 0) + $c;
+  foreach (array_keys($factions) as $f) foreach ($wearPool['class'][$f] ?? [] as $cid => $c) $pool[$cid] = ($pool[$cid] ?? 0) + $c;
   $classRows = [];
   foreach ($classes as $cid => $c) {
     $cf = FOREVER_CLASS_FILES[$cid] ?? null;
@@ -248,8 +247,8 @@ function forever_armory_wearers(int $id, ?int $itemLevel): ?array {
   }
   $regionNames = ['eu' => 'Europe', 'us' => 'Americas', 'kr' => 'Korea', 'tw' => 'Taiwan'];
   $poolChars = 0;
-  foreach (array_keys($factions) as $f) $poolChars += array_sum($index['_class'][$f] ?? []);
-  return ['players' => $n, 'chars' => $index['_chars'], 'pool' => $poolChars, 'classes' => $classRows, 'top' => $top,
+  foreach (array_keys($factions) as $f) $poolChars += array_sum($wearPool['class'][$f] ?? []);
+  return ['players' => $n, 'chars' => $wearPool['chars'], 'pool' => $poolChars, 'classes' => $classRows, 'top' => $top,
     'races' => array_map(null, array_keys($races), array_values($races)), 'factions' => $factions,
     'regions' => array_map(fn($r, $c) => [$regionNames[$r] ?? strtoupper((string)$r), $c], array_keys($regions), array_values($regions)),
     'levels' => array_slice($levels, 0, 3, true), 'hist' => $hist,

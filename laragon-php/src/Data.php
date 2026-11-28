@@ -659,26 +659,49 @@ function armory_gear(array $items): array {
   return $gear;
 }
 
-/** Newest stored Forever Armory equipment per character, keyed "region:character_id" (compacted in PostgreSQL). */
-function forever_armory_gear(): array {
-  try {
-    $rows = Db::all("SELECT DISTINCT ON (region,character_id) region,character_id,
-        (SELECT jsonb_agg(jsonb_build_object('item', jsonb_build_object('id', i->'item'->'id'), 'name', i->'name',
-           'slot', jsonb_build_object('type', i->'slot'->'type'), 'quality', jsonb_build_object('type', i->'quality'->'type'),
-           'enchantments', jsonb_typeof(i->'enchantments') = 'array' AND jsonb_array_length(i->'enchantments') > 0))
-         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(equipment_json->'equipped_items') = 'array'
-           THEN equipment_json->'equipped_items' ELSE '[]'::jsonb END) i) items
-      FROM forever_armory_snapshots WHERE equipment_json IS NOT NULL
-      ORDER BY region,character_id,snapshot_at DESC");
-  } catch (PDOException $e) {
-    if (in_array($e->getCode(), ['42P01', '42703'], true)) return [];
-    throw $e;
-  }
+/**
+ * Newest stored Forever Armory equipment of the characters that logged in at or after $since (every character
+ * when null), keyed "region:character_id", read a page of characters at a time from the typed rows
+ * (tools/forever-armory-equipment-pg.sql): the raw equipment JSON must never be loaded here.
+ */
+function forever_armory_gear(?string $since = null): array {
   $out = []; $shared = [];
-  foreach ($rows as $r) {
-    $gear = armory_gear(json_decode($r['items'] ?: '[]', true) ?: []);
-    foreach ($gear as $i => $g) $gear[$i] = $shared[serialize($g)] ??= $g;
-    $out[$r['region'] . ':' . $r['character_id']] = $gear;
+  $afterRegion = ''; $afterId = -1;
+  $cut = $since === null ? '' : ' AND p.last_login_at >= ?';
+  while (true) {
+    try {
+      $chars = Db::uncached("SELECT c.region, c.character_id FROM forever_armory_equipment_chars c
+        JOIN forever_armory_profiles p USING (region, character_id)
+        WHERE (c.region, c.character_id) > (?, ?)$cut ORDER BY c.region, c.character_id LIMIT 2000",
+        array_merge([$afterRegion, $afterId], $since === null ? [] : [$since]));
+    } catch (PDOException $e) {
+      if (in_array($e->getCode(), ['42P01', '42703'], true)) return [];
+      throw $e;
+    }
+    if (!$chars) break;
+    $last = $chars[count($chars) - 1];
+    $afterRegion = (string)$last['region']; $afterId = (int)$last['character_id'];
+    $rows = Db::uncached("SELECT e.region, e.character_id, e.slot, e.item_id, e.name, e.quality, e.enchanted
+      FROM forever_armory_equipped e WHERE (e.region, e.character_id) >= (?, ?) AND (e.region, e.character_id) <= (?, ?)
+        AND EXISTS (SELECT 1 FROM forever_armory_profiles p WHERE p.region = e.region AND p.character_id = e.character_id$cut)
+      ORDER BY e.region, e.character_id", array_merge([(string)$chars[0]['region'], (int)$chars[0]['character_id'], $afterRegion, $afterId],
+        $since === null ? [] : [$since]));
+    unset($chars);
+    $items = []; $cur = null;
+    $flush = function () use (&$out, &$shared, &$items, &$cur): void {
+      if ($cur === null) return;
+      $gear = armory_gear($items);
+      foreach ($gear as $i => $g) $gear[$i] = $shared[serialize($g)] ??= $g;
+      $out[$cur] = $gear;
+    };
+    foreach ($rows as $r) {
+      $id = $r['region'] . ':' . $r['character_id'];
+      if ($id !== $cur) { $flush(); $cur = $id; $items = []; }
+      $items[] = ['item' => ['id' => (int)$r['item_id']], 'name' => $r['name'], 'slot' => ['type' => $r['slot']],
+        'quality' => ['type' => $r['quality']], 'enchantments' => $r['enchanted'] === true || $r['enchanted'] === 't'];
+    }
+    $flush();
+    unset($rows);
   }
   return $out;
 }
@@ -688,15 +711,21 @@ function forever_armory_talent_records(): array {
   static $records = null;
   if ($records !== null) return $records;
   try {
-    $rows = Db::all("SELECT b.region,b.character_id,b.full_name,b.ruleset_name,b.class_name,b.level,b.last_login_at,b.fetched_at,
+    // The newest ARMORY_AGGREGATE_LIMIT logins, as for the other editions' Armory characters: every record is
+    // held in the 512 MB web worker, and the Forever Armory passed 80,000 characters.
+    $cut = Db::uncached('SELECT last_login_at FROM forever_armory_profiles
+      ORDER BY last_login_at DESC NULLS LAST OFFSET ' . (ARMORY_AGGREGATE_LIMIT - 1) . ' LIMIT 1');
+    $since = $cut ? $cut[0]['last_login_at'] : null;
+    $cutSql = !$cut ? '' : ($since === null ? ' WHERE p.last_login_at IS NOT NULL' : ' WHERE p.last_login_at >= ?');
+    $rows = Db::uncached("SELECT b.region,b.character_id,b.full_name,b.ruleset_name,b.class_name,b.level,b.last_login_at,b.fetched_at,
         b.group_index,b.specialization_index,b.is_active,b.talents,p.race_name,p.faction,p.guild_name
-      FROM forever_armory_current_builds b JOIN forever_armory_profiles p USING(region,character_id)
-      ORDER BY b.region,b.character_id,b.is_active DESC,b.group_index,b.specialization_index");
+      FROM forever_armory_current_builds b JOIN forever_armory_profiles p USING(region,character_id)$cutSql
+      ORDER BY b.region,b.character_id,b.is_active DESC,b.group_index,b.specialization_index", $since === null ? [] : [$since]);
   } catch (PDOException $e) {
     if (in_array($e->getCode(), ['42P01', '42703'], true)) return $records = [];
     throw $e;
   }
-  $gearById = forever_armory_gear();
+  $gearById = forever_armory_gear($since === null ? null : (string)$since);
   $shared = [];
   $classFiles = [];
   foreach (CLASS_META as $file => $meta) $classFiles[js_lower($meta[0])] = $file;
