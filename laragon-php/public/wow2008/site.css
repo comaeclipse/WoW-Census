@@ -283,6 +283,9 @@
 .shoutbox-ok,.shoutbox-error{margin:0 0 5px;padding:3px 6px;border:1px solid;font-weight:bold}
 .shoutbox-ok{border-color:#4f7a2a;background:#e4f0cc;color:#2c5410}
 .shoutbox-error{border-color:#a03a20;background:#f9dcd2;color:#8a1a00}
+/* The /shoutbox/ page centres its shouts, form and notes; the home page's mini shoutbox stays left-aligned. */
+.main.shoutbox .sb-log,.main.shoutbox .sb-post-cell,.main.shoutbox .catBottom{text-align:center}
+.main.shoutbox .sb-form{justify-content:center}
 
 /* ===== Guild list links and guild roster pages ===== */
 a.gname{text-decoration:none}
