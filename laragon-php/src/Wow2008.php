@@ -10,7 +10,7 @@ namespace Wow2008;
 
 const TEMPLATE_DIR = __DIR__ . '/wow2008';
 // Bump when public/wow2008/ changes, so browsers fetch the new files.
-const ASSET_VERSION = '76';
+const ASSET_VERSION = '77';
 const DISCORD_URL = 'https://discord.gg/kSUGgYDd8V';
 
 // Home page "Support WoWCensus" box: this month's donations against the monthly server bill, in US dollars.
@@ -301,7 +301,7 @@ function render_page(string $html, string $path): string {
     $npc = \forever_npcs()[$m[1]];
     $dungeon = $npc['dungeon'];
     $html = str_replace('</head>', '<style>' . \DUNGEON_STYLE . \BESTIARY_STYLE . '</style></head>', $html);
-    return framed_page(\DUNGEON_SOURCE, $html, 'dungeons', dungeon_banner_art($dungeon['slug']), $npc['boss']['name'],
+    return framed_page(\DUNGEON_SOURCE, $html, 'dungeons', $m[1] === 'edwin-vancleef' ? 'deadmines-1' : dungeon_banner_art($dungeon['slug']), $npc['boss']['name'],
       subtitle: \forever_npc_subtitle($npc), icon: \forever_boss_portrait($npc['boss']) ?? \forever_dungeon_icon($dungeon['icon'], 'large'), notice: contribute_notice());
   }
   if (preg_match('#^/forever/npc(?:/([a-z0-9-]+))?/?(?:index\.html)?$#', $path, $m)
@@ -326,7 +326,7 @@ function render_page(string $html, string $path): string {
 // ---------------------------------------------------------------- pages
 
 /**
- * Banner for a dungeon page: its own painted set, else its Forever Journal artwork (a URL), else no image.
+ * Banner for a dungeon page: its own screenshot set, else its Forever Journal artwork (a URL), else no image.
  * The shared rotation is for the index only, so a dungeon never shows another dungeon's picture.
  */
 function dungeon_banner_art(?string $slug): string {
@@ -334,6 +334,7 @@ function dungeon_banner_art(?string $slug): string {
   if ($slug === 'ragefire-chasm') return 'ragefire-chasm';
   if ($slug === 'uldaman' || $slug === 'excavation-site-wetlands') return 'uldaman';
   if (str_starts_with($slug, 'dire-maul')) return 'dire-maul';
+  if ($slug === 'the-deadmines') return 'deadmines';
   $d = \forever_dungeons()[$slug] ?? null;
   return ($d ? \forever_dungeon_art($d, 'detail') : null) ?? 'none';
 }

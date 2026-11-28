@@ -20,17 +20,20 @@ namespace Wow2008;
 // Echo the rotating image banners used by the original site's Flash-era headers.
 $paintedBanners = ['census', 'realms', 'auction-house', 'guilds', 'geography', 'talents', 'gear', 'molten-core', 'moonbrook', 'lava-dragon', 'uldaman-1', 'uldaman-2'];
 // Pages with an image of their own always show it.
-$fixedBanners = ['contact'];
+$fixedBanners = ['contact', 'deadmines-1'];
 // Pages with their own set rotate within it (banner-<name>.webp).
 $bannerSets = [
   'dungeons' => ['dungeons-1', 'dungeons-2', 'dungeons-3', 'uldaman-1', 'uldaman-2'],
   'uldaman' => ['uldaman-1', 'uldaman-2'],
   'ragefire-chasm' => ['dungeons-1', 'dungeons-2'],
   'dire-maul' => ['dungeons-3'],
+  // Entries starting with / are image URLs, drawn cropped like an art URL.
+  'deadmines' => ['deadmines-1', 'deadmines-2', 'deadmines-3', 'deadmines-4', '/wow2008/dungeons/the-deadmines-card.webp'],
 ];
 $randomBanner = in_array($art, $fixedBanners, true) ? $art
   : (isset($bannerSets[$art]) ? $bannerSets[$art][random_int(0, count($bannerSets[$art]) - 1)]
   : (in_array($art, $paintedBanners, true) ? $paintedBanners[random_int(0, count($paintedBanners) - 1)] : null));
+if ($randomBanner !== null && str_starts_with($randomBanner, '/')) { $art = $randomBanner; $randomBanner = null; }
 ?>
 <div class="census-banner<?= !empty($intro) ? ' has-intro' : '' ?>">
 <?php if (str_starts_with($art, '/')): ?>
