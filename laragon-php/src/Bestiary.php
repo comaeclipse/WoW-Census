@@ -274,14 +274,23 @@ function bestiary_sections(array $m, bool $withLoot = true): string {
       $rows = '';
       foreach ($items as $item => $n) {
         $name = forever_dungeon_item_name($item);
-        // The name caches miss most open-world drops; the item's own page knows them from AH scans and the Armory.
-        if ($name === 'Item ' . $item) $name = (forever_item_model($item)['name'] ?? null) ?: $name;
+        // The name caches miss most open-world drops; AH scans and the Armory know them.
+        if ($name === 'Item ' . $item) $name = bestiary_loot_item_name($item) ?? $name;
         $rows .= '<tr><td>' . forever_dungeon_item_link(['id' => $item, 'name' => $name, 'quality' => 1]) . '</td><td class="o">' . $n . ' of ' . $windows . ' kills</td></tr>';
       }
       $out .= '<section class="dg-boss"><h3>Loot players saw</h3><table class="dg-loot"><tbody>' . $rows . '</tbody></table><p class="hint">From players\' Journalator loot logs.</p></section>';
     }
   }
   return $out;
+}
+
+/** A drop's name from Forever AH scans or the Armory, without building its whole item page (that loads every Armory character's gear). */
+function bestiary_loot_item_name(int $id): ?string {
+  $r = Db::first("SELECT name FROM local_auction_snapshots WHERE source_game=? AND item_id=? AND name <> '' AND name !~ '^item:[0-9]+$'
+    ORDER BY captured_at DESC LIMIT 1", [PROFESSION_SOURCE, $id]);
+  if ($r) return (string)$r['name'];
+  $name = forever_armory_item($id)['name'] ?? null;
+  return $name !== null && $name !== 'Item ' . $id ? $name : null;
 }
 
 function bestiary_facts(array $m): string {
