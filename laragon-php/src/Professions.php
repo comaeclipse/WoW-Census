@@ -299,7 +299,11 @@ function retail_market_view_list(): array {
     static $names = null, $savedNames = [];
     $names ??= item_cache('item-names', EDITIONS['retail']['branch']);
     $snaps = [];
-    foreach ($selected as $m) { $snap = api_items($m['game']); $snaps[] = ['columns' => $snap['columns'], 'items' => $snap['items']]; }
+    // api_items()' rows, read past the APCu query cache: the built model is cached whole, and 188 markets of
+    // rows (~1.7 MB each) overflowed the 192 MB APCu, which then wipes every entry.
+    foreach ($selected as $m)
+      $snaps[] = ['columns' => ITEM_COLUMNS, 'items' => array_map(fn($r) => [$r['id'], $r['name'], $r['slug'], $r['mv'], $r['asp'], $r['q'], $r['pq'], $r['sc'], $r['tc'], $r['cat'], $r['src'], $r['crafter']],
+        Db::uncached('SELECT id,name,slug,mv,asp,q,pq,sc,tc,cat,src,crafter FROM items WHERE game=? ORDER BY q DESC NULLS LAST, seq', [$m['game']]))];
     $items = merge_items($snaps);
     unset($snaps);
     // A saved scan's name for the items the name cache lacks, looked up only for those ids (reading every
@@ -309,7 +313,7 @@ function retail_market_view_list(): array {
       if (preg_match('/^item:\d+$/', (string)$item['name']) && !($names[$item['id']] ?? null) && !array_key_exists($item['id'], $savedNames)) $missing[$item['id']] = true;
     foreach (array_chunk(array_keys($missing), 1000) as $ids) {
       foreach ($ids as $id) $savedNames[$id] = null;
-      foreach (Db::all("SELECT DISTINCT ON (item_id) item_id, name FROM local_auction_snapshots
+      foreach (Db::uncached("SELECT DISTINCT ON (item_id) item_id, name FROM local_auction_snapshots
           WHERE source_game=? AND item_id = ANY(?::int[]) AND name!='' AND name NOT ILIKE 'item:%' ORDER BY item_id, game COLLATE \"C\", captured_at DESC",
           ['retail', '{' . implode(',', $ids) . '}']) as $row)
         $savedNames[$row['item_id']] = $row['name'];
