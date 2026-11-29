@@ -296,18 +296,24 @@ function retail_market_view_list(): array {
   $realms = array_values(array_unique(array_map(fn($m) => $m['realm'], $markets)));
   sort($realms, SORT_STRING);
   $load = function (array $selected): array {
-    static $names = null, $savedNames = null;
+    static $names = null, $savedNames = [];
     $names ??= item_cache('item-names', EDITIONS['retail']['branch']);
-    if ($savedNames === null) {
-      $savedNames = [];
-      foreach (Db::all("SELECT DISTINCT ON (item_id) item_id, name FROM local_auction_snapshots
-          WHERE source_game=? AND name!='' AND name NOT ILIKE 'item:%' ORDER BY item_id, game COLLATE \"C\", captured_at DESC", ['retail']) as $row)
-        $savedNames[$row['item_id']] = $row['name'];
-    }
     $snaps = [];
     foreach ($selected as $m) { $snap = api_items($m['game']); $snaps[] = ['columns' => $snap['columns'], 'items' => $snap['items']]; }
     $items = merge_items($snaps);
     unset($snaps);
+    // A saved scan's name for the items the name cache lacks, looked up only for those ids (reading every
+    // Retail scan row for names took about a minute).
+    $missing = [];
+    foreach ($items as $item)
+      if (preg_match('/^item:\d+$/', (string)$item['name']) && !($names[$item['id']] ?? null) && !array_key_exists($item['id'], $savedNames)) $missing[$item['id']] = true;
+    foreach (array_chunk(array_keys($missing), 1000) as $ids) {
+      foreach ($ids as $id) $savedNames[$id] = null;
+      foreach (Db::all("SELECT DISTINCT ON (item_id) item_id, name FROM local_auction_snapshots
+          WHERE source_game=? AND item_id = ANY(?::int[]) AND name!='' AND name NOT ILIKE 'item:%' ORDER BY item_id, game COLLATE \"C\", captured_at DESC",
+          ['retail', '{' . implode(',', $ids) . '}']) as $row)
+        $savedNames[$row['item_id']] = $row['name'];
+    }
     foreach ($items as &$item)
       if (preg_match('/^item:\d+$/', (string)$item['name'])) $item['name'] = ($names[$item['id']] ?? null) ?: (($savedNames[$item['id']] ?? null) ?: $item['name']);
     unset($item);
@@ -348,7 +354,38 @@ function retail_market_crafters(array $games): array {
  * Rows are [name, id, icon, qty, unit copper, listed value copper, change].
  */
 function professions_page_model(string $source = PROFESSION_SOURCE): array {
-  return published_page_model('professions:' . $source, function () use ($source) {
+  return published_page_model('professions:' . $source, fn() => professions_model_shared($source));
+}
+
+/**
+ * The professions model is the same for the index and every trade page, and a cold build reads every realm market,
+ * so it is kept in APCu (for the page cache's hour, per data version); one worker builds it while the others wait.
+ */
+function professions_model_shared(string $source): array {
+  $apcu = getenv('ML_APCU_CACHE') === '1' && function_exists('apcu_enabled') && apcu_enabled();
+  if (!$apcu) return professions_model_build($source);
+  $key = 'ml:professions-model:' . $source . ':' . (Db::publishedVersion() ?? 'live');
+  $hit = apcu_fetch($key, $ok);
+  if ($ok) return $hit;
+  if (!apcu_add($key . ':lock', 1, 300)) {
+    for ($i = 0; $i < 240; $i++) {
+      usleep(500000);
+      $hit = apcu_fetch($key, $ok);
+      if ($ok) return $hit;
+      if (!apcu_exists($key . ':lock')) break;
+    }
+  }
+  try {
+    $model = professions_model_build($source);
+    apcu_store($key, $model, 3600);
+  } finally {
+    apcu_delete($key . ':lock');
+  }
+  return $model;
+}
+
+function professions_model_build(string $source): array {
+  return (function () use ($source) {
     $catalog = profession_catalog($source);
     // Retail has hundreds of connected-realm markets: each view's items are loaded when its lists are built and
     // released after, as every market held at once ran past the 512 MB web worker.
@@ -377,7 +414,7 @@ function professions_page_model(string $source = PROFESSION_SOURCE): array {
     $branch = EDITIONS[$source]['branch'];
     $icons = (array)item_cache('item-icons', $branch) + (array)item_cache('item-icons', 'classic');
 
-    $views = [];
+    $views = []; $roleMemo = [];
     if ($retail) unset($widest);
     foreach ($model['views'] as $v) {
       $s = $snapshotOf($v);
@@ -385,7 +422,9 @@ function professions_page_model(string $source = PROFESSION_SOURCE): array {
       foreach ($catalog as $slug => $_) $lists[$slug] = ['mats' => [], 'crafted' => [], 'recipes' => []];
       foreach ($s['items'] as $it) {
         if (($it['q'] ?: 0) <= 0 || ($it['asp'] ?: 0) > $joke || preg_match('/^item:\d+$/', (string)$it['name'])) continue;
-        $roles = edition_profession_roles($source, $it, $crafter[$it['id']] ?? null, $craftedBy);
+        // The same item turns up in most realm markets; its trades depend only on its id, name and category.
+        $roleKey = $it['id'] . " " . $it['name'] . " " . ($it['cat'] ?? '');
+        $roles = $roleMemo[$roleKey] ??= edition_profession_roles($source, $it, $crafter[$it['id']] ?? null, $craftedBy);
         if (!$roles) continue;
         $change = $it['pq'] === null ? null : ($it['pq'] === 0 ? 'NEW' : (int)js_round(($it['q'] - $it['pq']) / $it['pq'] * 100));
         $row = [(string)$it['name'], $it['id'], $icons[$it['id']] ?? null, (int)$it['q'], (int)js_round($it['asp'] ?: 0), (int)($it['mv'] ?: 0), $change];
@@ -411,7 +450,7 @@ function professions_page_model(string $source = PROFESSION_SOURCE): array {
     $armory = $source === PROFESSION_SOURCE ? armory_profession_census() : retail_armory_profession_census($source);
     if ($source !== 'retail' && $source !== PROFESSION_SOURCE && !$armory['sampled']) $armory = null;
     return ['source' => $source, 'views' => $views, 'dims' => $model['dims'], 'armory' => $armory];
-  });
+  })();
 }
 
 function profession_path(?string $slug = null, string $source = PROFESSION_SOURCE): string {
