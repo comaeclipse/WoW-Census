@@ -358,30 +358,48 @@ function professions_page_model(string $source = PROFESSION_SOURCE): array {
 }
 
 /**
- * The professions model is the same for the index and every trade page, and a cold build reads every realm market,
- * so it is kept in APCu (for the page cache's hour, per data version); one worker builds it while the others wait.
+ * The professions model is the same for the index and every trade page, and a cold build reads every realm market
+ * (a minute or more on live), so it is kept in APCu. Past an hour or a data version change the kept copy is still
+ * served while one worker rebuilds it after its response is sent; only an empty cache builds in the request
+ * (one worker builds, the others wait for it).
  */
 function professions_model_shared(string $source): array {
   $apcu = getenv('ML_APCU_CACHE') === '1' && function_exists('apcu_enabled') && apcu_enabled();
   if (!$apcu) return professions_model_build($source);
-  $key = 'ml:professions-model:' . $source . ':' . (Db::publishedVersion() ?? 'live');
+  $key = 'ml:professions-model:v1:' . $source;
+  $version = Db::publishedVersion() ?? 'live';
+  $store = function () use ($key, $version, $source): array {
+    try {
+      $model = professions_model_build($source);
+      apcu_store($key, ['version' => $version, 'at' => time(), 'model' => $model], 7 * 86400);
+      return $model;
+    } finally {
+      apcu_delete($key . ':lock');
+    }
+  };
   $hit = apcu_fetch($key, $ok);
-  if ($ok) return $hit;
-  if (!apcu_add($key . ':lock', 1, 300)) {
-    for ($i = 0; $i < 240; $i++) {
+  if ($ok && is_array($hit)) {
+    if (($hit['version'] ?? null) !== $version || time() - (int)($hit['at'] ?? 0) > 3600) {
+      if (function_exists('fastcgi_finish_request') && apcu_add($key . ':lock', 1, 900))
+        register_shutdown_function(function () use ($store) {
+          fastcgi_finish_request();
+          ignore_user_abort(true);
+          set_time_limit(0);
+          $store();
+        });
+    }
+    return $hit['model'];
+  }
+  if (!apcu_add($key . ':lock', 1, 900)) {
+    for ($i = 0; $i < 360; $i++) {
       usleep(500000);
       $hit = apcu_fetch($key, $ok);
-      if ($ok) return $hit;
+      if ($ok && is_array($hit)) return $hit['model'];
       if (!apcu_exists($key . ':lock')) break;
     }
+    apcu_add($key . ':lock', 1, 900);
   }
-  try {
-    $model = professions_model_build($source);
-    apcu_store($key, $model, 3600);
-  } finally {
-    apcu_delete($key . ':lock');
-  }
-  return $model;
+  return $store();
 }
 
 function professions_model_build(string $source): array {
