@@ -593,7 +593,7 @@ function auction_sale_market(string $source, array $sale): array {
 
 function edition_item_sales(string $source, int $id): ?array {
   if (!auction_sales_available()) return null;
-  $rows = Db::all('SELECT region, realm, faction, item_name, quantity, unit_price, sold_at, seconds_to_sell
+  $rows = Db::all('SELECT region, realm, faction, item_name, quantity, unit_price, sold_at, posted_at, seconds_to_sell
     FROM addon_auction_sales WHERE source_game=? AND item_id=? ORDER BY sold_at DESC, event_key LIMIT 25', [$source, $id]);
   if (!$rows) return null;
   $stats = Db::first('SELECT count(*) AS n, percentile_cont(0.5) WITHIN GROUP (ORDER BY unit_price) AS med,
@@ -605,7 +605,7 @@ function edition_item_sales(string $source, int $id): ?array {
     $name ??= trim((string)$r['item_name']) ?: null;
     [$label, $faction] = auction_sale_market($source, $r);
     $out[] = [(int)$r['sold_at'], $label, $faction, (int)$r['quantity'], (int)$r['unit_price'],
-      $r['seconds_to_sell'] === null ? null : (int)$r['seconds_to_sell']];
+      $r['seconds_to_sell'] === null ? null : (int)$r['seconds_to_sell'], $r['posted_at'] === null ? null : (int)$r['posted_at']];
   }
   return ['rows' => $out, 'name' => $name, 'count' => (int)$stats['n'], 'median' => (int)round((float)$stats['med']),
     'medianSecs' => $stats['secs'] === null ? null : (int)round((float)$stats['secs']), 'timed' => (int)$stats['timed'], 'last' => (int)$stats['last']];
@@ -653,6 +653,19 @@ function forever_item_market_summary(array $m): array {
   return ['markets' => $m['markets'], 'points' => $m['points'], 'scans' => count($m['log']), 'lastScan' => $last];
 }
 
+/**
+ * A sale's time to sell as a table cell. Without an exact sale time but with the listing in the log,
+ * the sale happened between the listing and the logged time (usually when the seller opened the mail),
+ * so that gap is shown as an upper bound.
+ */
+function sale_duration_cell(?int $seconds, int $sold, ?int $posted): string {
+  if ($seconds !== null) return esc(item_sale_duration($seconds));
+  if ($posted !== null && $sold >= $posted)
+    return '<span class="dim" title="Sold some time within this: the seller&#39;s log shows when the auction was listed and when the gold was collected, not the moment it sold">&le; '
+      . esc(item_sale_duration($sold - $posted)) . '</span>';
+  return '<span class="dim" title="This listing wasn&#39;t in the seller&#39;s log">—</span>';
+}
+
 function item_sale_duration(int $seconds): string {
   if ($seconds < 60) return $seconds . 's';
   if ($seconds < 3600) return intdiv($seconds, 60) . 'm';
@@ -664,7 +677,7 @@ function item_sale_duration(int $seconds): string {
 function edition_recent_sales_table(string $source): string {
   static $tables = [];
   if (isset($tables[$source])) return $tables[$source];
-  $sales = auction_sales_available() ? Db::all('SELECT region, realm, faction, item_id, item_name, quantity, unit_price, sold_at, seconds_to_sell
+  $sales = auction_sales_available() ? Db::all('SELECT region, realm, faction, item_id, item_name, quantity, unit_price, sold_at, posted_at, seconds_to_sell
     FROM addon_auction_sales WHERE source_game=? ORDER BY sold_at DESC, event_key LIMIT 25', [$source]) : [];
   if (!$sales) return $tables[$source] = '';
   $rows = '';
@@ -673,10 +686,11 @@ function edition_recent_sales_table(string $source): string {
     $id = (int)$sale['item_id'];
     $name = esc(trim((string)$sale['item_name']) ?: ($id ? 'Item ' . $id : 'Unknown item'));
     $item = $id ? '<a href="' . esc(edition_path($source) . 'item/' . $id) . '">' . $name . '</a>' : $name;
-    $duration = $sale['seconds_to_sell'] === null ? '—' : item_sale_duration((int)$sale['seconds_to_sell']);
+    $duration = sale_duration_cell($sale['seconds_to_sell'] === null ? null : (int)$sale['seconds_to_sell'], (int)$sale['sold_at'],
+      $sale['posted_at'] === null ? null : (int)$sale['posted_at']);
     $rows .= '<tr><td>' . $item . '</td><td>' . gmdate('Y-m-d H:i', (int)$sale['sold_at']) . '</td><td>' . esc($market)
       . '</td><td class="num r">' . js_locale((int)$sale['quantity']) . '</td><td class="num r">' . esc(money((int)$sale['unit_price']))
-      . '</td><td class="num r">' . esc($duration) . '</td></tr>';
+      . '</td><td class="num r">' . $duration . '</td></tr>';
   }
   return $tables[$source] = '<div style="overflow-x:auto"><table class="ahtable mkttable"><thead><tr><th>Item</th><th>Sold (UTC)</th><th>Market</th>'
     . '<th class="num r">Qty</th><th class="num r">Price each</th><th class="num r">Sold after</th></tr></thead><tbody>'
@@ -800,11 +814,11 @@ function auction_movers(string $source, int $limit = 10): array {
 function item_recent_sales_html(?array $sales): string {
   if (!$sales) return '';
   $rows = '';
-  foreach ($sales['rows'] as [$sold, $market, , $quantity, $price, $seconds]) {
-    $duration = $seconds === null ? '—' : item_sale_duration($seconds);
+  foreach ($sales['rows'] as [$sold, $market, , $quantity, $price, $seconds, $posted]) {
+    $duration = sale_duration_cell($seconds, $sold, $posted);
     $rows .= '<tr><td>' . gmdate('Y-m-d H:i', $sold) . '</td><td>' . esc($market)
       . '</td><td class="r">' . js_locale($quantity) . '</td><td class="r">' . esc(money($price))
-      . '</td><td class="r">' . esc($duration) . '</td></tr>';
+      . '</td><td class="r">' . $duration . '</td></tr>';
   }
   $timing = $sales['medianSecs'] === null ? 'Listing time unavailable'
     : 'Median time to sell ' . item_sale_duration($sales['medianSecs']) . ' (' . js_locale($sales['timed']) . ' matched)';

@@ -370,12 +370,12 @@ $nameColor = $item['quality'] !== null ? ($QCOL[$item['quality']] ?? '#ffffff') 
         <table class="ahtable it-sales">
           <thead><tr><th>Sold</th><th>Market</th><th class="num">Qty</th><th class="num">Price each</th><th class="num">Sold within</th></tr></thead>
           <tbody>
-<?php foreach ($sales['rows'] as [$t, $label, $fac, $qty, $unit, $secs]): ?>
-            <tr><td title="<?= e(gmdate('Y-m-d H:i', $t)) ?> UTC"><?= e($ago($t)) ?></td><td class="fac-<?= e(strtolower($fac)) ?>"><?= e($label) ?></td><td class="num"><?= fmt($qty) ?></td><td class="num"><?= $money($unit) ?></td><td class="num"><?= $secs !== null ? e(\item_sale_duration($secs)) : '<span class="dim" title="This listing wasn\'t in the seller\'s log">—</span>' ?></td></tr>
+<?php foreach ($sales['rows'] as [$t, $label, $fac, $qty, $unit, $secs, $posted]): ?>
+            <tr><td title="<?= e(gmdate('Y-m-d H:i', $t)) ?> UTC"><?= e($ago($t)) ?></td><td class="fac-<?= e(strtolower($fac)) ?>"><?= e($label) ?></td><td class="num"><?= fmt($qty) ?></td><td class="num"><?= $money($unit) ?></td><td class="num"><?= \sale_duration_cell($secs, $t, $posted) ?></td></tr>
 <?php endforeach ?>
           </tbody>
         </table>
-        <p class="tfoot">Real sales, not asking prices: each row is an auction a player's Journalator or TradeSkillMaster recorded as sold. "Sold within" is at most how long the listing took to sell, shown when the listing is in the same log. Most sales are only known from the auction mail, so the real time can be shorter. Sellers and buyers aren't named.<?= $sales['count'] > count($sales['rows']) ? ' Showing the latest ' . count($sales['rows']) . '.' : '' ?></p>
+        <p class="tfoot">Real sales, not asking prices: each row is an auction a player's Journalator or TradeSkillMaster recorded as sold. "Sold within" is how long the listing took to sell; a "&le;" time is an upper bound, from the listing to when the seller collected the gold, because most sales are only known from the auction mail. Sellers and buyers aren't named.<?= $sales['count'] > count($sales['rows']) ? ' Showing the latest ' . count($sales['rows']) . '.' : '' ?></p>
     <?php component_end() ?>
 <?php endif ?>
 
