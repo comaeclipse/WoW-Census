@@ -280,16 +280,85 @@ function edition_profession_roles(string $source, array $it, ?string $crafter = 
 }
 
 /**
+ * Retail's auction views as model_auctionhouse() picks them (the newest market as "all", then each connected
+ * realm's newest market), but each view carries a 'load' closure for its snapshot instead of its items,
+ * and its row count for choosing the widest market.
+ */
+function retail_market_view_list(): array {
+  $markets = [];
+  foreach (api_games() as $g) {
+    if ($g['sourceGame'] !== 'retail' || !$g['realm'] || !$g['hasItems']) continue;
+    $realm = retail_auction_group_label(preg_replace('/^realm:/', '', canonical_game($g['game'])));
+    if (isset($markets[$realm]) && strcmp((string)$markets[$realm]['updatedAt'], (string)$g['updatedAt']) >= 0) continue;
+    $markets[$realm] = ['realm' => $realm, 'game' => $g['game'], 'updatedAt' => $g['updatedAt'], 'count' => (int)$g['count']];
+  }
+  $markets = array_values($markets);
+  $realms = array_values(array_unique(array_map(fn($m) => $m['realm'], $markets)));
+  sort($realms, SORT_STRING);
+  $load = function (array $selected): array {
+    static $names = null, $savedNames = null;
+    $names ??= item_cache('item-names', EDITIONS['retail']['branch']);
+    if ($savedNames === null) {
+      $savedNames = [];
+      foreach (Db::all("SELECT DISTINCT ON (item_id) item_id, name FROM local_auction_snapshots
+          WHERE source_game=? AND name!='' AND name NOT ILIKE 'item:%' ORDER BY item_id, game COLLATE \"C\", captured_at DESC", ['retail']) as $row)
+        $savedNames[$row['item_id']] = $row['name'];
+    }
+    $snaps = [];
+    foreach ($selected as $m) { $snap = api_items($m['game']); $snaps[] = ['columns' => $snap['columns'], 'items' => $snap['items']]; }
+    $items = merge_items($snaps);
+    unset($snaps);
+    foreach ($items as &$item)
+      if (preg_match('/^item:\d+$/', (string)$item['name'])) $item['name'] = ($names[$item['id']] ?? null) ?: (($savedNames[$item['id']] ?? null) ?: $item['name']);
+    unset($item);
+    $updated = array_values(array_filter(array_map(fn($m) => $m['updatedAt'], $selected)));
+    sort($updated, SORT_STRING);
+    return ['items' => $items, 'updatedAt' => $updated ? end($updated) : null];
+  };
+  $view = function (string $key, array $from) use ($load): array {
+    // Retail is a factionless market: of several captures only the newest counts.
+    if (count($from) > 1) {
+      $latest = $from[0];
+      foreach (array_slice($from, 1) as $m) if (strcmp((string)($m['updatedAt'] ?? ''), (string)($latest['updatedAt'] ?? '')) > 0) $latest = $m;
+      $from = [$latest];
+    }
+    return ['realm' => $key, 'faction' => 'all', 'count' => array_sum(array_map(fn($m) => $m['count'], $from)),
+      'load' => fn() => $load($from)];
+  };
+  $views = [$view('all', $markets)];
+  foreach ($realms as $r) $views[] = $view($r, array_values(array_filter($markets, fn($m) => preg_replace('/-(Alliance|Horde)$/', '', $m['realm']) === $r)));
+  return ['views' => $views, 'games' => array_map(fn($m) => $m['game'], $markets), 'dims' => ['realm' => array_merge([['key' => 'all', 'label' => 'Latest connected realm']],
+    array_map(fn($r) => ['key' => $r, 'label' => $r], $realms)), 'faction' => [['key' => 'all', 'label' => 'Cross-faction']]]];
+}
+
+/** Retail items' crafter field from the chosen realm markets, read in their order with the last one winning, as edition_snaps() reads them. */
+function retail_market_crafters(array $games): array {
+  if (!$games) return [];
+  $byGame = [];
+  foreach (array_chunk($games, 500) as $chunk)
+    foreach (Db::all('SELECT game, id, crafter FROM items WHERE game IN (' . implode(',', array_fill(0, count($chunk), '?')) . ")
+        AND crafter IS NOT NULL AND crafter <> '' ORDER BY game, q DESC NULLS LAST, seq", $chunk) as $r) $byGame[$r['game']][] = $r;
+  $out = [];
+  foreach ($games as $g) foreach ($byGame[$g] ?? [] as $r) $out[$r['id']] = $r['crafter'];
+  return $out;
+}
+
+/**
  * Every view's listings per trade: views[] = {realm, faction, scanned, professions: {slug: {mats, crafted, recipes, units, value, items}}}.
  * Rows are [name, id, icon, qty, unit copper, listed value copper, change].
  */
 function professions_page_model(string $source = PROFESSION_SOURCE): array {
   return published_page_model('professions:' . $source, function () use ($source) {
     $catalog = profession_catalog($source);
-    $model = model_auctionhouse($source);
+    // Retail has hundreds of connected-realm markets: each view's items are loaded when its lists are built and
+    // released after, as every market held at once ran past the 512 MB web worker.
+    $retail = $source === 'retail';
+    $model = $retail ? retail_market_view_list() : model_auctionhouse($source);
+    $snapshotOf = fn(array $v): array => $v['snapshot'] ?? ($v['load'])();
     // The crafter field rides on the realm snapshots; merge_items() leaves it out.
     $crafter = [];
-    foreach (edition_snaps($source) as $snap) {
+    if ($retail) $crafter = retail_market_crafters($model['games']);
+    else foreach (edition_snaps($source) as $snap) {
       $iId = array_search('id', $snap['columns'], true); $iCr = array_search('crafter', $snap['columns'], true);
       if ($iCr === false) continue;
       foreach ($snap['items'] as $row) if (($row[$iCr] ?? null) !== null && $row[$iCr] !== '') $crafter[$row[$iId]] = $row[$iCr];
@@ -297,7 +366,11 @@ function professions_page_model(string $source = PROFESSION_SOURCE): array {
     $slugOf = [];
     foreach ($catalog as $slug => $p) if ($p['crafter'] !== null) $slugOf[$p['crafter']] = $slug;
     $widest = ['items' => []];
-    foreach ($model['views'] as $v) if (count($v['snapshot']['items']) > count($widest['items'])) $widest = $v['snapshot'];
+    if ($retail) {
+      $top = null;
+      foreach ($model['views'] as $v) if ($top === null || $v['count'] > $top['count']) $top = $v;
+      if ($top !== null) $widest = $snapshotOf($top);
+    } else foreach ($model['views'] as $v) if (count($v['snapshot']['items']) > count($widest['items'])) $widest = $v['snapshot'];
     $craftedBy = [];
     foreach ($widest['items'] as $it) if (isset($crafter[$it['id']], $slugOf[$crafter[$it['id']]])) $craftedBy[(string)$it['name']] = $slugOf[$crafter[$it['id']]];
     $joke = joke_price_threshold($widest['items']);
@@ -305,10 +378,12 @@ function professions_page_model(string $source = PROFESSION_SOURCE): array {
     $icons = (array)item_cache('item-icons', $branch) + (array)item_cache('item-icons', 'classic');
 
     $views = [];
+    if ($retail) unset($widest);
     foreach ($model['views'] as $v) {
+      $s = $snapshotOf($v);
       $lists = [];
       foreach ($catalog as $slug => $_) $lists[$slug] = ['mats' => [], 'crafted' => [], 'recipes' => []];
-      foreach ($v['snapshot']['items'] as $it) {
+      foreach ($s['items'] as $it) {
         if (($it['q'] ?: 0) <= 0 || ($it['asp'] ?: 0) > $joke || preg_match('/^item:\d+$/', (string)$it['name'])) continue;
         $roles = edition_profession_roles($source, $it, $crafter[$it['id']] ?? null, $craftedBy);
         if (!$roles) continue;
@@ -328,9 +403,9 @@ function professions_page_model(string $source = PROFESSION_SOURCE): array {
         }
         $profs[$slug] = $roles + ['units' => $units, 'value' => $value, 'items' => $items];
       }
-      $s = $v['snapshot'];
       $views[] = ['realm' => $v['realm'], 'faction' => $v['faction'], 'scanned' => $s['updatedAt'] ? substr((string)$s['updatedAt'], 0, 10) : null,
         'empty' => !$s['items'], 'professions' => $profs];
+      unset($s, $lists);
     }
     // Forever has its own Armory tables; every other edition shows its Armory profession census once it has one.
     $armory = $source === PROFESSION_SOURCE ? armory_profession_census() : retail_armory_profession_census($source);
