@@ -445,7 +445,7 @@ function professions_model_build(string $source): array {
       foreach ($s['items'] as $it) {
         if (($it['q'] ?: 0) <= 0 || ($it['asp'] ?: 0) > $joke || preg_match('/^item:\d+$/', (string)$it['name'])) continue;
         // The same item turns up in most realm markets; its trades depend only on its id, name and category.
-        $roleKey = $it['id'] . " " . $it['name'] . " " . ($it['cat'] ?? '');
+        $roleKey = $it['id'] . "\0" . $it['name'] . "\0" . ($it['cat'] ?? '');
         $roles = $roleMemo[$roleKey] ??= edition_profession_roles($source, $it, $crafter[$it['id']] ?? null, $craftedBy);
         if (!$roles) continue;
         $change = $it['pq'] === null ? null : ($it['pq'] === 0 ? 'NEW' : (int)js_round(($it['q'] - $it['pq']) / $it['pq'] * 100));
@@ -592,29 +592,44 @@ function edition_wear_index(string $source): array {
 
 function forever_wear_index(): array { return edition_wear_index(PROFESSION_SOURCE); }
 
+function forever_item_wearers(int $id): ?array { return edition_item_wearers(PROFESSION_SOURCE, $id); }
+
 /**
- * One item's wearers for its page, or null when no inspected character wore it. Reads the row
- * build-census-cache.php precomputed into census_item_wear (one indexed lookup); only while those
- * tables are missing or behind does it fall back to scanning every inspection.
+ * One item's wearers for its page in any edition, or null when no inspected character wore it. Reads the rows
+ * build-item-wearers.php precomputed (two indexed lookups); only while those tables are missing or the census
+ * tables are behind does it walk the edition's whole gear model (Retail: ~30 s and 250 MB).
  */
-function forever_item_wearers(int $id): ?array {
+function edition_item_wearers(string $source, int $id): ?array {
   if (census_cache_fresh()) {
     try {
-      $row = Db::first('SELECT data FROM census_item_wear WHERE item_id = ?', [$id]);
-      return $row ? json_decode((string)$row['data'], true, 512, JSON_THROW_ON_ERROR) : null;
-    } catch (PDOException) {
-      // Published before census_item_wear existed: build it live until the next publish.
+      return item_wearers_stored($source, $id);
+    } catch (PDOException $e) {
+      // Published before census_item_wearers existed: build it live until build-item-wearers.php runs.
+      if (!in_array($e->getCode(), ['42P01', '42703'], true)) throw $e;
     }
   }
-  return forever_item_wearers_live($id);
+  return edition_item_wearers_live($source, $id);
 }
 
-/** An inspected-gear item page for any edition; Forever uses its precomputed lookup table. */
-function edition_item_wearers(string $source, int $id): ?array {
-  return $source === PROFESSION_SOURCE ? forever_item_wearers($id) : edition_item_wearers_live($source, $id);
+/** edition_item_wearers_live()'s answer from census_item_wearers and census_item_wearer_splits. */
+function item_wearers_stored(string $source, int $id): ?array {
+  $row = Db::uncached('SELECT name, quality, icon, players, inspected, enchanted, slot, slot_share, level_min, level_max, level_avg
+    FROM census_item_wearers WHERE source_game = ? AND item_id = ?', [$source, $id])[0] ?? null;
+  if ($row === null) return null;
+  $out = ['name' => $row['name'], 'quality' => (int)$row['quality'], 'icon' => $row['icon'], 'players' => (int)$row['players'],
+    'inspected' => (int)$row['inspected'], 'enchanted' => (float)$row['enchanted'], 'slot' => $row['slot'],
+    'slotShare' => $row['slot_share'] === null ? null : (float)$row['slot_share'], 'classes' => [], 'races' => [], 'factions' => [],
+    'levels' => $row['level_min'] === null ? null : ['min' => (int)$row['level_min'], 'max' => (int)$row['level_max'], 'avg' => (float)$row['level_avg']]];
+  foreach (Db::uncached('SELECT kind, label, color, n FROM census_item_wearer_splits WHERE source_game = ? AND item_id = ? ORDER BY kind, pos',
+      [$source, $id]) as $s) {
+    if ($s['kind'] === 'class') $out['classes'][] = [$s['label'], $s['color'], (int)$s['n']];
+    elseif ($s['kind'] === 'race') $out['races'][] = [$s['label'], (int)$s['n']];
+    else $out['factions'][$s['label']] = (int)$s['n'];
+  }
+  return $out;
 }
 
-/** forever_item_wearers() from the inspections themselves (about a second for Forever's 10,000). */
+/** forever_item_wearers() from the inspections themselves. */
 function forever_item_wearers_live(int $id): ?array {
   return edition_item_wearers_live(PROFESSION_SOURCE, $id);
 }
