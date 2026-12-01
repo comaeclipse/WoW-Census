@@ -5,10 +5,6 @@ namespace Wow2008;
  * Vars: $editions (list, busiest first; see home_page()), $news (newest posts), $totals (array),
  *       $poll (src/poll-question.php)
  */
-$pct = fn(float $p) => (abs($p) < 10 ? number_format(abs($p), 1) : (string)round(abs($p))) . '%';
-$trend = fn(?float $d, string $cls = 'tr') => $d === null
-  ? '<span class="' . $cls . ' new">new</span>'
-  : '<span class="' . $cls . ' ' . ($d < 0 ? 'dn' : 'up') . '">' . ($d < 0 ? '▼' : '▲') . ' ' . $pct($d) . '</span>';
 /** Characters seen per day over the last 14 days (last week, then this week), in the banner's 208 x 38 box. */
 $spark = function (array $vals): string {
   $lo = min($vals); $hi = max($vals); $n = count($vals);
@@ -61,7 +57,7 @@ $thumbs = ['shoutbox-stone.avif', 'banner-census.webp', 'banner-guilds.webp'];
 
     <div class="tiles">
       <div class="stat"><b><?= e(fmt($totals['tracked'])) ?></b><span>Characters tracked</span><em>across <?= count($editions) ?> editions</em></div>
-      <div class="stat"><b><?= e(fmt($totals['seen7'])) ?></b><span>Seen last 7 days</span><?php if ($totals['change'] !== null): ?><em class="<?= $totals['change'] < 0 ? 'dnt' : 'upt' ?>"><?= $totals['change'] < 0 ? '▼' : '▲' ?> <?= e($pct($totals['change'])) ?> vs last week</em><?php else: ?><em>across <?= (int)$totals['seen7Editions'] ?> editions</em><?php endif; ?></div>
+      <div class="stat"><b><?= e(fmt($totals['seen7'])) ?></b><span>Seen last 7 days</span><em>across <?= (int)$totals['seen7Editions'] ?> editions</em></div>
       <div class="stat"><b><?= e(fmt($totals['realms'])) ?></b><span>Realms surveyed</span><em>in the census sample</em></div>
       <div class="stat"><b data-ago="<?= (int)$totals['newestT'] ?>" data-short id="home-last-scan"><?= e(gmdate('M j', (int)$totals['newestT'])) ?></b><span>Since last update</span><em id="home-last-scan-edition"><?= e($totals['newestName']) ?></em></div>
     </div>
@@ -74,7 +70,7 @@ $thumbs = ['shoutbox-stone.avif', 'banner-census.webp', 'banner-guilds.webp'];
             <tr>
               <td class="ic"><span class="crest" style="background:radial-gradient(circle at 40% 35%,#fff6,<?= e($ed['color']) ?> 55%,#000 95%)"></span></td>
               <td class="nm"><a href="<?= e($ed['href']) ?>"><?= e($ed['name']) ?></a></td>
-              <td><span class="n"><?= e(fmt($ed['n7'])) ?></span> <?= $trend($ed['delta']) ?></td>
+              <td><span class="n"><?= e(fmt($ed['n7'])) ?></span></td>
               <td><svg viewBox="0 0 208 38" preserveAspectRatio="none" aria-hidden="true"><path d="M<?= str_replace(' ', ' L', $pts) ?> L208,38 L0,38Z" fill="rgba(176,122,0,.22)"/><polyline points="<?= $pts ?>" fill="none" stroke="#7a2a00" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg></td>
               <td class="r"><?= e(fmt($ed['total'])) ?></td>
               <td class="last" data-scan-source="<?= e($ed['source']) ?>" data-ago="<?= $ed['lastT'] ?>"><?= e(gmdate('M j', $ed['lastT'])) ?></td>
@@ -130,7 +126,7 @@ $thumbs = ['shoutbox-stone.avif', 'banner-census.webp', 'banner-guilds.webp'];
       <h4><i></i>Edition Status</h4>
       <div class="realm">
 <?php foreach ($listed as $ed): ?>
-        <div class="row"><a href="<?= e($ed['href']) ?>"><?= e($ed['name']) ?></a><b><?= e(fmt($ed['n7'])) ?></b><?= $trend($ed['delta'], 'st') ?></div>
+        <div class="row"><a href="<?= e($ed['href']) ?>"><?= e($ed['name']) ?></a><b><?= e(fmt($ed['n7'])) ?></b></div>
 <?php endforeach; ?>
       </div>
       <div class="box-ft">Characters seen, last 7 days</div>
