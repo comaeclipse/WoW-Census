@@ -1,0 +1,9 @@
+[Unit]
+Description=Recalculate homepage character observations and refresh the cached homepage
+After=postgresql.service nginx.service
+Wants=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/wowcensus-home-observations
+TimeoutStartSec=14min

@@ -25,15 +25,15 @@ function bigGold(cop) {
 }
 
 // A scan that could not resolve an item's name stores "item:<id>"; show the id
-// rather than the raw placeholder, and let Wowhead name it on hover.
+// rather than the raw placeholder.
 function itemLabel(it) {
   const m = /^item:(\d+)$/.exec(it.name || "");
   return m ? "Item " + m[1] : it.name;
 }
 
-function itemLink(it, branch) {
-  const href = "https://www.wowhead.com/" + (branch ? branch + "/" : "") + "item=" + it.id;
-  return '<a href="' + esc(href) + '" target="_blank" rel="noopener">' + esc(itemLabel(it)) + "</a>";
+function itemLink(it, itemBase) {
+  const name = esc(itemLabel(it));
+  return itemBase && it.id ? '<a href="' + esc(itemBase + it.id) + '">' + name + '</a>' : name;
 }
 
 // Change in listed quantity since the preceding scan. A zero-to-positive move
@@ -101,14 +101,14 @@ export function jokePriceThreshold(items) {
 // One view's worth of markup: the tiles and every panel under them.
 // snapshot: { items, realms, updatedAt, branch } -- items already merged across
 // that view's realms, each { id, name, q, pq, mv, asp, cat }.
-function renderMarketView(snapshot, threshold, analysisLabel = "") {
+function renderMarketView(snapshot, threshold, analysisLabel = "", itemBase = "") {
   const all = (snapshot && snapshot.items) || [];
   const aggregateOnly = snapshot && snapshot.aggregateOnly;
   const joke = aggregateOnly ? [] : all.filter((it) => (it.asp || 0) > threshold)
     .sort((a, b) => (b.asp || 0) - (a.asp || 0));
   const items = joke.length ? all.filter((it) => (it.asp || 0) <= threshold) : all;
   const realms = (snapshot && snapshot.realms) || [];
-  const branch = (snapshot && snapshot.branch) || "";
+
   const updatedAt = snapshot && snapshot.updatedAt;
 
   const totalValue = items.reduce((a, it) => a + (it.mv || 0), 0);
@@ -156,20 +156,20 @@ function renderMarketView(snapshot, threshold, analysisLabel = "") {
     .filter((it) => it.pct > 0)
     .sort((a, b) => b.pct - a.pct || b.q - a.q).slice(0, 2);
 
-  const qtyTable = topTable("Most listed items", "By quantity sitting on the auction house.", byQty, branch, [
+  const qtyTable = topTable("Most listed items", "By quantity sitting on the auction house.", byQty, itemBase, [
     { label: "Item", left: true, cell: (it, b) => itemLink(it, b) },
     { label: "Qty", cell: (it) => (it.q || 0).toLocaleString() },
     { label: "Change", cell: (it) => qtyChange(it) },
     { label: aggregateOnly ? "Min unit" : "Unit", cell: (it) => esc(money(it.asp)) },
   ]);
   const priceTable = topTable(aggregateOnly ? "Highest minimum prices" : "Most expensive items",
-    aggregateOnly ? "Highest minimum asking price in Retail's aggregate summary." : "Highest unit asking price among items currently listed.", byPrice, branch, [
+    aggregateOnly ? "Highest minimum asking price in Retail's aggregate summary." : "Highest unit asking price among items currently listed.", byPrice, itemBase, [
     { label: "Item", left: true, cell: (it, b) => itemLink(it, b) },
     { label: aggregateOnly ? "Min unit" : "Unit", cell: (it) => esc(money(it.asp)) },
     { label: "Qty", cell: (it) => (it.q || 0).toLocaleString() },
     { label: "Change", cell: (it) => qtyChange(it) },
   ]);
-  const valueTable = topTable("Deepest markets", "Single items holding the most listed value.", byValue, branch, [
+  const valueTable = topTable("Deepest markets", "Single items holding the most listed value.", byValue, itemBase, [
     { label: "Item", left: true, cell: (it, b) => itemLink(it, b) },
     { label: "Listed value", cell: (it) => esc(bigGold(it.mv)) },
     { label: "Qty", cell: (it) => (it.q || 0).toLocaleString() },
@@ -185,7 +185,7 @@ function renderMarketView(snapshot, threshold, analysisLabel = "") {
   const jokePanel = joke.length
     ? topTable("Excluded as joke listings",
         "Priced above " + bigGold(threshold) + " a unit — left out of the totals and lists above.",
-        joke.slice(0, 10), branch, [
+        joke.slice(0, 10), itemBase, [
           { label: "Item", left: true, cell: (it, b) => itemLink(it, b) },
           { label: "Unit", cell: (it) => esc(money(it.asp)) },
           { label: "Qty", cell: (it) => (it.q || 0).toLocaleString() },
@@ -234,7 +234,7 @@ export function renderMarketHtml(views, dims = {}, opts = {}) {
     return '<div class="vpane" data-realm="' + esc(v.realm) + '" data-faction="' + esc(v.faction) + '"' +
       (on ? "" : " hidden") + ">" + renderMarketView(v.snapshot, threshold,
         opts.tbcAnalysis ? (v.realm === "all" ? "TBC" : v.realm) +
-          (v.faction === "all" ? " combined" : " " + v.faction) : "") + "</div>";
+          (v.faction === "all" ? " combined" : " " + v.faction) : "", opts.itemBase) + "</div>";
   }).join("");
   const script = chips ? TOGGLE_SCRIPT : "";
 

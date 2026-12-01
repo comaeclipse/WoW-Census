@@ -160,3 +160,8 @@ if (!is_resource($proc) || proc_close($proc) !== 0) fwrite(STDERR, "warning: bui
 $proc = proc_open([PHP_BINARY, '-d', 'memory_limit=' . ini_get('memory_limit'), __DIR__ . '/build-item-wearers.php'],
   [STDIN, STDOUT, STDERR], $pipes, null, $env);
 if (!is_resource($proc) || proc_close($proc) !== 0) fwrite(STDERR, "warning: build-item-wearers.php failed; item pages build their wearers live\n");
+
+// Forever race pages from every inspected and Armory build (forever_race_profile_*).
+$proc = proc_open([PHP_BINARY, '-d', 'memory_limit=' . ini_get('memory_limit'), __DIR__ . '/build-forever-race-profiles.php'],
+  [STDIN, STDOUT, STDERR], $pipes, null, $env);
+if (!is_resource($proc) || proc_close($proc) !== 0) fwrite(STDERR, "warning: build-forever-race-profiles.php failed; Forever race pages keep their last build\n");

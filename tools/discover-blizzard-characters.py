@@ -173,18 +173,53 @@ def guild_jobs(conn, source, catalogs, limit):
             yield (r, realm, slug), url
 
 
-def ingest(conn, source, rows, checks=()):
+def guild_roster_record(source, region, body, catalog):
+    guild = body.get("guild") or {}
+    faction = (guild.get("faction") or {}).get("name")
+    name = guild.get("name")
+    realm = "" if source == "forever" else (guild.get("realm") or {}).get("slug", "")
+    members = body.get("members")
+    if not guild.get("id") or not name or faction not in ("Alliance", "Horde") or not isinstance(members, list):
+        return None
+    if source != "forever" and not realm:
+        return None
+    roster = {}
+    for entry in members:
+        character = entry["character"]
+        if not character.get("id") or not character.get("name"):
+            return None
+        member = {key: character[key] for key in ("id", "name", "name_search", "surname", "level",
+            "playable_class", "playable_race") if key in character}
+        home = (character.get("realm") or {}).get("slug")
+        if home:
+            member["realm"] = {"slug": home, "name": catalog.get(home)}
+        roster[character["id"]] = {"character": member}
+    return source, region, "".join(c for c in realm.casefold() if c.isalnum()), name.casefold(), faction, Json(list(roster.values()))
+
+
+def ingest(conn, source, rows, checks=(), rosters=()):
     with conn, conn.cursor() as cur:
         cur.execute("SET LOCAL enable_nestloop=off")
         cur.execute("SET LOCAL statement_timeout='4min'")
         cur.execute(QUEUE, (Json(rows), source))
         added = Counter(cur.fetchall())
+        if not checks:
+            cur.execute("SELECT to_regprocedure('marketlens_import.record_home_leaderboard_observations(text,jsonb)') IS NOT NULL")
+            if cur.fetchone()[0]:
+                cur.execute("SELECT marketlens_import.record_home_leaderboard_observations(%s,%s)", (source, Json(rows)))
         if checks:
             execute_values(cur, """INSERT INTO marketlens_import.blizzard_discovery_guild_checks
                 (source,region,realm,slug,status,checked_at) VALUES %s
                 ON CONFLICT (source,region,realm,slug) DO UPDATE SET
                     status=excluded.status,checked_at=excluded.checked_at""",
                 checks, template="(%s,%s,%s,%s,%s,now())")
+        if rosters:
+            # A guild can resolve through several connected realm aliases in one run.
+            unique = {record[:5]: record for record in rosters}
+            execute_values(cur, """INSERT INTO marketlens_import.blizzard_guild_rosters
+                (source_game,region,realm_key,name_key,faction,members) VALUES %s
+                ON CONFLICT (source_game,region,realm_key,name_key,faction) DO UPDATE
+                SET members=excluded.members,fetched_at=excluded.fetched_at""", list(unique.values()))
     print(f"{source}: {len(rows)} supplied identities; {sum(added.values())} new queued; {dict(added)}", flush=True)
 
 
@@ -205,6 +240,10 @@ def main():
             source text NOT NULL,region text NOT NULL,realm text NOT NULL,slug text NOT NULL,
             status integer NOT NULL,checked_at timestamptz NOT NULL,
             PRIMARY KEY(source,region,realm,slug))""")
+        cur.execute("""CREATE TABLE IF NOT EXISTS marketlens_import.blizzard_guild_rosters (
+            source_game text NOT NULL, region text NOT NULL, realm_key text NOT NULL, name_key text NOT NULL,
+            faction text NOT NULL, members jsonb NOT NULL, fetched_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (source_game,region,realm_key,name_key,faction))""")
     catalogs = {}
     failures = 0
     for region in REGIONS:
@@ -236,13 +275,16 @@ def main():
         ingest(conn, "mop-classic", rows)
         for source in SOURCES:
             jobs = list(guild_jobs(conn, source, catalogs, args.guilds_per_region))
-            roster_rows, checks, outcomes = [], [], Counter()
+            roster_rows, checks, rosters, outcomes = [], [], [], Counter()
             for ((region, realm, slug), _), (status, body) in zip(jobs, pool.map(lambda job: api.get(job[1]), jobs)):
                 outcomes[status] += 1
                 if status in (200, 403, 404):
                     checks.append((source, region, realm, slug, status))
                 if status != 200:
                     continue
+                record = guild_roster_record(source, region, body, catalogs.get(region, {}))
+                if record:
+                    rosters.append(record)
                 for member in body.get("members", []):
                     row = character_row(source, region, member["character"], catalogs.get(region, {}),
                                         "Blizzard guild roster", f"{realm}:{slug}" if realm else slug)
@@ -250,7 +292,7 @@ def main():
                         roster_rows.append(row)
             print(f"{source} guild responses: {dict(outcomes)}", flush=True)
             failures += sum(n for status, n in outcomes.items() if status not in (200, 403, 404))
-            ingest(conn, source, roster_rows, checks)
+            ingest(conn, source, roster_rows, checks, rosters)
     conn.close()
     if failures:
         raise SystemExit(f"{failures} Blizzard requests need retry")

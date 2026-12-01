@@ -128,7 +128,8 @@ def schema(cur) -> None:
 
 def candidates(cur, source: str, region: str | None, limit: int, min_level: int, name: str | None,
                realm: str | None = None, guild: str | None = None, guilded: bool = False,
-               skip_fetched: bool = False) -> list[dict]:
+               skip_fetched: bool = False, only_fetched: bool = False,
+               fetched_before: str | None = None) -> list[dict]:
     where = ["c.source_game=%s", "c.collection_region IN ('us','eu','kr','tw')", "c.level >= %s"]
     args: list[object] = [source, min_level]
     if region: where.append("c.collection_region=%s"); args.append(region)
@@ -144,6 +145,10 @@ def candidates(cur, source: str, region: str | None, limit: int, min_level: int,
               AND lower(p.realm_name)=lower(x.realm))
           AND NOT EXISTS (SELECT 1 FROM marketlens_import.character_armory_misses m
             WHERE m.source_game=%s AND m.region=x.region AND m.realm=x.realm AND m.name=x.name)"""
+    elif only_fetched:
+        skip = """WHERE EXISTS (SELECT 1 FROM marketlens_import.character_armory_profiles p
+            WHERE p.source_game=%s AND p.region=x.region AND lower(p.name)=lower(x.name)
+              AND lower(p.realm_name)=lower(x.realm) AND p.fetched_at < %s)"""
     # Newest sighting per character; with --guilded the biggest guilds come first, so whole rosters link.
     order = "guild_size DESC, region, guild, " if guilded else ""
     cur.execute(f"""WITH x AS (SELECT DISTINCT ON (c.collection_region,lower(c.realm),lower(c.name))
@@ -154,7 +159,7 @@ def candidates(cur, source: str, region: str | None, limit: int, min_level: int,
     sized AS (SELECT x.*, count(*) OVER (PARTITION BY x.region,x.guild) guild_size FROM x)
     SELECT region,realm,name,level,last_seen FROM sized x {skip}
     ORDER BY {order}region,lower(realm),lower(name) LIMIT %s""",
-      args + ([source, source] if skip_fetched else []) + [limit])
+      args + ([source, source] if skip_fetched else [source, fetched_before or "infinity"] if only_fetched else []) + [limit])
     rows = []
     for region_value, realm, char_name, level, last_seen in cur.fetchall():
         rows.append({"source": source, "region": region_value, "realm": realm, "realm_slug": slugify(realm),
@@ -240,17 +245,29 @@ def main() -> None:
     ap.add_argument("--guild")
     ap.add_argument("--guilded", action="store_true", help="only guild members, biggest guilds first")
     ap.add_argument("--skip-fetched", action="store_true", help="skip characters already enriched or known missing")
+    ap.add_argument("--only-fetched", action="store_true", help="only characters already enriched")
+    ap.add_argument("--fetched-before", help="with --only-fetched: only profiles fetched before this time")
+    ap.add_argument("--endpoints", help="comma-separated subset of endpoints ('' = profile only); "
+                    "skipped endpoints keep their previous snapshot values")
     ap.add_argument("--batch", type=int, default=50, help="commit every N results")
     ap.add_argument("--rate", type=float, default=5.0)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--no-reconcile", action="store_true", help="skip updating census rows afterwards")
     args = ap.parse_args()
+    if args.skip_fetched and args.only_fetched:
+        ap.error("--skip-fetched and --only-fetched exclude each other")
+    endpoints = None
+    if args.endpoints is not None:
+        endpoints = tuple(e for e in args.endpoints.split(",") if e)
+        unknown = set(endpoints) - set(ENDPOINTS)
+        if unknown:
+            ap.error(f"unknown endpoints: {', '.join(sorted(unknown))}")
     conn = psycopg2.connect(DSN); conn.autocommit = False
     with conn:
         with conn.cursor() as cur:
             schema(cur)
             rows = candidates(cur,args.source,args.region,args.limit,args.min_level,args.name,args.realm,args.guild,
-                              args.guilded,args.skip_fetched)
+                              args.guilded,args.skip_fetched,args.only_fetched,args.fetched_before)
     print(json.dumps({"source":args.source,"candidates":len(rows)}),flush=True)
     api = Blizzard(args.rate); pending = []; saved = missed = 0
 
@@ -259,7 +276,7 @@ def main() -> None:
             with conn.cursor() as cur:
                 for result in pending:
                     if result["status"] == 200:
-                        save(cur,result)
+                        save(cur,result,preserve_missing=endpoints is not None)
                     elif result["status"] in (403, 404):
                         cur.execute("""INSERT INTO marketlens_import.character_armory_misses
                           (source_game,region,realm,name,status,checked_at) VALUES (%s,%s,%s,%s,%s,now())
@@ -268,7 +285,7 @@ def main() -> None:
         pending.clear()
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
-        for i, result in enumerate(pool.map(lambda r: fetch_one(api,r), rows), 1):
+        for i, result in enumerate(pool.map(lambda r: fetch_one(api,r,endpoints), rows), 1):
             pending.append(result); saved += result["status"] == 200; missed += result["status"] in (403, 404)
             print(result["status"],result["region"],result["realm"],result["name"],flush=True)
             if len(pending) >= args.batch:

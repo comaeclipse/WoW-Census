@@ -742,12 +742,53 @@ function auction_sale_market(string $source, array $sale): array {
   return [$label, $faction];
 }
 
+/**
+ * Classic Era connected realms share a single auction house per faction.
+ * Older scans lack a region prefix, so resolve their known realm names here too.
+ */
+function classic_era_auction_market(string $realm, string $region): string {
+  static $byRealm = [];
+  if (!$byRealm) {
+    $clusters = [
+      'us' => [
+        'Whitemane' => 'Anathema|Arcanite Reaper|Bigglesworth|Blaumeux|Fairbanks|Kurinnaxx|Rattlegore|Smolderweb|Thunderfury',
+        'Mankrik' => 'Ashkandi|Pagle|Westfall|Windseeker',
+        'Atiesh' => 'Azuresong|Myzrael|Old Blanchy',
+        'Benediction' => 'Faerlina|Heartseeker|Incendius|Netherwind',
+        'Earthfury' => 'Herod|Kirtonos|Kromcrush|Skeram|Stalagg|Sulfuras|Thalnos',
+        'Arugal' => 'Felstriker|Yojamba',
+      ],
+      'eu' => [
+        'Firemaw' => 'Ashbringer|Bloodfang|Dragonfang|Earthshaker|Gandling|Golemagg|Mograine|Noggenfogger|Skullflame',
+        'Gehennas' => 'Dreadmist|Flamelash|Judgement|Razorgore|Shazzrah|Stonespine|Ten Storms',
+        'Pyrewood Village' => 'Mirage Raceway|Nethergarde Keep',
+        'Venoxis' => "Dragon's Call|Heartstriker",
+        'Lucifron' => 'Patchwerk|Transcendence',
+        'Everlook' => 'Lakeshire',
+        'Sulfuron' => 'Amnennar|Finkle',
+      ],
+    ];
+    foreach ($clusters as $clusterRegion => $groups) {
+      foreach ($groups as $anchor => $members) {
+        foreach (explode('|', $anchor . '|' . $members) as $member) {
+          $byRealm[strtolower($member)] = [$clusterRegion, $anchor . ' Cluster'];
+        }
+      }
+    }
+  }
+  $region = strtolower($region);
+  $group = $byRealm[strtolower(str_replace('’', "'", trim($realm)))] ?? null;
+  if ($group && ($region === '' || $region === $group[0])) return $group[1];
+  return $realm . ($region === '' ? '' : ' (' . strtoupper($region) . ')');
+}
+
 function edition_item_sales(string $source, int $id): ?array {
   if (!auction_sales_available()) return null;
   $rows = Db::all('SELECT region, realm, faction, item_name, quantity, unit_price, sold_at, posted_at, seconds_to_sell
     FROM addon_auction_sales WHERE source_game=? AND item_id=? ORDER BY sold_at DESC, event_key LIMIT 25', [$source, $id]);
   if (!$rows) return null;
   $stats = Db::first('SELECT count(*) AS n, percentile_cont(0.5) WITHIN GROUP (ORDER BY unit_price) AS med,
+      round(sum(total)::numeric / nullif(sum(quantity), 0)) AS avg_unit,
       percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds_to_sell) AS secs, count(seconds_to_sell) AS timed, max(sold_at) AS last
     FROM addon_auction_sales WHERE source_game=? AND item_id=?', [$source, $id]);
   $out = [];
@@ -755,11 +796,94 @@ function edition_item_sales(string $source, int $id): ?array {
   foreach ($rows as $r) {
     $name ??= trim((string)$r['item_name']) ?: null;
     [$label, $faction] = auction_sale_market($source, $r);
+    if ($source === 'classic') $label = classic_era_auction_market($r['realm'], (string)$r['region']) . ' · ' . $faction;
     $out[] = [(int)$r['sold_at'], $label, $faction, (int)$r['quantity'], (int)$r['unit_price'],
       $r['seconds_to_sell'] === null ? null : (int)$r['seconds_to_sell'], $r['posted_at'] === null ? null : (int)$r['posted_at']];
   }
   return ['rows' => $out, 'name' => $name, 'count' => (int)$stats['n'], 'median' => (int)round((float)$stats['med']),
+    'averageUnit' => $stats['avg_unit'] === null ? null : (int)$stats['avg_unit'],
     'medianSecs' => $stats['secs'] === null ? null : (int)round((float)$stats['secs']), 'timed' => (int)$stats['timed'], 'last' => (int)$stats['last']];
+}
+
+/** Plain-language interval around the median logged sale duration. */
+function item_sale_market_interval(int $seconds): string {
+  if ($seconds <= 5) return 'a few seconds';
+  if ($seconds < 60) return ((int)round($seconds / 5) * 5) . ' seconds';
+  if ($seconds < 3600) {
+    $minutes = (int)round($seconds / 60);
+    return $minutes === 1 ? 'a minute' : $minutes . ' minutes';
+  }
+  if ($seconds < 86400) {
+    $hours = (int)round($seconds / 3600);
+    return $hours === 1 ? 'an hour' : $hours . ' hours';
+  }
+  $days = (int)round($seconds / 86400);
+  return $days === 1 ? 'a day' : $days . ' days';
+}
+
+// Reagents per elixir from the Forever client recipe data, with one elixir per craft.
+// https://wowforever.ninja/professions/alchemy/
+const FOREVER_MARKET_ELIXIR_REAGENTS = [
+  2454 => [2449 => 1, 765 => 1, 3371 => 1],
+  2458 => [2449 => 2, 2447 => 1, 3371 => 1],
+  3382 => [2447 => 1, 2449 => 2, 3371 => 1],
+  5997 => [765 => 1, 2447 => 1, 3371 => 1],
+  247754 => [2447 => 1, 3371 => 1],
+  247755 => [765 => 1, 3371 => 1],
+];
+
+/** Completed sale estimates and reagent quotes from one Forever ruleset and faction. */
+function forever_elixir_market_report(int $id, array $reagents): ?array {
+  $ids = [$id, ...array_keys($reagents)];
+  $marks = implode(',', array_fill(0, count($ids), '?'));
+  $sales = [];
+  foreach (Db::all("SELECT item_id, region, realm, faction, quantity, total, sold_at, seconds_to_sell
+    FROM addon_auction_sales WHERE source_game = ? AND item_id IN ($marks)", [PROFESSION_SOURCE, ...$ids]) as $row) {
+    $key = auction_market_key(PROFESSION_SOURCE, $row['region'], $row['realm']);
+    if ($key === null || !in_array($row['faction'], ['Alliance', 'Horde'], true) || $row['quantity'] <= 0) continue;
+    $scope = $key . '|' . $row['faction'];
+    $entry = &$sales[(int)$row['item_id']][$scope];
+    $entry ??= ['count' => 0, 'units' => 0, 'total' => 0, 'last' => 0, 'times' => []];
+    $entry['count']++;
+    $entry['units'] += (int)$row['quantity'];
+    $entry['total'] += (int)$row['total'];
+    $entry['last'] = max($entry['last'], (int)$row['sold_at']);
+    if ($row['seconds_to_sell'] !== null) $entry['times'][] = (int)$row['seconds_to_sell'];
+    unset($entry);
+  }
+  $markets = $sales[$id] ?? [];
+  if (!$markets) return null;
+  uasort($markets, fn($a, $b) => [$b['count'], $b['last']] <=> [$a['count'], $a['last']]);
+  $scope = array_key_first($markets);
+  $marketSales = $markets[$scope];
+  [$key, $faction] = explode('|', $scope);
+  [$region, $ruleset] = explode(':', $key);
+  $quotes = [];
+  foreach (Db::all("SELECT DISTINCT ON (item_id, game) item_id, game, quantity, median, captured_at
+      FROM local_auction_snapshots WHERE source_game = ? AND item_id IN ($marks)
+      ORDER BY item_id, game, captured_at DESC", [PROFESSION_SOURCE, ...$ids]) as $row) {
+    $group = forever_realm_group($row['game']);
+    if (($group['key'] ?? null) !== $key || !str_ends_with($row['game'], '-' . $faction)) continue;
+    $itemId = (int)$row['item_id'];
+    if (($quotes[$itemId]['captured_at'] ?? 0) < $row['captured_at']) $quotes[$itemId] = $row;
+  }
+  $cost = 0;
+  $herbs = 0.0;
+  foreach ($reagents as $itemId => $quantity) {
+    $quote = $quotes[$itemId] ?? null;
+    $cost = $cost !== null && ($quote['median'] ?? 0) > 0 ? $cost + $quantity * (int)$quote['median'] : null;
+    if ($itemId === 3371) continue;
+    $material = $sales[$itemId][$scope] ?? null;
+    $herbs = $herbs !== null && $material ? $herbs + $quantity * $material['total'] / $material['units'] : null;
+  }
+  return [
+    'market' => strtoupper($region) . ' ' . $ruleset . ' · ' . $faction,
+    'count' => $marketSales['count'],
+    'averageUnit' => (int)round($marketSales['total'] / $marketSales['units']),
+    'typicalSecs' => count($marketSales['times']) >= 3 ? (int)round(median($marketSales['times'])) : null,
+    'listed' => isset($quotes[$id]) ? (int)$quotes[$id]['quantity'] : null,
+    'ingredientCost' => $cost, 'herbValue' => $herbs === null ? null : (int)round($herbs),
+  ];
 }
 
 /**
@@ -769,12 +893,12 @@ function edition_item_sales(string $source, int $id): ?array {
  * weighted by quantity.
  * Returns markets (key => [label, faction]), points [key, day noon unix, qty, lowest, median] and log [key, unix, qty, lowest, median].
  */
-function forever_item_markets(array $scans): array {
+function forever_item_markets(array $scans, bool $showNeutral = false): array {
   $markets = []; $byMarket = []; $log = [];
   foreach ($scans as [$realm, $faction, $t, $qty, $lo, $med]) {
     $group = forever_realm_group($realm) ?? ['key' => $realm, 'label' => realm_name($realm)];
     $key = $group['key'] . '|' . $faction;
-    $markets[$key] = [$group['label'] . ($faction === 'Neutral' ? '' : ' · ' . $faction), $faction];
+    $markets[$key] = [$group['label'] . ($faction === 'Neutral' && !$showNeutral ? '' : ' · ' . $faction), $faction];
     $byMarket[$key][] = [$realm, $t, $qty, $lo, $med];
     $log[] = [$key, $t, $qty, $lo, $med];
   }
@@ -1003,7 +1127,6 @@ function forever_item_html(array $item, string $stylesheet): string {
   $census_css = CENSUS_STYLESHEET;
   $name = esc($item['name']);
   $recentSales = item_recent_sales_html($item['sales']);
-  $wowhead = esc('https://www.wowhead.com/' . EDITIONS[PROFESSION_SOURCE]['branch'] . '/item=' . $item['id']);
   return <<<HTML
 <!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1022,7 +1145,6 @@ $style
   </header>
   <div class="page-controls"></div>
   <div class="panel census mkt"><div class="ptitle">$name &mdash; current listings</div>
-  <p class="hint" style="margin-top:0"><a href="$wowhead" target="_blank" rel="noopener">View on Wowhead</a></p>
   <table class="mkttable"><thead><tr><th class="l">Scanned (UTC)</th><th class="l">Realm</th><th class="r">Qty</th><th class="r">Lowest</th><th class="r">Median</th></tr></thead><tbody>$rows</tbody></table></div>
   $recentSales
 </div>

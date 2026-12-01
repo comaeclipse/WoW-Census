@@ -21,13 +21,13 @@ namespace Wow2008;
     </div>
 
     <!-- Top-100 breakdown -->
-    <?php component_start('section', ['title' => 'Top 100 at a Glance', 'icon' => 'r', 'sub' => 'Members of the 100 most popular guilds', 'body_class' => 'gsplit']) ?>
+    <?php component_start('section', ['title' => 'Top 100 at a Glance', 'icon' => 'r', 'sub' => 'Active members of the 100 largest guilds', 'body_class' => 'gsplit']) ?>
         <div class="panel"><h5 style="color:#ffd75a">By Realm</h5><div class="ring" id="ringRealm"></div></div>
         <div class="panel"><h5 style="color:#ffd75a">By Faction</h5><div class="ring" id="ringFac"></div></div>
     <?php component_end() ?>
 
     <!-- Guild list -->
-    <?php component_start('section', ['title' => 'Most Popular Guilds', 'icon' => 'g', 'sub' => 'Ranked by unique surveyed characters whose latest recorded guild has this name']) ?>
+    <?php component_start('section', ['title' => 'Largest Guilds', 'icon' => 'g', 'sub' => 'Ranked by recorded activity since ' . \GUILD_ACTIVITY_LABEL]) ?>
         <div class="gtools">
           <input id="gq" type="text" placeholder="Find a guild…" aria-label="Find a guild">
           <select class="realm-pick" id="grealm" aria-label="Realm">
@@ -44,7 +44,7 @@ namespace Wow2008;
             <th style="cursor:default;text-align:center">#</th>
             <th style="cursor:default">Guild</th>
             <th style="cursor:default">Faction</th>
-            <th style="cursor:default" class="num">Characters</th>
+            <th style="cursor:default" class="num">Active members</th>
           </tr></thead>
           <tbody id="grows"></tbody>
         </table>
@@ -52,7 +52,7 @@ namespace Wow2008;
         <p class="tfoot">All Realms shows the overall top 100. Choosing a realm shows that realm's top 25 guilds for each faction, ranked overall.</p>
     <?php component_end() ?>
 
-    <div class="source">Guild data from in-game /who samples · updated <?= e($updated) ?><?= count($realmList) <= 6 ? ' · covers ' . e(implode(', ', $realmList)) : '' ?></div>
+    <div class="source">Guild data from census sightings and Blizzard Armory · updated <?= e($updated) ?><?= count($realmList) <= 6 ? ' · covers ' . e(implode(', ', $realmList)) : '' ?></div>
   </main>
 
 <?php start_section('scripts') ?>

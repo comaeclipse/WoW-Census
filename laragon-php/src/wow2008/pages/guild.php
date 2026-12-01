@@ -14,23 +14,23 @@ namespace Wow2008;
     <?= component('banner', ['art' => 'guilds', 'title' => '<' . $name . '>', 'subtitle' => $subtitle . ' · ' . strtoupper($faction), 'subtitle_color' => '#ffd8a0', 'stamp' => 'Last seen: ' . $lastSeen . ' · Page generated: ' . $generated]) ?>
 
     <div class="tiles">
-      <?= component('stat', ['label' => 'Members seen', 'value' => fmt(count($members)), 'note' => 'latest known guild is this one']) ?>
+      <?= component('stat', ['label' => 'Active members', 'value' => fmt(count($members)), 'note' => 'since ' . \GUILD_ACTIVITY_LABEL]) ?>
       <?= component('stat', ['label' => 'Average level', 'value' => (string)$avgLevel, 'note' => 'highest seen ' . $maxLevel]) ?>
       <?= component('stat', ['label' => $armorySpecs ? 'Armory Builds' : 'Inspected', 'value' => fmt($inspected), 'note' => 'members with a known spec']) ?>
       <?= component('stat', ['label' => 'First seen', 'value' => $firstSeen, 'value_style' => 'font-size:15px;line-height:26px', 'note' => 'earliest member sighting']) ?>
     </div>
 
     <?php component_start('section', ['title' => 'Guild Makeup', 'icon' => 'g', 'sub' => $faction, 'body_class' => 'cols2']) ?>
-        <div class="panel"><h5 style="color:#ffd75a">Classes <small>members seen</small></h5><div class="bars" id="gClass"></div></div>
-        <div class="panel"><h5 style="color:#ffd75a">Races <small>members seen</small></h5><div class="bars" id="gRace"></div></div>
+        <div class="panel"><h5 style="color:#ffd75a">Classes <small>members</small></h5><div class="bars" id="gClass"></div></div>
+        <div class="panel"><h5 style="color:#ffd75a">Races <small>members</small></h5><div class="bars" id="gRace"></div></div>
     <?php component_end() ?>
 
     <?php component_start('section', ['title' => 'Specs & Levels', 'icon' => 'p', 'body_class' => 'cols2']) ?>
         <div class="panel"><h5 style="color:#ffd75a">Specs <small><?= e(fmt($inspected)) ?> <?= $armorySpecs ? 'Armory builds' : 'inspected' ?></small></h5><div class="bars wide" id="gSpec"></div></div>
-        <div class="panel"><h5 style="color:#ffd75a">Levels <small>members seen</small></h5><div class="bars" id="gLevel"></div></div>
+        <div class="panel"><h5 style="color:#ffd75a">Levels <small>members</small></h5><div class="bars" id="gLevel"></div></div>
     <?php component_end() ?>
 
-    <?php component_start('section', ['title' => 'Roster', 'icon' => 'r', 'sub' => 'Every character seen whose latest recorded guild is this one']) ?>
+    <?php component_start('section', ['title' => 'Roster', 'icon' => 'r']) ?>
         <div class="gtools">
           <input id="mq" type="text" placeholder="Find a member…" aria-label="Find a member">
           <select class="realm-pick" id="mclass" aria-label="Class">
@@ -43,16 +43,17 @@ namespace Wow2008;
             <th data-s="1" class="num">Level</th>
             <th data-s="2">Race</th>
             <th data-s="3">Class</th>
+            <?php if ($officialRoster): ?><th data-s="7">Realm</th><?php endif; ?>
             <th data-s="4">Zone</th>
             <th data-s="5">Last Seen</th>
           </tr></thead>
           <tbody id="mrows"></tbody>
         </table>
         <div class="pager" id="mpager"></div>
-        <p class="tfoot">Members are characters found in /who results whose most recent sighting showed this guild tag. Zone and level are from that sighting. <?= $armorySpecs ? 'Specs use each character’s active Blizzard Armory build.' : 'Specs come from inspections and are counted for the guild, not listed per character.' ?></p>
+        <p class="tfoot"><?= $officialRoster ? 'Members from the Blizzard roster are shown when a census sighting or Blizzard login is recorded on or after the activity cutoff.' : 'Membership and activity use available census and Armory records.' ?> <?= $armorySpecs ? 'Specs use each character’s active Blizzard Armory build.' : ($officialRoster ? '' : 'Specs come from in-game inspections.') ?></p>
     <?php component_end() ?>
 
-    <div class="source">Guild data from in-game /who samples and <?= $armorySpecs ? 'Blizzard Armory' : 'inspections' ?> · last member seen <?= e($lastSeen) ?></div>
+    <div class="source">Guild data from <?= $officialRoster || $armorySpecs ? 'Blizzard Armory and in-game sightings' : 'in-game sightings and inspections' ?> · last member seen <?= e($lastSeen) ?></div>
   </main>
 
 <?php start_section('scripts') ?>
@@ -67,22 +68,25 @@ const ALLIANCE_RACES = <?= js($allianceRaces) ?>;
 const PER = 50;
 
 // ---------- Breakdowns ----------
-function countBars(el, rows, tip) {
+function countBars(el, rows, tip, cap) {
   if (!rows.length) { el.innerHTML = '<p class="tfoot" style="color:#a8a8a8">No data available yet.</p>'; return; }
+  const rest = cap && rows.length > cap ? [...rows].sort((a, b) => b[1] - a[1]).slice(cap) : [];
+  if (rest.length) rows = rows.filter(r => !rest.includes(r));
   const max = Math.max(...rows.map(r => r[1]));
   el.innerHTML = rows.map(([n, c, col]) => `<div class="bar" data-tip="${esc(shortRace(n))}|${fmt(c)} ${c === 1 ? 'character' : 'characters'}|${tip(c)}">
     <span class="lbl" style="color:${col}">${esc(shortRace(n))}</span>
     <div class="track"><div class="fill" data-w="${c / max * 100}%" style="background:${col}"></div></div>
-    <span class="val">${fmt(c)}</span></div>`).join('');
+    <span class="val">${fmt(c)}</span></div>`).join('')
+    + (rest.length ? `<p class="tfoot" style="color:#a8a8a8">+ ${fmt(rest.length)} more (${fmt(rest.reduce((a, r) => a + r[1], 0))} characters)</p>` : '');
   grow(el);
 }
 const total = MEMBERS.length, pct = c => (c / total * 100).toFixed(1) + '% of members seen';
 countBars(document.getElementById('gClass'), Object.entries(CLASSES).map(([n, c]) => [n, c, COLOR[n]]), pct);
 countBars(document.getElementById('gRace'), Object.entries(RACES).map(([n, c]) => [n, c, ALLIANCE_RACES.includes(n) ? '#6fa8ff' : '#ff6a5a']), pct);
-countBars(document.getElementById('gLevel'), Object.entries(BANDS).map(([n, c]) => ['Level ' + n, c, '#c9a050']), pct);
+countBars(document.getElementById('gLevel'), Object.entries(BANDS).map(([n, c]) => ['Level ' + n, c, '#c9a050']), pct, 15);
 const inspected = SPECS.reduce((a, s) => a + s[2], 0);
 countBars(document.getElementById('gSpec'), SPECS.map(([cls, spec, c]) => [`${spec} ${cls}`, c, COLOR[cls]]),
-  c => (c / inspected * 100).toFixed(1) + (armorySpecs ? '% of members with an Armory build' : '% of inspected members'));
+  c => (c / inspected * 100).toFixed(1) + (armorySpecs ? '% of members with an Armory build' : '% of inspected members'), 15);
 
 // ---------- Roster ----------
 const mclass = document.getElementById('mclass');
@@ -103,14 +107,15 @@ function render() {
     th.innerHTML = th.textContent.replace(/[▲▼]/g, '').trim() + (+th.dataset.s === sortKey ? `<span class="arr">${sortDir < 0 ? '▼' : '▲'}</span>` : '');
   });
   const tb = document.getElementById('mrows');
-  tb.innerHTML = list.length ? list.slice(page * PER, page * PER + PER).map(([n, lvl, race, c, zone, seen, href]) => `<tr>
+  tb.innerHTML = list.length ? list.slice(page * PER, page * PER + PER).map(([n, lvl, race, c, zone, seen, href, realm]) => `<tr>
       <td><span class="rn">${href ? `<a href="${esc(href)}">${esc(n)}</a>` : esc(n)}</span></td>
       <td class="num">${lvl ?? '—'}</td>
       <td>${race ? esc(shortRace(race)) : '—'}</td>
       <td><span class="tc" style="color:${COLOR[c] ?? '#5a2a00'}">${c ? esc(c) : '—'}</span></td>
+      <?php if ($officialRoster): ?><td>${realm ? esc(realm) : '—'}</td><?php endif; ?>
       <td>${zone ? esc(zone) : '—'}</td>
       <td>${seen ?? '—'}</td></tr>`).join('')
-    : `<tr class="empty"><td colspan="6">No members match these filters.</td></tr>`;
+    : `<tr class="empty"><td colspan="<?= $officialRoster ? 7 : 6 ?>">No members match these filters.</td></tr>`;
 
   const pg = document.getElementById('mpager');
   let html = `<button data-p="${page - 1}" ${page === 0 ? 'disabled' : ''}>«</button>`;

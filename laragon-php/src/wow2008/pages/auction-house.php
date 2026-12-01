@@ -2,7 +2,7 @@
 namespace Wow2008;
 /**
  * Page: Auction House
- * Vars: $data (array, AH_DATA: generated, views), $realms, $factions (lists of [key, label]), $wowhead (item link prefix), $subtitle (string)
+ * Vars: $data (array, AH_DATA: generated, views), $realms, $factions (lists of [key, label]), $itemBase (item link prefix), $subtitle (string)
  */
 ?>
   <main class="main">
@@ -28,7 +28,7 @@ namespace Wow2008;
     <div class="ahgrid" id="ahMovers"></div>
     <div id="ahBody"></div>
 
-    <div class="source">Auction data from in-game scans · asking prices on listed auctions, not completed sales · <?= !empty($itemBase) ? 'click an item for its price history' : 'item names link to Wowhead' ?></div>
+    <div class="source">Auction data from in-game scans · asking prices on listed auctions, not completed sales<?= !empty($itemBase) ? ' · click an item for its price history' : '' ?></div>
 <?php if ($recentSales !== ''): ?>
     <?php component_start('section', ['title' => 'Recent Sales', 'icon' => 'g', 'sub' => 'Completed auctions across the edition from Journalator and TSM logs']) ?>
       <?= $recentSales ?>
@@ -66,8 +66,8 @@ function chg(p) {
 function badge(name, icon) {
   return `<span class="ic">${wowIcon(icon || 'inv_misc_questionmark', esc(name[0]))}</span>`;
 }
-const itemLink = it => it.id
-  ? <?php if (!empty($itemBase)): ?>`${badge(it.name, it.icon)}<a href="<?= e($itemBase) ?>${it.id}" title="Price history for ${esc(it.name)}">${esc(it.name)}</a>`<?php else: ?>`${badge(it.name, it.icon)}<a href="<?= e($wowhead) ?>${it.id}" target="_blank" rel="noopener">${esc(it.name)}</a>`<?php endif ?>
+const itemLink = it => it.id && <?= js($itemBase ?? null) ?>
+  ? `${badge(it.name, it.icon)}<a href="<?= e($itemBase) ?>${it.id}" title="Price history for ${esc(it.name)}">${esc(it.name)}</a>`
   : `${badge(it.name, it.icon)}${esc(it.name)}`;
 const titleCase = s => s.toLowerCase().replace(/(^|[\s&])\w/g, m => m.toUpperCase());
 

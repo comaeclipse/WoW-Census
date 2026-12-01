@@ -588,9 +588,24 @@ function load_inspects(string $source): array {
     WHERE i.source_game=? AND i.captured_at>=? ORDER BY i.captured_at DESC,i.guid COLLATE "C" LIMIT 10001',
     [$source, $source, $end - INSPECT_WINDOW_DAYS * 86400]);
   $truncated = count($rows) > 10000;
+  if ($truncated) array_pop($rows);
+  $records = normalize_inspect_rows($source, $rows);
+  $retained = Db::first('SELECT COUNT(*) n FROM characters WHERE source_game=?', [$source])['n'] ?? 0;
+  $linkedKeys = [];
+  foreach ($records as $r) if (($r['game'] ?? '') !== '') $linkedKeys[$r['game'] . ':' . js_string($r['characterKey'])] = true;
+  $history = Db::first('SELECT COUNT(*) n FROM character_inspects WHERE source_game=?', [$source])['n'] ?? 0;
+  $count = fn(callable $f) => count(array_filter($records, $f));
+  $model = ['source' => $source, 'lastT' => $end, 'windowDays' => INSPECT_WINDOW_DAYS, 'truncated' => $truncated, 'records' => $records,
+    'coverage' => ['inspected' => count($records), 'withSelectedTalents' => $count(fn($r) => count($r['talents']) > 0),
+      'withGear' => $count(fn($r) => count($r['gear']) > 0), 'linked' => count($linkedKeys), 'unmatched' => $count(fn($r) => ($r['game'] ?? '') === ''),
+      'ambiguous' => $count(fn($r) => $r['matchStatus'] === 'ambiguous'), 'retainedCensusCharacters' => $retained ?: 0, 'history' => $history ?: 0]];
+  return $cache[$source] = $model;
+}
+
+function normalize_inspect_rows(string $source, array &$rows): array {
   $records = []; $shared = [];
   // Raw rows are let go as they are read, and equal gear items, builds and strings are kept once.
-  for ($n = 0, $c = min(count($rows), 10000); $n < $c; $n++) {
+  for ($n = 0, $c = count($rows); $n < $c; $n++) {
     $r = $rows[$n]; $rows[$n] = null;
     $e = ['class' => $r['class_file'], 'spec' => $r['raw_spec_id'], 'list' => json_decode($r['nodes_json'], true)];
     $build = describe_build($e, $source);
@@ -617,16 +632,19 @@ function load_inspects(string $source): array {
       'importString' => $r['import_string'], 'rawSpecID' => $r['raw_spec_id'], 'rawRole' => $r['raw_role'],
       'gear' => $gear] + $build;
   }
-  $retained = Db::first('SELECT COUNT(*) n FROM characters WHERE source_game=?', [$source])['n'] ?? 0;
-  $linkedKeys = [];
-  foreach ($records as $r) if (($r['game'] ?? '') !== '') $linkedKeys[$r['game'] . ':' . js_string($r['characterKey'])] = true;
-  $history = Db::first('SELECT COUNT(*) n FROM character_inspects WHERE source_game=?', [$source])['n'] ?? 0;
-  $count = fn(callable $f) => count(array_filter($records, $f));
-  $model = ['source' => $source, 'lastT' => $end, 'windowDays' => INSPECT_WINDOW_DAYS, 'truncated' => $truncated, 'records' => $records,
-    'coverage' => ['inspected' => count($records), 'withSelectedTalents' => $count(fn($r) => count($r['talents']) > 0),
-      'withGear' => $count(fn($r) => count($r['gear']) > 0), 'linked' => count($linkedKeys), 'unmatched' => $count(fn($r) => ($r['game'] ?? '') === ''),
-      'ambiguous' => $count(fn($r) => $r['matchStatus'] === 'ambiguous'), 'retainedCensusCharacters' => $retained ?: 0, 'history' => $history ?: 0]];
-  return $cache[$source] = $model;
+  return $records;
+}
+
+/** All retained readable in-game inspections for a single Forever class. */
+function forever_class_inspect_records(string $classFile): array {
+  $rows = Db::uncached("SELECT DISTINCT ON (i.guid)
+      i.name,i.raw_name,i.class_file,i.race,i.level,i.guild,i.captured_at,i.realm,i.faction,i.match_status,
+      i.game,i.character_key,i.import_string,i.raw_spec_id,i.raw_role,'' AS gear_json,i.nodes_json,i.collection_region
+    FROM character_inspects_with_region i
+    WHERE i.source_game='forever' AND i.class_file=?
+      AND jsonb_typeof(NULLIF(i.nodes_json,'')::jsonb)='array' AND NULLIF(i.nodes_json,'')::jsonb<>'[]'::jsonb
+    ORDER BY i.guid,i.captured_at DESC", [$classFile]);
+  return normalize_inspect_rows('forever', $rows);
 }
 
 /** Region/name identity shared by Forever inspections and realm-free Armory profiles. */
@@ -675,7 +693,9 @@ function forever_armory_gear(?string $since = null): array {
         WHERE (c.region, c.character_id) > (?, ?)$cut ORDER BY c.region, c.character_id LIMIT 2000",
         array_merge([$afterRegion, $afterId], $since === null ? [] : [$since]));
     } catch (PDOException $e) {
-      if (in_array($e->getCode(), ['42P01', '42703'], true)) return [];
+      if (in_array($e->getCode(), ['42P01', '42703'], true)) {
+        return forever_armory_gear_from_snapshots($since);
+      }
       throw $e;
     }
     if (!$chars) break;
@@ -706,26 +726,74 @@ function forever_armory_gear(?string $since = null): array {
   return $out;
 }
 
+/** Transitional read for servers where the typed equipment tables are still unavailable. */
+function forever_armory_gear_from_snapshots(?string $since): array {
+  $cut = $since === null ? '' : ' AND p.last_login_at >= ?';
+  $rows = Db::uncached("WITH latest AS (
+      SELECT DISTINCT ON (s.region,s.character_id) s.region,s.character_id,s.equipment_json
+      FROM forever_armory_snapshots s JOIN forever_armory_profiles p USING (region,character_id)
+      WHERE s.equipment_json IS NOT NULL$cut ORDER BY s.region,s.character_id,s.snapshot_at DESC
+    )
+    SELECT region,character_id,
+      (SELECT jsonb_agg(jsonb_build_object('item', jsonb_build_object('id', i->'item'->'id'), 'name', i->'name',
+        'slot', jsonb_build_object('type', i->'slot'->'type'), 'quality', jsonb_build_object('type', i->'quality'->'type'),
+        'enchantments', jsonb_typeof(i->'enchantments') = 'array' AND jsonb_array_length(i->'enchantments') > 0))
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(equipment_json->'equipped_items') = 'array'
+          THEN equipment_json->'equipped_items' ELSE '[]'::jsonb END) i) items FROM latest",
+    $since === null ? [] : [$since]);
+  $gear = []; $shared = [];
+  foreach ($rows as $i => $row) {
+    $items = armory_gear(json_decode($row['items'] ?: '[]', true) ?: []);
+    foreach ($items as &$item) $item = $shared[serialize($item)] ??= $item;
+    unset($item);
+    $gear[$row['region'] . ':' . $row['character_id']] = $items;
+    unset($rows[$i]);
+  }
+  return $gear;
+}
+
 /** Latest active Armory talent build and equipment for each stored Forever character, normalized like character_inspects. */
-function forever_armory_talent_records(): array {
-  static $records = null;
-  if ($records !== null) return $records;
+function forever_armory_talent_records(?int $classId = null): array {
+  static $cached = null;
+  if ($classId === null && $cached !== null) return $cached;
   try {
-    // The newest ARMORY_AGGREGATE_LIMIT logins, as for the other editions' Armory characters: every record is
-    // held in the 512 MB web worker, and the Forever Armory passed 80,000 characters.
-    $cut = Db::uncached('SELECT last_login_at FROM forever_armory_profiles
-      ORDER BY last_login_at DESC NULLS LAST OFFSET ' . (ARMORY_AGGREGATE_LIMIT - 1) . ' LIMIT 1');
-    $since = $cut ? $cut[0]['last_login_at'] : null;
-    $cutSql = !$cut ? '' : ($since === null ? ' WHERE p.last_login_at IS NOT NULL' : ' WHERE p.last_login_at >= ?');
-    $rows = Db::uncached("SELECT b.region,b.character_id,b.full_name,b.ruleset_name,b.class_name,b.level,b.last_login_at,b.fetched_at,
+    $since = null;
+    if ($classId !== null) {
+      // The class rollup needs talents only, so it can read every profile in the class.
+      $where = ' WHERE p.class_id = ? AND lower(p.class_name) = ?';
+      $params = [$classId, js_lower(CLASS_META[FOREVER_CLASS_FILES[$classId]][0])];
+    } else {
+      // Shared gear and talent pages retain their memory bound.
+      $cut = Db::uncached('SELECT last_login_at FROM forever_armory_profiles
+        ORDER BY last_login_at DESC NULLS LAST OFFSET ' . (ARMORY_AGGREGATE_LIMIT - 1) . ' LIMIT 1');
+      $since = $cut ? $cut[0]['last_login_at'] : null;
+      $where = !$cut ? '' : ($since === null ? ' WHERE p.last_login_at IS NOT NULL' : ' WHERE p.last_login_at >= ?');
+      $params = $since === null ? [] : [$since];
+    }
+    // Reads the chosen characters' newest talent rows directly: forever_armory_current_builds groups every
+    // talent row of every character before any filter applies (23 s average on live). Each selected character's
+    // newest snapshot is read by primary key, and only the talent group the loop below keeps (the active one,
+    // else the first) is returned. Profiles are sorted before the join so the result needs only an incremental sort.
+    $rows = Db::uncached("SELECT p.region,p.character_id,p.full_name,p.ruleset_name,p.class_name,p.level,p.last_login_at,p.fetched_at,
         b.group_index,b.specialization_index,b.is_active,b.talents,p.race_name,p.faction,p.guild_name
-      FROM forever_armory_current_builds b JOIN forever_armory_profiles p USING(region,character_id)$cutSql
-      ORDER BY b.region,b.character_id,b.is_active DESC,b.group_index,b.specialization_index", $since === null ? [] : [$since]);
+      FROM (SELECT * FROM forever_armory_profiles p$where ORDER BY p.region,p.character_id) p
+      CROSS JOIN LATERAL (SELECT max(s.snapshot_at) AS snap FROM forever_armory_snapshots s
+        WHERE s.region=p.region AND s.character_id=p.character_id) l
+      CROSS JOIN LATERAL (SELECT * FROM (
+          SELECT t.group_index,t.specialization_index,t.is_active,
+            jsonb_agg(jsonb_build_object('id',t.talent_id,'name',t.talent_name,'rank',t.talent_rank,'spell_id',t.spell_id)
+              ORDER BY t.talent_index) FILTER (WHERE t.talent_id IS NOT NULL) AS talents,
+            first_value(t.group_index) OVER (ORDER BY t.is_active DESC,t.group_index,t.specialization_index) AS chosen
+          FROM forever_armory_talents t
+          WHERE t.region=p.region AND t.character_id=p.character_id AND t.snapshot_at=l.snap
+          GROUP BY t.group_index,t.specialization_index,t.is_active,t.specialization_id,t.specialization_name,t.spent_points
+        ) g WHERE g.group_index=g.chosen) b
+      ORDER BY p.region,p.character_id,b.is_active DESC,b.group_index,b.specialization_index", $params);
   } catch (PDOException $e) {
-    if (in_array($e->getCode(), ['42P01', '42703'], true)) return $records = [];
+    if (in_array($e->getCode(), ['42P01', '42703'], true)) return [];
     throw $e;
   }
-  $gearById = forever_armory_gear($since === null ? null : (string)$since);
+  $gearById = $classId === null ? forever_armory_gear($since === null ? null : (string)$since) : [];
   $shared = [];
   $classFiles = [];
   foreach (CLASS_META as $file => $meta) $classFiles[js_lower($meta[0])] = $file;
@@ -775,6 +843,7 @@ function forever_armory_talent_records(): array {
     }
   }
   if ($group !== null) $emit($id, $group);
+  if ($classId === null) $cached = $records;
   return $records;
 }
 
@@ -916,16 +985,8 @@ function talent_sample_identity(string $source, array $r): ?string {
   return $name !== '' && $realm !== '' && $region !== '' ? $region . '|' . js_lower($realm) . '|' . js_lower($name) : null;
 }
 
-/**
- * Records used by the talent, gear, class and race pages: the newest valid record per character across
- * in-game inspects and the Armory, for every edition. When the chosen record has no gear, the other
- * source's gear for the same character is kept.
- */
-function load_talent_samples(string $source): array {
-  static $cache = [];
-  if (isset($cache[$source])) return $cache[$source];
-  $inspects = load_inspects($source);
-  $armory = $source === 'forever' ? forever_armory_talent_records() : character_armory_records($source);
+/** Choose one readable build per character, using the newer observation when both are readable. */
+function merge_talent_records(string $source, array $inspects, array $armory): array {
   $combined = [];
   $add = function (array $r) use (&$combined, $source): void {
     $r['provenance'] ??= 'inspect';
@@ -940,9 +1001,22 @@ function load_talent_samples(string $source): array {
       $combined[$identity]['record']['gear'] = $r['gear'];
     }
   };
-  foreach ($inspects['records'] as $r) $add($r);
+  foreach ($inspects as $r) $add($r);
   foreach ($armory as $r) $add($r);
-  $records = array_values(array_map(fn($x) => $x['record'], $combined));
+  return array_values(array_map(fn($x) => $x['record'], $combined));
+}
+
+/**
+ * Records used by the talent, gear, class and race pages: the newest valid record per character across
+ * in-game inspects and the Armory, for every edition. When the chosen record has no gear, the other
+ * source's gear for the same character is kept.
+ */
+function load_talent_samples(string $source): array {
+  static $cache = [];
+  if (isset($cache[$source])) return $cache[$source];
+  $inspects = load_inspects($source);
+  $armory = $source === 'forever' ? forever_armory_talent_records() : character_armory_records($source);
+  $records = merge_talent_records($source, $inspects['records'], $armory);
   $sources = ['inspect' => 0, 'armory' => 0];
   foreach ($records as $r) $sources[$r['provenance']] = ($sources[$r['provenance']] ?? 0) + 1;
   $count = fn(callable $f) => count(array_filter($records, $f));

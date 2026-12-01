@@ -1,0 +1,10 @@
+[Unit]
+Description=Publish Forever class profiles from all recorded talent builds
+After=postgresql.service nginx.service
+Wants=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/wowcensus-forever-class-profiles
+TimeoutStartSec=20min
+Nice=10

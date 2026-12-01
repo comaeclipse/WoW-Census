@@ -170,6 +170,10 @@
   .main .seg{flex-wrap:wrap}
   .main .section,.main .stat,.main .cols2>*{min-width:0}
   .main .ccard .tp .mini{width:60px}
+  .main .ccards{grid-template-columns:1fr}
+  .topbar{display:none}
+  .main .tlist{grid-template-columns:1fr}
+  .main #hybSection{display:none}
   .main .race-hero,.main .census-banner{overflow:hidden}
   .main table{font-size:10px}
   .main .section-bd{overflow-x:auto}

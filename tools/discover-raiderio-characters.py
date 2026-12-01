@@ -144,6 +144,10 @@ def main():
         with conn, conn.cursor() as cur:
             cur.execute(SEED, (Json(list(candidates.values())), season))
             added = cur.rowcount
+            cur.execute("SELECT to_regprocedure('marketlens_import.record_home_leaderboard_observations(text,jsonb)') IS NOT NULL")
+            if cur.fetchone()[0]:
+                cur.execute("SELECT marketlens_import.record_home_leaderboard_observations(%s,%s)",
+                            ("retail", Json(list(candidates.values()))))
             cur.execute("""INSERT INTO marketlens_import.raiderio_discovery_cursor VALUES (%s,%s,%s)
                 ON CONFLICT (region) DO UPDATE SET season=excluded.season,next_page=excluded.next_page""",
                 (region, season, page))

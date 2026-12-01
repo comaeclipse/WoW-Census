@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+refreshed=$(runuser -u postgres -- psql -XqAt -v ON_ERROR_STOP=1 marketlens -c   "SET statement_timeout='12min'; SELECT marketlens_import.refresh_homepage_observations();")
+if [[ $refreshed == f ]]; then
+  exit 0
+fi
+[[ $refreshed == t ]]
+
+curl --fail --silent --show-error --insecure --max-time 60   -H 'Host: wowcensus.io' -H 'X-WoWCensus-Refresh: 1' -H 'Accept: text/html'   https://127.0.0.1/ >/dev/null
+
+set -a
+. /etc/wowcensus/cloudflare.env
+set +a
+python3 - <<'PY'
+import json
+import os
+from urllib.request import Request, urlopen
+
+url = f"https://api.cloudflare.com/client/v4/zones/{os.environ['CF_ZONE_ID']}/purge_cache"
+request = Request(url, data=json.dumps({"files": [
+    "https://wowcensus.io/", "https://wowcensus.io/index.html"
+]}).encode(), headers={"Authorization": "Bearer " + os.environ["CF_API_TOKEN"], "Content-Type": "application/json"})
+with urlopen(request, timeout=30) as response:
+    if not json.load(response).get("success"):
+        raise SystemExit("Cloudflare did not accept the homepage purge")
+PY

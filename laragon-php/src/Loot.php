@@ -17,6 +17,28 @@ function loot_tables_ready(): bool {
   return $ok ??= (bool)(Db::first("SELECT to_regclass('addon_loot_items') IS NOT NULL AS ok")['ok'] ?? false);
 }
 
+/** Resolve Forever loot-source IDs against the journal and the measured bestiary. */
+function forever_loot_npc_refs(array $ids): array {
+  $refs = [];
+  $unmatched = [];
+  foreach ($ids as $id) {
+    $slug = forever_npc_slug_by_id($id);
+    if ($slug === null) $unmatched[] = $id;
+    else $refs[$id] = ['name' => forever_npcs()[$slug]['boss']['name'], 'slug' => $slug];
+  }
+  if (!$unmatched || !bestiary_ready()) return $refs;
+  $marks = implode(',', array_fill(0, count($unmatched), '?'));
+  foreach (Db::all("SELECT DISTINCT ON (n.npc_id) n.npc_id, n.name,
+        EXISTS (SELECT 1 FROM combatlog_npc_levels l WHERE l.source_game = n.source_game AND l.npc_id = n.npc_id) AS has_page
+      FROM combatlog_npc_names n
+     WHERE n.source_game = ? AND n.npc_id IN ($marks) AND n.name <> ''
+     ORDER BY n.npc_id, n.last_seen DESC, n.file_key", [DUNGEON_SOURCE, ...$unmatched]) as $row) {
+    $slug = $row['has_page'] ? forever_npc_slug($row['name']) : null;
+    $refs[(int)$row['npc_id']] = ['name' => $row['name'], 'slug' => $slug ?: null];
+  }
+  return $refs;
+}
+
 /**
  * rows[] = ['kind' => npc|world|quest, 'id', 'name', 'windows' => times looted / turned in,
  *           'drops' => windows that gave this item, 'qty' => units received, 'rate' => 0..1, 'last' => unix]
@@ -37,11 +59,17 @@ function item_loot_sources(string $sourceGame, int $id): ?array {
                        WHERE source_game = ? AND kind = h.kind AND source_id = h.source_id) w ON true",
     [$sourceGame, $id, $sourceGame]);
   if (!$rows) return null;
+  $npcIds = $sourceGame === DUNGEON_SOURCE
+    ? array_map(fn($r) => (int)$r['source_id'], array_filter($rows, fn($r) => $r['kind'] === 'npc'))
+    : [];
+  $npcRefs = $npcIds ? forever_loot_npc_refs($npcIds) : [];
   $out = [];
   foreach ($rows as $r) {
     $windows = max(1, (int)$r['windows']);
+    $ref = $r['kind'] === 'npc' ? ($npcRefs[(int)$r['source_id']] ?? null) : null;
     $out[] = ['kind' => (string)$r['kind'], 'id' => (int)$r['source_id'],
-      'name' => (string)($r['name'] ?? '') !== '' ? (string)$r['name'] : (['npc' => 'Mob', 'world' => 'Object', 'quest' => 'Quest'][$r['kind']] ?? ucfirst((string)$r['kind'])) . ' #' . $r['source_id'],
+      'name' => $ref['name'] ?? ($r['name'] ?: (['npc' => 'Mob', 'world' => 'Object', 'quest' => 'Quest'][$r['kind']] ?? ucfirst((string)$r['kind'])) . ' #' . $r['source_id']),
+      'npcSlug' => $ref['slug'] ?? null,
       'windows' => $windows, 'drops' => (int)$r['drops'], 'qty' => (int)$r['qty'],
       'rate' => min(1.0, (int)$r['drops'] / $windows), 'last' => (int)$r['last']];
   }

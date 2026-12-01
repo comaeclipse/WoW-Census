@@ -19,10 +19,10 @@ namespace Wow2008;
         <div class="panel"><ol class="board" id="specBoard"></ol></div>
       <?php component_end() ?>
       <div>
-        <?php component_start('section', ['title' => 'Class Mix', 'icon' => 'p', 'sub' => 'of the inspected sample']) ?>
+        <?php component_start('section', ['title' => 'Class Mix', 'icon' => 'p', 'sub' => 'of the inspected sample', 'id' => 'mixSection']) ?>
           <div class="cstrip" id="mixStrip"></div><div class="ckey" id="mixKey"></div>
         <?php component_end() ?>
-        <?php component_start('section', ['title' => 'Hybrids & Unknowns', 'icon' => 'r', 'style' => 'margin:0']) ?>
+        <?php component_start('section', ['title' => 'Hybrids & Unknowns', 'icon' => 'r', 'style' => 'margin:0', 'id' => 'hybSection']) ?>
             <p class="note" style="margin:0 0 8px">Builds with points spread across trees. They're counted by class and kept out of the spec ranking.</p>
             <div class="panel"><ol class="board" id="hybBoard"></ol></div>
         <?php component_end() ?>
@@ -209,6 +209,15 @@ document.getElementById('cchips').addEventListener('click', e => {
   document.querySelectorAll('#cchips button').forEach(b => b.classList.toggle('on', b === e.target));
   renderCards();
 });
+
+// On phones the class mix sits right under the race banner; on wider screens it stays beside the spec board.
+const mixSection = document.getElementById('mixSection'), mixHome = mixSection.parentNode;
+const phone = matchMedia('(max-width:900px)');
+const placeMix = () => phone.matches
+  ? document.getElementById('hero').after(mixSection)
+  : mixHome.prepend(mixSection);
+placeMix();
+phone.addEventListener('change', placeMix);
 
 window.addEventListener('popstate', e => show((e.state && e.state.slug) || slugFromUrl() || ROUTE.initial, false));
 const start = slugFromUrl() || ROUTE.initial;

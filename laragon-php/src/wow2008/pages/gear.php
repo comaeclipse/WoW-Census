@@ -2,7 +2,7 @@
 namespace Wow2008;
 /**
  * Page: Gear
- * Vars: $data (array, GEAR_DATA: latest, generated, slots, wowhead, source counts, itemBase), $subtitle (string)
+ * Vars: $data (array, GEAR_DATA: latest, generated, slots, source counts, itemBase), $subtitle (string)
  */
 ?>
   <main class="main">
@@ -34,7 +34,7 @@ namespace Wow2008;
           </tr></thead>
           <tbody id="sdRows"></tbody>
         </table>
-        <p class="tfoot">"% of slot" counts only players who had something equipped in that slot. Item names link to Wowhead.</p>
+        <p class="tfoot">"% of slot" counts only players who had something equipped in that slot.</p>
     <?php component_end() ?>
 
     <!-- Slot overview -->
@@ -51,7 +51,7 @@ namespace Wow2008;
         </table>
     <?php component_end() ?>
 
-    <div class="source">Gear data from <?= number_format($data['inspectBuilds']) ?> in-game inspections and <?= number_format($data['armoryBuilds']) ?> last-logout Armory profiles after character-level deduplication · item names link to Wowhead</div>
+    <div class="source">Gear data from <?= number_format($data['inspectBuilds']) ?> in-game inspections and <?= number_format($data['armoryBuilds']) ?> last-logout Armory profiles after character-level deduplication</div>
   </main>
 
 <?php start_section('scripts') ?>
@@ -138,7 +138,7 @@ function selectSlot(name, scroll) {
     <td class="rk" style="text-align:center">${i < 3 ? `<span class="medal m${i + 1}" style="width:22px;height:22px;margin:0 auto;font-size:11px">${i + 1}</span>` : i + 1}</td>
     <td><div class="ib"><span class="mini-ic" style="outline:1px solid ${QCOL[it[1]]}">${wowIcon(it[5], glyph(name, QCOL[it[1]]))}</span>
       ${G.itemBase ? `<a class="iname" style="color:${QCOL[it[1]]}" href="${G.itemBase}${it[2]}" title="Prices and who wears ${esc(it[0])}">${esc(it[0])}</a>`
-        : `<a class="iname" style="color:${QCOL[it[1]]}" href="${G.wowhead}${it[2]}" target="_blank" rel="noopener">${esc(it[0])}</a>`}</div></td>
+        : `<span class="iname" style="color:${QCOL[it[1]]}">${esc(it[0])}</span>`}</div></td>
     <td class="num" style="color:#ffd75a;font-weight:bold">${fmt(it[3])}</td>
     <td class="num"><div class="gbar"><div class="track" style="background:#000;border-color:#3a3020"><div class="fill" data-w="${it[4] / max * 100}%" style="background:${QCOL[it[1]]}"></div></div>
       <span style="color:#d8c8a0">${it[4]}%</span></div></td></tr>`).join('');

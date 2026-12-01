@@ -36,5 +36,23 @@ function homepage_update_times(): array {
     $merge(Db::uncached("SELECT 'forever' AS source_game, FLOOR(EXTRACT(EPOCH FROM fetched_at))::bigint AS refreshed_at
       FROM forever_armory_profiles ORDER BY fetched_at DESC NULLS LAST LIMIT 1"));
   }
+  foreach (homepage_observation_counts() as $source => $row) {
+    if (isset(EDITIONS[$source])) $times[$source] = max($times[$source] ?? 0, (int)$row['last_observed']);
+  }
   return $times;
+}
+
+
+/** Homepage-only totals treat every retained character observation as evidence. */
+function homepage_observation_counts(): array {
+  static $counts;
+  if ($counts !== null) return $counts;
+  try {
+    $rows = Db::uncached('SELECT source_game, tracked, seen_7d, prior_7d, array_to_json(daily) daily, last_observed
+      FROM homepage_observation_stats');
+  } catch (PDOException $e) {
+    if ($e->getCode() !== '42P01') throw $e;
+    return $counts = [];
+  }
+  return $counts = array_column($rows, null, 'source_game');
 }

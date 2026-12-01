@@ -177,11 +177,16 @@ function armory_item_model(string $source, int $id): ?array {
   $scans = []; $seen = [];
   foreach ($market as $m) {
     $game = preg_replace('/^realm:(?:(?:us|eu|kr|tw|cn):[a-z-]+:)?/', '', (string)$m['game']);
-    $key = $game . '|' . $m['captured_at'];
+    $faction = preg_match('/-(Alliance|Horde)$/', $game, $match) ? $match[1] : 'Neutral';
+    $realm = preg_replace('/-(Alliance|Horde)$/', '', $game);
+    if ($source === 'classic') {
+      preg_match('/^realm:(us|eu|kr|tw|cn):/', (string)$m['game'], $region);
+      $realm = classic_era_auction_market(preg_replace('/-Neutral$/', '', $realm), $region[1] ?? '');
+    }
+    $key = ($source === 'classic' ? $realm . '|' . $faction : $game) . '|' . $m['captured_at'];
     if (isset($seen[$key])) continue;
     $seen[$key] = true;
-    $faction = preg_match('/-(Alliance|Horde)$/', $game, $match) ? $match[1] : 'Neutral';
-    $scans[] = [preg_replace('/-(Alliance|Horde)$/', '', $game), $faction, (int)$m['captured_at'], (int)$m['quantity'],
+    $scans[] = [$realm, $faction, (int)$m['captured_at'], (int)$m['quantity'],
       (int)$m['lowest'], (int)$m['median'], (int)$m['weighted_average']];
   }
   return ['source' => $source, 'id' => $id, 'name' => $name, 'icon' => $icons[$id] ?? $icons[(string)$id] ?? ($wearers['icon'] ?? null),
@@ -198,16 +203,15 @@ function armory_item_html(string $source, array $item): string {
   $title = $item['name'] . ' – ' . $label . ($item['scans'] ? ' Auction Price History' : ' Item');
   $canonical = SITE_ORIGIN . armory_item_path($source, $item['id']);
   $icon = $item['icon'] ?: 'inv_misc_questionmark';
-  $m = forever_item_markets($item['scans']); $newest = [];
+  $m = forever_item_markets($item['scans'], $source === 'classic'); $newest = [];
   foreach ($m['log'] as $row) if (!isset($newest[$row[0]]) || $row[1] > $newest[$row[0]][1]) $newest[$row[0]] = $row;
   usort($newest, fn($a, $b) => $b[2] <=> $a[2]); $rows = '';
   foreach ($newest as [$key, $t, $qty, $lo, $med]) $rows .= '<tr><td class="l">' . esc(gmdate('Y-m-d H:i', $t)) . '</td><td class="l">' . esc($m['markets'][$key][0]) . '</td><td class="r">' . js_locale($qty) . '</td><td class="r">' . esc(money($lo)) . '</td><td class="r">' . esc(money($med)) . '</td></tr>';
   $nav = edition_nav($source, 'auctionhouse.html'); $heading = page_heading('WoWCensus', $nav, $title); $css = esc(edition_path($source) . stylesheet()['name']);
   $desc = $item['scans'] ? $label . ' auction house prices and current listed supply for ' . $item['name'] . ' from in-game scans.'
     : $label . ' item profile for ' . $item['name'] . ($item['sales'] ? ', including completed auction sales.' : '.');
-  $wowhead = 'https://www.wowhead.com/' . (EDITIONS[$source]['branch'] !== '' ? EDITIONS[$source]['branch'] . '/' : '') . 'item=' . $item['id'];
   $market = $rows !== '' ? '<div class="panel census mkt"><div class="ptitle">Current listings</div><table class="mkttable"><thead><tr><th class="l">Scanned (UTC)</th><th class="l">Market</th><th class="r">Qty</th><th class="r">Lowest</th><th class="r">Median</th></tr></thead><tbody>' . $rows . '</tbody></table></div>' : '<div class="panel"><p class="hint">No auction listing has been observed for this item yet.</p></div>';
-  return localize_content('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' . seo_head($title . ' – WoWCensus', $desc, $canonical) . '<link rel="stylesheet" href="' . $css . '"></head><body><div class="wrap"><header class="ihead"><div class="page-heading">' . $heading . $nav['games'] . '</div>' . $nav['breadcrumbs'] . '</header><main><div class="panel census"><div class="ptitle"><img src="/assets/images/wow/icons/large/' . esc($icon) . '.jpg" width="40" height="40" alt=""> ' . esc($item['name']) . '</div><p class="hint">' . esc($item['cat'] ?: 'Item') . ' · Item ID ' . $item['id'] . ' · <a href="' . esc($wowhead) . '" target="_blank" rel="noopener">View on Wowhead</a></p></div>' . $market . item_recent_sales_html($item['sales']) . '</main></div></body></html>\n');
+  return localize_content('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' . seo_head($title . ' – WoWCensus', $desc, $canonical) . '<link rel="stylesheet" href="' . $css . '"></head><body><div class="wrap"><header class="ihead"><div class="page-heading">' . $heading . $nav['games'] . '</div>' . $nav['breadcrumbs'] . '</header><main><div class="panel census"><div class="ptitle"><img src="/assets/images/wow/icons/large/' . esc($icon) . '.jpg" width="40" height="40" alt=""> ' . esc($item['name']) . '</div><p class="hint">' . esc($item['cat'] ?: 'Item') . ' · Item ID ' . $item['id'] . '</p></div>' . $market . item_recent_sales_html($item['sales']) . '</main></div></body></html>\n');
 }
 
 /** Profile ids for names on one census realm. Ambiguous cross-region matches are left unlinked. */

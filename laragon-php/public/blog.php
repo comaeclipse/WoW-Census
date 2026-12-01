@@ -8,6 +8,11 @@ header('X-Content-Type-Options: nosniff');
 header('Cache-Control: private, no-store');
 header('Cloudflare-CDN-Cache-Control: no-store');
 
+if (($_GET['id'] ?? null) === '10' && in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)) {
+    header('Location: ' . forever_dungeon_healing_path('the-deadmines'), true, 301);
+    exit;
+}
+
 $posts = require dirname(__DIR__) . '/src/blog-posts.php';
 $categories = require dirname(__DIR__) . '/src/blog-categories.php';
 $id = $_GET['id'] ?? null;

@@ -4,7 +4,7 @@ namespace Wow2008;
  * Page: one WoW: Forever profession's auction-house overview.
  * Vars: $slug, $prof (PROFESSIONS entry), $cards (every trade, for the switcher), $data (generated, views: realm, faction, scanned, empty,
  *       p: {mats, crafted, recipes: rows [name, id, icon, qty, unit cu, value cu, change], *Count, units, value, items}),
- *       $realms, $factions (lists of [key, label]), $wowhead (item link prefix), $subtitle
+ *       $realms, $factions (lists of [key, label]), $itemBase (item link prefix), $subtitle
  */
 $gathering = $prof['role'] === 'Gathering';
 ?>

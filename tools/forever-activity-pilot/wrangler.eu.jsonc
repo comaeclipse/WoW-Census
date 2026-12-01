@@ -1,0 +1,9 @@
+{
+  "name": "wowcensus-forever-activity-eu",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-11-26",
+  "workers_dev": false,
+  "preview_urls": false,
+  "triggers": { "crons": [] },
+  "vars": { "REGION": "eu" }
+}

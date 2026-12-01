@@ -57,6 +57,10 @@ function route_request(string $path): ?array {
     return $c ? [$html, edition_character_html($c)] : null;
   }
   // WoW: Forever dungeons: /forever/dungeons/ and /forever/dungeons/<slug>/.
+  if (preg_match('#^/forever/dungeon/([a-z0-9-]+)/(route|healing|tank|dps)/?$#', $path, $m)) {
+    $page = forever_dungeons_html($m[1], edition_path(DUNGEON_SOURCE) . $cssName, $m[2]);
+    return $page === null ? null : [$html, localize_content($page)];
+  }
   if (preg_match('#^/forever/dungeons(?:/([a-z0-9-]+))?/?(?:index\.html)?$#', $path, $m)) {
     $page = forever_dungeons_html(($m[1] ?? '') !== '' ? $m[1] : null, edition_path(DUNGEON_SOURCE) . $cssName);
     return $page === null ? null : [$html, localize_content($page)];

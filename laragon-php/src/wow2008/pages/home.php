@@ -16,8 +16,8 @@ $spark = function (array $vals): string {
 $listed = array_values(array_filter($editions, fn($ed) => $ed['source'] !== 'classic-beta'));
 $top = $editions[0] ?? null;
 $slides = [];
-if ($top) $slides[] = ['lava-dragon', $top['name'] . ': ' . fmt($top['n7']) . ' characters seen this week',
-  'The busiest edition in our scans over the last seven days.', $top['href'], 'See the census »'];
+if ($top) $slides[] = ['lava-dragon', $top['name'] . ': ' . fmt($top['n7']) . ($allObservations ? ' characters observed this week' : ' characters seen this week'),
+  'The edition with the most characters observed over the last seven days.', $top['href'], 'See the census »'];
 foreach (array_slice($news, 0, 2) as $i => $post)
   $slides[] = [$i ? 'moonbrook' : 'molten-core', $post['title'], mb_strimwidth($post['excerpt'], 0, 150, '…'), '/blog.php?id=' . $post['id'], 'Read more »'];
 $slides[] = ['realms', 'Every realm, side by side', 'Compare population and faction balance across the realms we scan.', '/realms', 'Open the Realm Viewer »'];
@@ -57,14 +57,14 @@ $thumbs = ['shoutbox-stone.avif', 'banner-census.webp', 'banner-guilds.webp'];
 
     <div class="tiles">
       <div class="stat"><b><?= e(fmt($totals['tracked'])) ?></b><span>Characters tracked</span><em>across <?= count($editions) ?> editions</em></div>
-      <div class="stat"><b><?= e(fmt($totals['seen7'])) ?></b><span>Seen last 7 days</span><em>across <?= (int)$totals['seen7Editions'] ?> editions</em></div>
+      <div class="stat"><b><?= e(fmt($totals['seen7'])) ?></b><span><?= $allObservations ? 'Observed last 7 days' : 'Seen last 7 days' ?></span><em>across <?= (int)$totals['seen7Editions'] ?> editions</em></div>
       <div class="stat"><b><?= e(fmt($totals['realms'])) ?></b><span>Realms surveyed</span><em>in the census sample</em></div>
       <div class="stat"><b data-ago="<?= (int)$totals['newestT'] ?>" data-short id="home-last-scan"><?= e(gmdate('M j', (int)$totals['newestT'])) ?></b><span>Since last update</span><em id="home-last-scan-edition"><?= e($totals['newestName']) ?></em></div>
     </div>
 
-    <?php component_start('section', ['title' => 'Pick Your Edition', 'sub' => 'Sorted by characters seen this week', 'body_class' => 'flush']) ?>
+    <?php component_start('section', ['title' => 'Pick Your Edition', 'sub' => $allObservations ? 'Sorted by characters observed in the last 7 days' : 'Sorted by characters seen this week', 'body_class' => 'flush']) ?>
         <table class="dir">
-          <thead><tr><th colspan="2">Edition</th><th>Seen 7d</th><th>This week</th><th class="r">Tracked</th><th>Updated</th></tr></thead>
+          <thead><tr><th colspan="2">Edition</th><th><?= $allObservations ? 'Observed 7d' : 'Seen 7d' ?></th><th>14-day trend</th><th class="r">Tracked</th><th>Updated</th></tr></thead>
           <tbody>
 <?php foreach ($listed as $ed): $pts = $spark($ed['week']); ?>
             <tr>
@@ -93,7 +93,7 @@ $thumbs = ['shoutbox-stone.avif', 'banner-census.webp', 'banner-guilds.webp'];
 <?php endforeach; ?>
     <?php component_end() ?>
 
-    <div class="source">Counts describe characters seen in in-game /who samples, not unique players or a live online population.</div>
+    <div class="source"><?= $allObservations ? 'Counts combine census sightings, external scans, Armory checks, guild rosters and API discovery. A character counts once per edition per window. Today is a partial UTC day.' : 'Counts describe characters seen in in-game census samples.' ?></div>
   </main>
 
   <aside class="side home-side">
@@ -129,7 +129,7 @@ $thumbs = ['shoutbox-stone.avif', 'banner-census.webp', 'banner-guilds.webp'];
         <div class="row"><a href="<?= e($ed['href']) ?>"><?= e($ed['name']) ?></a><b><?= e(fmt($ed['n7'])) ?></b></div>
 <?php endforeach; ?>
       </div>
-      <div class="box-ft">Characters seen, last 7 days</div>
+      <div class="box-ft">Characters observed, last 7 days</div>
     </div>
 
     <div class="box">

@@ -39,18 +39,18 @@ export function unpackGearRecords(packed) {
 }
 
 // The filter records, written by the build next to the page (see filterData).
-function packGearPage(data, branch) {
+function packGearPage(data, itemBase) {
   const packed=packGearRecords(data.records);
-  packed.wowhead="https://www.wowhead.com/"+(branch?branch+"/":"")+"item=";
+  packed.itemBase=itemBase||"";
   return packed;
 }
-export function gearData(data, opts={}) { return filterData("gear", packGearPage(data, opts.branch)); }
+export function gearData(data, opts={}) { return filterData("gear", packGearPage(data, opts.itemBase)); }
 
 export function renderGearHtml(data, opts={}) {
   const nav=opts.nav||{};
   const seoGameLabel=seoLabel(opts.gameLabel||"WoW Forever");
   const topic=seoGameLabel+" Gear: Most Equipped Items";
-  const packed=packGearPage(data, opts.branch);
+  const packed=packGearPage(data, opts.itemBase);
   const dataFile=filterData("gear", packed).file;
   const records=unpackGearRecords(packed);
   const withGear=records.length;
@@ -94,8 +94,8 @@ export function renderGearHtml(data, opts={}) {
     </style></head><body><div class="crt" aria-hidden="true"></div><div class="wrap">
     <header class="ihead"><div class="page-heading">${pageHeading("WoWCensus", nav, topic)}${nav.games||""}</div>${nav.breadcrumbs||""}</header>
     <div class="page-controls">${nav.pages||""}</div>
-    ${withGear?`<section class="panel gear-top-panel"><div class="ptitle">Most equipped by slot</div><div id="gear-top">${gearMarkup("top", records, packed.wowhead)}</div><div class="gear-filters" id="gear-filters">${gearMarkup("filters", records, packed.wowhead)}</div><p class="hint" style="margin:14px 0 0">${summary}</p></section>`:`<section class="panel" style="margin-bottom:22px"><p class="hint gear-summary" style="margin:0">${summary}</p></section>`}
-    ${withGear?`<div id="gear-content" aria-live="polite" data-src="${esc(dataFile)}">${gearMarkup("content", records, packed.wowhead)}</div>`:""}
+    ${withGear?`<section class="panel gear-top-panel"><div class="ptitle">Most equipped by slot</div><div id="gear-top">${gearMarkup("top", records, packed.itemBase)}</div><div class="gear-filters" id="gear-filters">${gearMarkup("filters", records, packed.itemBase)}</div><p class="hint" style="margin:14px 0 0">${summary}</p></section>`:`<section class="panel" style="margin-bottom:22px"><p class="hint gear-summary" style="margin:0">${summary}</p></section>`}
+    ${withGear?`<div id="gear-content" aria-live="polite" data-src="${esc(dataFile)}">${gearMarkup("content", records, packed.itemBase)}</div>`:""}
     ${opts.generatedNote?`<div class="itag" style="margin-top:16px;line-height:1.6">${esc(opts.generatedNote)}</div>`:""}</div>
     ${withGear?`<script>${GEAR_SCRIPT}</script>${SELECT_SCRIPT}
     <script>const whTooltips={colorLinks:false,iconizeLinks:false,renameLinks:false};</script><script src="https://wow.zamimg.com/js/tooltips.js" async></script>`:""}</body></html>`;
@@ -104,7 +104,7 @@ export function renderGearHtml(data, opts={}) {
 // Builds the filter row or the per-slot results. Runs at build time for the
 // unfiltered view and in the browser on each filter change (the page script
 // embeds this source), exactly like the talents page.
-function gearMarkup(part, records, wowhead) {
+function gearMarkup(part, records, itemBase) {
  const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const classNames={WARRIOR:'Warrior',PALADIN:'Paladin',HUNTER:'Hunter',ROGUE:'Rogue',PRIEST:'Priest',SHAMAN:'Shaman',MAGE:'Mage',WARLOCK:'Warlock',DRUID:'Druid',MONK:'Monk',DEATHKNIGHT:'Death Knight',DEMONHUNTER:'Demon Hunter',EVOKER:'Evoker'};
  const cls=c=>classNames[c]||c;
@@ -135,9 +135,9 @@ function gearMarkup(part, records, wowhead) {
   const top=[...items.values()].sort((a,b)=>b.players-a.players||String(a.name).localeCompare(String(b.name))).slice(0,10);
   if(part==='top'){
    const it=top[0];
-   return '<a class="gear-top-item" href="'+escape(wowhead+it.id)+'" target="_blank" rel="noopener"><span class="gear-top-slot">'+escape(label)+'</span><img src="https://wow.zamimg.com/images/wow/icons/large/'+escape(it.icon||'inv_misc_questionmark')+'.jpg" alt="" width="40" height="40"><span class="gear-top-name iq'+(it.quality??1)+'">'+escape(it.name)+'</span><span class="gear-top-count">'+it.players.toLocaleString('en-US')+' players</span></a>';
+   return '<a class="gear-top-item" '+(itemBase?'href="'+escape(itemBase+it.id)+'"':'')+'><span class="gear-top-slot">'+escape(label)+'</span><img src="https://wow.zamimg.com/images/wow/icons/large/'+escape(it.icon||'inv_misc_questionmark')+'.jpg" alt="" width="40" height="40"><span class="gear-top-name iq'+(it.quality??1)+'">'+escape(it.name)+'</span><span class="gear-top-count">'+it.players.toLocaleString('en-US')+' players</span></a>';
   }
-  const body=top.map(it=>'<tr><td class="l"><a class="iq'+(it.quality??1)+'" href="'+escape(wowhead+it.id)+'" target="_blank" rel="noopener"><img src="'+iconRoot+escape(it.icon||'inv_misc_questionmark')+'.jpg" alt="" width="20" height="20" loading="lazy"><span>'+escape(it.name)+'</span></a></td><td>'+it.players.toLocaleString('en-US')+'</td><td>'+(100*it.players/filled).toFixed(1)+'%</td></tr>').join('');
+  const body=top.map(it=>'<tr><td class="l"><a class="iq'+(it.quality??1)+'" '+(itemBase?'href="'+escape(itemBase+it.id)+'"':'')+'><img src="'+iconRoot+escape(it.icon||'inv_misc_questionmark')+'.jpg" alt="" width="20" height="20" loading="lazy"><span>'+escape(it.name)+'</span></a></td><td>'+it.players.toLocaleString('en-US')+'</td><td>'+(100*it.players/filled).toFixed(1)+'%</td></tr>').join('');
   // Shares are of players with a rune recorded here: older inspects carry none.
   const runeRows=[...runes].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,10).map(([name,n])=>'<tr><td class="l gear-rune">'+escape(name)+'</td><td>'+n.toLocaleString('en-US')+'</td><td>'+(100*n/runed).toFixed(1)+'%</td></tr>').join('');
   const runeTable=runed?'<p class="hint gear-rune-hint">Runes · '+runed.toLocaleString('en-US')+' player'+(runed===1?'':'s')+' with a rune recorded</p><div class="tablewrap"><table class="gear-table"><thead><tr><th class="l">Rune</th><th>Players</th><th>%</th></tr></thead><tbody>'+runeRows+'</tbody></table></div>':'';
@@ -152,13 +152,13 @@ const GEAR_SCRIPT = `
  ${gearMarkup}
  ${FILTER_LOADER}
  const filters=document.getElementById('gear-filters'), selects=[...filters.querySelectorAll('select')], content=document.getElementById('gear-content'), top=document.getElementById('gear-top');
- const load=loadFilterData(filters,content,packed=>({wowhead:packed.wowhead,records:unpackGearRecords(packed)}));
+ const load=loadFilterData(filters,content,packed=>({itemBase:packed.itemBase,records:unpackGearRecords(packed)}));
  const render=async()=>{
   writeFilterUrl(selects);
   content.setAttribute('aria-busy','true');
   let data;try{data=await load();}catch{filterError(content);return;}
   const filtered=data.records.filter(r=>selects.every(s=>!s.value||String(r[s.dataset.field])===s.value));
-  top.innerHTML=gearMarkup('top',filtered,data.wowhead);content.innerHTML=gearMarkup('content',filtered,data.wowhead);
+  top.innerHTML=gearMarkup('top',filtered,data.itemBase);content.innerHTML=gearMarkup('content',filtered,data.itemBase);
   content.removeAttribute('aria-busy');
  };
  for(const s of selects)s.addEventListener('change',render);

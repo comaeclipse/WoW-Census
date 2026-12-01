@@ -3,7 +3,7 @@ namespace Wow2008;
 /**
  * Page: one WoW: Forever item's auction overview and history.
  * Vars: $item (forever_item_model: id, name, icon, cat, crafter, taught), $trades (list of name, icon, url, role),
- *       $data (generated + forever_item_market_summary(): markets key => [label, faction], points, scans, lastScan), $wowhead, $subtitle
+ *       $data (generated + forever_item_market_summary(): markets key => [label, faction], points, scans, lastScan), $subtitle
  */
 $icon = $item['icon'] ?: 'inv_misc_questionmark';
 $w = $item['wearers'];
@@ -23,9 +23,23 @@ $money = function (int $cu): string {
 };
 $pct = fn($n, $d) => $d ? (int)round(100 * $n / $d) : 0;
 $sales = $item['sales'] ?? null;
+$reagents = ($item['source'] ?? \PROFESSION_SOURCE) === \PROFESSION_SOURCE
+  ? (\FOREVER_MARKET_ELIXIR_REAGENTS[$item['id']] ?? null) : null;
+$marketReport = $reagents && $sales ? \forever_elixir_market_report((int)$item['id'], $reagents) : null;
+if ($marketReport === null) {
+  $latestListings = [];
+  foreach ($data['points'] as [$market, $day, $quantity]) {
+    if (!isset($latestListings[$market]) || $day > $latestListings[$market][0]) $latestListings[$market] = [$day, $quantity];
+  }
+  $marketReport = [
+    'market' => null, 'count' => $sales['count'] ?? 0, 'averageUnit' => $sales['averageUnit'] ?? null,
+    'typicalSecs' => ($sales['timed'] ?? 0) >= 3 ? $sales['medianSecs'] : null,
+    'listed' => $latestListings ? array_sum(array_column($latestListings, 1)) : null,
+    'ingredientCost' => null, 'herbValue' => null,
+  ];
+}
 $loot = $item['loot'] ?? null;
 $vendor = $item['vendor'] ?? null;
-$whBase = preg_replace('/item=\d+$/', '', $wowhead);
 // 4500 -> "1h 15m"; 200000 -> "2d 7h"
 $dur = function (int $s): string {
   if ($s < 3600) return max(1, intdiv($s, 60)) . 'm';
@@ -49,17 +63,15 @@ $nameColor = $item['quality'] !== null ? ($QCOL[$item['quality']] ?? '#ffffff') 
     .it-hero .kick{font:700 11px Tahoma,Arial,sans-serif;letter-spacing:2px;color:#e8c070;text-transform:uppercase;text-shadow:0 1px 2px #000}
     .it-hero .meta{margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;font-size:11px;color:#eee}
     .it-hero .meta a{color:#ffd75a}
-    .it-wh{align-self:start;font:700 10px Tahoma,Arial,sans-serif;padding:5px 10px;border:1px solid #000;border-radius:3px;text-decoration:none;
-      color:#2a1200;background:linear-gradient(#ffd75a,#b07a00);box-shadow:inset 0 1px 0 rgba(255,255,255,.5)}
-    .it-wh:hover{background:linear-gradient(#ffe890,#c88a10)}
     .it-side{align-self:stretch;display:flex;flex-direction:column;justify-content:space-between;align-items:flex-end;gap:10px}
     .it-used{display:flex;align-items:center;gap:5px}
     .it-used span{font:700 9px Tahoma,Arial,sans-serif;letter-spacing:1px;text-transform:uppercase;color:#b89a60;margin-right:2px}
     .it-used a{display:block;line-height:0}
     .it-used img{width:30px;height:30px;border:1px solid #000;outline:1px solid #c8a050;border-radius:2px}
     .it-used a:hover img{outline:2px solid #ffd75a}
-    .report .rpt-ico{width:32px;height:32px}
-    .report:has(.rpt-ico){grid-template-columns:32px 1fr}
+    .it-market-report{grid-template-columns:32px minmax(0,1fr)}
+    .it-market-report .rpt-ico{width:32px;height:32px}
+    .it-market-report p{margin:0}
     .it-chart{background:linear-gradient(#1c1810,#0e0c08);border:2px solid #000;outline:1px solid #8a7040;border-radius:4px;padding:8px 8px 4px}
     .it-chart svg{display:block;width:100%;height:auto}
     .it-verdict{display:flex;flex-wrap:wrap;gap:10px;align-items:baseline;margin-bottom:10px;padding:8px 12px;border:1px solid #8a6a2a;border-radius:3px;
@@ -170,16 +182,15 @@ $nameColor = $item['quality'] !== null ? ($QCOL[$item['quality']] ?? '#ffffff') 
 <?php endif ?>
         </div>
       </div>
-      <div class="it-side">
-        <a class="it-wh" href="<?= e($wowhead) ?>" target="_blank" rel="noopener">Wowhead »</a>
 <?php if ($trades): ?>
+      <div class="it-side">
         <div class="it-used"><span>Used in</span>
 <?php foreach ($trades as $t): ?>
           <a href="<?= e($t['url']) ?>" data-tip="<?= e($t['name']) ?>|<?= e($t['role']) ?>" aria-label="<?= e($t['name']) ?>"><img src="/assets/images/wow/icons/large/<?= e($t['icon']) ?>.jpg" alt="" width="30" height="30"></a>
 <?php endforeach ?>
         </div>
-<?php endif ?>
       </div>
+<?php endif ?>
     </div>
 <?php if (current_source() === 'forever'): ?>
 <?= contribute_notice() ?>
@@ -334,18 +345,37 @@ $nameColor = $item['quality'] !== null ? ($QCOL[$item['quality']] ?? '#ffffff') 
 <?php endif ?>
 <?php endif ?>
 
-<?php if (!$listed && !$bopNote): ?>
+<?php if (!$listed && !$bopNote && !$sales): ?>
     <?php component_start('section', ['title' => 'Auction House', 'icon' => 'g']) ?>
         <div class="it-nomkt"><?php if (!empty($item['armoryOnly'])): ?>Seen equipped on characters from the Battle.net Armory. No auction scan has seen <b><?= e($item['name']) ?></b> listed yet.<?php elseif (!empty($item['localOnly'])): ?>This item page was created from equipment observed on inspected characters. No auction scan has seen <b><?= e($item['name']) ?></b> listed yet.<?php else: ?>No auction scan has seen <b><?= e($item['name']) ?></b> listed yet. It may bind when picked up, or nobody has put one up for sale. Price history appears here once it's listed.<?php endif ?></div>
     <?php component_end() ?>
-<?php elseif ($listed): ?>
+<?php elseif ($listed || $sales): ?>
     <section class="section">
-      <div class="post-hd"><span class="ico g"></span><h2>Market Report</h2><div class="sub">every region, ruleset and faction</div></div>
-      <div class="section-bd"><div class="report" id="itReport"></div></div>
+      <div class="post-hd"><span class="ico g"></span><h2>Market Report</h2><div class="sub"><?= e($marketReport['market'] ?? 'All observed markets') ?></div></div>
+      <div class="section-bd">
+        <div class="report it-market-report">
+          <img class="rpt-ico" src="/wow2008/report-help.png" alt="" width="32" height="32">
+          <p>
+<?php if ($marketReport['averageUnit'] !== null): ?>
+            <?= $marketReport['count'] >= 3 ? 'Usually sells' : 'Recorded sales average' ?><?= $marketReport['count'] >= 3 ? ' for' : '' ?> <strong><?= e(\money($marketReport['averageUnit'])) ?> each</strong><?php if ($marketReport['typicalSecs'] !== null): ?> in about <strong><?= e(\item_sale_market_interval($marketReport['typicalSecs'])) ?></strong><?php endif ?>.
+<?php else: ?>
+            No completed sales recorded yet.
+<?php endif ?>
+<?php if ($marketReport['listed'] !== null): ?>
+            <?php if ($marketReport['listed'] >= 1000 && $marketReport['ingredientCost'] > $marketReport['averageUnit']): ?>The market is crowded, with<?php else: ?>The latest scans show<?php endif ?> <strong><?= fmt($marketReport['listed']) ?> listed</strong>.
+<?php endif ?>
+<?php if ($marketReport['ingredientCost'] !== null): ?>
+            Ingredients cost about <strong><?= e(\money($marketReport['ingredientCost'])) ?></strong> per elixir at median asking prices<?php if ($marketReport['herbValue'] !== null): ?>, and the herbs alone sell for about <strong><?= e(\money($marketReport['herbValue'])) ?></strong><?php endif ?>.
+            <?php if ($marketReport['herbValue'] > $marketReport['averageUnit']): ?><strong>Sell the herbs separately if you’re crafting for profit.</strong><?php elseif ($marketReport['ingredientCost'] > $marketReport['averageUnit']): ?><strong>It sells below ingredient cost.</strong><?php endif ?>
+<?php endif ?>
+          </p>
+        </div>
+      </div>
     </section>
 
+<?php if ($listed): ?>
     <section class="section">
-      <div class="post-hd"><span class="ico"></span><h2>Price &amp; Supply History</h2><label class="sub it-pick">Market <select id="itPick"><option value="">All regions &amp; rulesets</option></select></label></div>
+      <div class="post-hd"><span class="ico"></span><h2>Price &amp; Supply History</h2><label class="sub it-pick">Market <select id="itPick"><option value="">All markets</option></select></label></div>
       <div class="section-bd">
         <div class="it-charts">
           <div class="it-chart" id="itPrice"></div>
@@ -358,15 +388,10 @@ $nameColor = $item['quality'] !== null ? ($QCOL[$item['quality']] ?? '#ffffff') 
       <div class="wide" id="itNow"></div>
     </div>
 <?php endif ?>
+<?php endif ?>
 
 <?php if ($sales): ?>
     <?php component_start('section', ['title' => 'Recent Sales', 'icon' => 'g', 'sub' => 'completed auctions from players\' Journalator and TSM logs', 'style' => 'margin-top:16px']) ?>
-        <div class="tiles">
-          <div class="stat"><span>Sales recorded</span><b><?= fmt($sales['count']) ?></b><em>completed auctions</em></div>
-          <div class="stat"><span>Typical sale</span><b><?= $money($sales['median']) ?></b><em>median price per unit</em></div>
-          <div class="stat"><span>Time to sell</span><b><?= $sales['medianSecs'] !== null ? e(\item_sale_duration($sales['medianSecs'])) : '—' ?></b><em><?= $sales['timed'] ? 'median upper bound, from ' . fmt($sales['timed']) . ' sale' . ($sales['timed'] === 1 ? '' : 's') . ' with a logged listing' : 'listing time not logged' ?></em></div>
-          <div class="stat"><span>Last sale</span><b><?= e($ago($sales['last'])) ?></b><em><?= e(gmdate('M j, Y', $sales['last'])) ?></em></div>
-        </div>
         <table class="ahtable it-sales">
           <thead><tr><th>Sold</th><th>Market</th><th class="num">Qty</th><th class="num">Price each</th><th class="num">Sold within</th></tr></thead>
           <tbody>
@@ -458,8 +483,7 @@ if (!empty($item['dungeon']) && $loot) {
           <thead><tr><th>Source</th><th>Type</th><th class="num">Drop rate</th><th class="num">Dropped</th><th class="num">Looted</th><th class="num">Avg qty</th></tr></thead>
           <tbody>
 <?php foreach ($loot['rows'] as $r): $kindLabel = ['npc' => 'Mob', 'world' => 'Object', 'quest' => 'Quest reward'][$r['kind']] ?? $r['kind']; ?>
-            <?php $npcSlug = $r['kind'] === 'npc' && ($item['source'] ?? \PROFESSION_SOURCE) === \DUNGEON_SOURCE ? \forever_npc_slug_by_id((int)$r['id']) : null; ?>
-            <tr><td><?php if ($npcSlug !== null): ?><a href="<?= e(\forever_npc_path($npcSlug)) ?>"><?= e(\forever_npcs()[$npcSlug]['boss']['name']) ?></a><?php else: ?><a href="<?= e($whBase . ['npc' => 'npc', 'world' => 'object', 'quest' => 'quest'][$r['kind']] . '=' . $r['id']) ?>" rel="nofollow"><?= e($r['name']) ?></a><?php endif ?></td>
+            <tr><td><?php if (!empty($r['npcSlug'])): ?><a href="<?= e(\forever_npc_path($r['npcSlug'])) ?>"><?= e($r['name']) ?></a><?php else: ?><?= e($r['name']) ?><?php endif ?></td>
               <td class="kind"><?= e($kindLabel) ?></td>
               <td class="num"><?= $rateFor($r) ?></td>
               <td class="num"><?= fmt($r['drops']) ?></td>
@@ -516,7 +540,7 @@ const latest = Object.values(series).map(sr => ({ ...sr.pts[sr.pts.length - 1], 
 
 // Region + ruleset ("US PvE") without the faction; the chart dropdown filters on it.
 const groupOf = k => k.split('|')[0];
-const groupLabel = k => IT.markets[k][0].replace(/ · (Alliance|Horde)$/, '');
+const groupLabel = k => IT.markets[k][0].replace(/ · (Alliance|Horde|Neutral)$/, '');
 let pick = '';
 
 function chart(el, title, field, fmtAxis, fmtTip, withLow) {
@@ -557,22 +581,6 @@ function charts() {
 }
 
 function render() {
-  const listed = latest.reduce((a, s) => a + s.qty, 0);
-  const cheapest = latest.reduce((a, s) => !a || s.lo < a.lo ? s : a, null);
-  const lastT = Math.max(...Object.values(IT.lastScan));
-
-  // Report: compare each market's newest day with its previous one.
-  const moved = latest.filter(s => s.prev).map(s => ({ s, dp: s.prev.med ? Math.round((s.med - s.prev.med) / s.prev.med * 100) : 0, dq: s.prev.qty ? Math.round((s.qty - s.prev.qty) / s.prev.qty * 100) : 0 }));
-  const lines = [`<b>${fmt(listed)}</b> listed across ${fmt(latest.length)} market${latest.length === 1 ? '' : 's'}; cheapest ${money(cheapest.lo)} on ${esc(label(cheapest))}. Seen in <b>${fmt(IT.scans)}</b> scan${IT.scans === 1 ? '' : 's'}, last <b>${day(lastT)}</b>.`];
-  if (moved.length) {
-    const up = moved.filter(m => m.dp > 0).length, dn = moved.filter(m => m.dp < 0).length;
-    const big = moved.reduce((a, m) => Math.abs(m.dp) > Math.abs(a.dp) ? m : a);
-    lines.push(`Median price up in ${up}, down in ${dn} of ${moved.length}` + (big.dp ? `; biggest move ${esc(label(big.s))}, ${big.dp > 0 ? `<span class="up-t">+${big.dp}%</span>` : `${big.dp}%`} to ${money(big.s.med)}.` : '.'));
-  }
-  document.getElementById('itReport').innerHTML = `
-    <img class="rpt-ico" src="/wow2008/report-help.png" alt="" width="32" height="32">
-    <div><p>${lines.join(' ')}</p><p class="caveat">Asking prices on listed auctions. They don't show what actually sold.</p></div>`;
-
   const groups = {};
   Object.keys(series).forEach(k => groups[groupOf(k)] ||= groupLabel(k));
   const sel = document.getElementById('itPick');
@@ -584,7 +592,7 @@ function render() {
   const tbl = (title, sub, head, rows) => `<div class="ahwin"><div class="wt">${title}<small>${sub}</small></div>
     <table class="ahtable"><thead><tr>${head.map(([h, n]) => `<th class="${n ? 'num' : ''}">${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
   const sw = c => `<i style="display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:${c};border:1px solid #000"></i>`;
-  document.getElementById('itNow').innerHTML = tbl('Current Listings', 'latest scans per region, ruleset and faction',
+  document.getElementById('itNow').innerHTML = tbl('Current Listings', <?= json_encode(($item['source'] ?? '') === 'classic' ? 'latest scan per realm cluster and auction house' : 'latest scans per region, ruleset and faction') ?>,
     [['Market'], ['Qty', 1], ['Change', 1], ['Lowest', 1], ['Median', 1], ['Scanned', 1]],
     [...latest].sort((a, b) => b.qty - a.qty).map(s => `<tr><td>${sw(s.color)}${esc(label(s))}</td><td class="num">${fmt(s.qty)}</td>
       <td class="num">${chg(s.qty, s.prev ? s.prev.qty : null)}</td><td class="num">${money(s.lo)}</td><td class="num">${money(s.med)}</td><td class="num">${day(lastScan(s.k))}</td></tr>`).join(''));

@@ -82,10 +82,13 @@ const emblem = (slug, col, sw = 1.6) => `<svg viewBox="0 0 24 24" aria-hidden="t
 const bar = document.getElementById('clsbar');
 bar.innerHTML = ORDER.map(s => `<a class="cbtn" href="${slugUrl(s)}" data-c="${s}" style="text-decoration:none">
   <span class="ci">${wowClassIcon(CD[s].name)}</span>${CD[s].name}</a>`).join('');
-bar.addEventListener('click', e => {
-  const a = e.target.closest('.cbtn'); if (!a) return;
-  e.preventDefault(); show(a.dataset.c, true);
-});
+// Forever's combat table is rendered for the class in the requested URL.
+if (ROUTE.edition !== 'forever') {
+  bar.addEventListener('click', e => {
+    const a = e.target.closest('.cbtn'); if (!a) return;
+    e.preventDefault(); show(a.dataset.c, true);
+  });
+}
 
 let cur = null, query = '';
 
@@ -124,17 +127,17 @@ function show(slug, push) {
     <div class="t">
       <div class="kick" style="color:${shade(col, .35)}">CLASS · TALENTS</div>
       <h1 style="color:${shade(col, .1)}">${c.name}</h1>
-      <div class="intro">${specs.length ? `The most common build among the ${fmt(c.sample)} ${PLURAL(slug).toLowerCase()} we've inspected is
+      <div class="intro">${specs.length ? `The most common build among the ${fmt(c.sample)} ${PLURAL(slug).toLowerCase()} with recorded talent builds is
         <b style="color:${shade(col, .3)}">${esc(specs[0][0])}</b> (${specs[0][2]}%)${specs.length > 1 ? `,
         followed by ${specs.slice(1).map(s => `${esc(s[0])} (${s[2]}%)`).join(specs.length > 3 ? ', ' : ' and ').replace(/, ([^,]*)$/, ' and $1')}` : ''}.`
-        : `No ${PLURAL(slug).toLowerCase()} with readable talents have been inspected yet.`}</div>
+        : `No ${PLURAL(slug).toLowerCase()} with readable talents have a recorded build yet.`}</div>
     </div>`;
 
   // tiles
   const topSpec = c.specs.find(s => s.tree === top0[0]);
   const levels = c.specs.map(s => s.median).filter(Boolean);
   document.getElementById('ctiles').innerHTML = `
-    <div class="stat"><span>Inspected</span><b>${fmt(c.sample)}</b><em>${PLURAL(slug).toLowerCase()} with talents</em></div>
+    <div class="stat"><span>Recorded builds</span><b>${fmt(c.sample)}</b><em>${PLURAL(slug).toLowerCase()} with talents</em></div>
     <div class="stat"><span>Top spec</span><b style="color:${shade(col, -.45)}">${esc(top0[0])}</b><em>${fmt(top0[1])} players · ${top0[2]}%</em></div>
     <div class="stat"><span>Least played</span><b>${esc(least[0])}</b><em>${fmt(least[1])} players · ${least[2]}%</em></div>
     <div class="stat"><span>Hybrid builds</span><b>${fmt(hyb[1])}</b><em>${hyb[2]}% split across trees</em></div>
@@ -145,7 +148,7 @@ function show(slug, push) {
   document.getElementById('splitBar').innerHTML = c.split.map(([t, n, p]) => {
     const bg = specCol(t), dark = lum(bg) < 110;
     return `<div class="${t === 'Hybrid' ? 'hy' : ''}" data-g="${n}" style="flex:0 1 0;background:${bg};color:${dark ? '#fff' : '#000'};text-shadow:${dark ? '0 1px 1px #000' : '0 1px 0 rgba(255,255,255,.4)'}"
-      data-tip="${esc(t)}|${fmt(n)} players|${p}% of inspected ${PLURAL(slug).toLowerCase()}">${p >= 12 ? `${esc(t)} ${p}%` : p >= 5 ? p + '%' : ''}</div>`;
+      data-tip="${esc(t)}|${fmt(n)} players|${p}% of ${PLURAL(slug).toLowerCase()} with recorded builds">${p >= 12 ? `${esc(t)} ${p}%` : p >= 5 ? p + '%' : ''}</div>`;
   }).join('');
   document.getElementById('splitKey').innerHTML = c.split.map(([t, n, p]) =>
     `<span><i style="background:${specCol(t)}"></i><b>${esc(t)}</b> ${fmt(n)} · ${p}%</span>`).join('');

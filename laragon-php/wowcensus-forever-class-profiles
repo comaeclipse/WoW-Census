@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+release=$(readlink -f /srv/wowcensus/current)
+runuser -u postgres -- env ML_DB_HOST=/var/run/postgresql ML_DB_PORT=5432   ML_DB_NAME=marketlens ML_DB_USER=postgres ML_DB_SCHEMA=marketlens_import   php -d memory_limit=384M "$release/build-forever-class-profiles.php"
+
+set -a
+. /etc/wowcensus/cloudflare.env
+set +a
+python3 - <<'PY'
+import json
+import os
+import ssl
+from urllib.request import Request, urlopen
+
+host = "wowcensus.io"
+paths = [f"/forever/{character_class}/" for character_class in
+         ("warrior", "paladin", "hunter", "rogue", "priest", "shaman", "mage", "warlock", "druid")]
+for path in paths:
+    req = Request("https://127.0.0.1" + path,
+                  headers={"Host": host, "X-WoWCensus-Refresh": "1", "Accept": "text/html"})
+    with urlopen(req, context=ssl._create_unverified_context(), timeout=60) as response:
+        if b"Recorded builds" not in response.read():
+            raise SystemExit(f"Missing class build summary on {path}")
+url = f"https://api.cloudflare.com/client/v4/zones/{os.environ['CF_ZONE_ID']}/purge_cache"
+req = Request(url, data=json.dumps({"files": ["https://" + host + path for path in paths]}).encode(),
+              headers={"Authorization": "Bearer " + os.environ["CF_API_TOKEN"], "Content-Type": "application/json"})
+with urlopen(req, timeout=30) as response:
+    if not json.load(response).get("success"):
+        raise SystemExit("Cloudflare did not accept the class page purge")
+PY

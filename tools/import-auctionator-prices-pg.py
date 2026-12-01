@@ -232,9 +232,6 @@ def main():
         prices = read_prices(lua)
         rows = {b: list(item_days(e)) for b, e in prices.items() if isinstance(e, dict)}
         entry["buckets"] = {b: len(r) for b, r in rows.items()}
-        unknown = [b for b in rows if not split_bucket(b)]
-        if unknown:
-            entry["unknownBuckets"] = unknown
         by_install[install_hash(m["accountId"])].append((m, digest, rows, entry))
 
     ledger = ledger_regions(cur, DATA_ROOT / "companion-uploads") if not args.region else {}
@@ -269,8 +266,21 @@ def main():
             edition = m.get("edition") or "forever"
             values = []
             for bucket, items in rows.items():
-                split = split_bucket(bucket)
+                split = split_bucket(bucket) if edition == "forever" else None
+                if edition == "classic_era":
+                    realm, _, faction = bucket.rpartition(" ")
+                    if realm and faction in FACTIONS:
+                        cache_key = (edition, region, realm.lower())
+                        if cache_key not in cache:
+                            cur.execute(f"""SELECT DISTINCT realm_name FROM {S}.census_collection_realms
+                                WHERE source_game='classic' AND region=%s AND lower(realm_name)=lower(%s)""",
+                                        (region, realm))
+                            names = [row[0] for row in cur.fetchall()]
+                            cache[cache_key] = names[0] if len(names) == 1 else None
+                        if cache[cache_key]:
+                            split = cache[cache_key], faction
                 if not split:
+                    entry.setdefault("unknownBuckets", []).append(bucket)
                     continue
                 ruleset, faction = split
                 values += [(edition, region, ruleset, faction, key, item, day, low, high, qty, install, digest)
@@ -282,6 +292,9 @@ def main():
                     ON CONFLICT (edition, region, economy, faction, item_key, day, install) DO UPDATE SET
                     low_unit=excluded.low_unit, high_unit=excluded.high_unit, available=excluded.available,
                     source_sha256=excluded.source_sha256""", values, page_size=5000)
+            if not values and entry.get("unknownBuckets"):
+                entry["result"] = "held: unsupported bucket"
+                continue
             cur.execute(f"""INSERT INTO {S}.auctionator_price_sources
                 (sha256, receipt_id, install, edition, region, region_basis, buckets, item_days, rows_written, uploaded_at)
                 VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",

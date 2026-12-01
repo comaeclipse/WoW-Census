@@ -65,6 +65,13 @@ It writes the published routes of those editions (`src/Routes.php`) to `Document
 
 ## Production (wowcensus.io)
 
+Forever dungeon guides use `/forever/dungeon/<slug>/` with a final segment of
+`route`, `healing`, `tank`, or `dps`. Store each guide in its SQLite table defined in
+`dungeon-guide-schema.sql`, using the same
+slug as the dungeon overview. Production opens `/srv/wowcensus/data/blog.sqlite`
+read-only from PHP-FPM. Set `DUNGEON_GUIDE_DB_PATH` for local previews. The
+overview links to the guide once its row exists. Refresh both URLs after edits.
+
 `/upload` is a private Lua file exchange using `UPLOAD_PASSWORD_HASH_FILE`
 (falling back to the admin password when not configured). Uploaded
 files are kept outside the public document root in `LUA_UPLOAD_DIR`

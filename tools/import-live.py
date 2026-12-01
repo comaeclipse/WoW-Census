@@ -12,7 +12,8 @@ tools/import-auctionator-prices-pg.py (players' Auctionator price databases), `d
 tools/import-dungeon-runs-pg.py (boss kills and drops from Dungeon Journal run logs), `forever-dungeons` runs
 tools/build-forever-dungeons.py (the dungeon/boss/loot/quest tables from the Dungeon Journal add-on), `dungeon-guides`
 runs tools/import-dungeon-guides-pg.py (Forever Journal overviews and artwork), `combatlog` runs
-tools/import-combatlog-pg.py (Forever bestiary from advanced combat logs); every argument after the kind is passed to
+tools/import-combatlog-pg.py (Forever bestiary from advanced combat logs), `armory-push` runs
+tools/push-armory-pg.py (one edition's recent local Armory rows to live, then reconcile; use --target live); every argument after the kind is passed to
 that importer unchanged. The importer runs locally first (local PostgreSQL stays
 the full copy and the source of truth). Only if that succeeds does it run again,
 on this PC, against the live database through an SSH tunnel: the Lua/CSV
@@ -68,7 +69,8 @@ IMPORTERS = {"csv": REPO / "tools" / "import-forever-ah-csv-pg.py",
              "forever-dungeons": REPO / "tools" / "build-forever-dungeons.py",
              "dungeon-guides": REPO / "tools" / "import-dungeon-guides-pg.py",
              "combatlog": REPO / "tools" / "import-combatlog-pg.py",
-             "repair-ledger-identity": REPO / "tools" / "repair-ledger-identity-pg.py"}
+             "repair-ledger-identity": REPO / "tools" / "repair-ledger-identity-pg.py",
+             "armory-push": REPO / "tools" / "push-armory-pg.py"}
 LIVE_DB = "dbname=marketlens user=wowcensus"
 LIVE_ARCHIVE = Path(os.environ.get("MARKETLENS_DATA_ROOT", Path.home() / "Documents" / "MarketLensData")) / "imports-live"
 LIVE_PG_PORT = 5432

@@ -462,7 +462,7 @@ function talent_page_model(string $source): array {
 function gear_page_model(string $source): array {
   return published_page_model('gear:' . $source, function () use ($source) {
     $inspects = inspects_with_icons($source);
-    return ['lastT' => $inspects['lastT'], 'packed' => pack_gear_page($inspects, EDITIONS[$source]['branch'], $source),
+    return ['lastT' => $inspects['lastT'], 'packed' => pack_gear_page($inspects, $source),
       'coverage' => $inspects['coverage'], 'sources' => $inspects['sources'] ?? ['inspect' => count($inspects['records']), 'armory' => 0]];
   });
 }
@@ -470,6 +470,14 @@ function gear_page_model(string $source): array {
 // Every class profile page's data for an edition, by class file.
 function class_profiles_model(string $source): array {
   return published_page_model('class-profiles:' . $source, function () use ($source) {
+    if ($source === 'forever') {
+      try {
+        $row = Db::uncached('SELECT profiles FROM forever_class_profile_rollup WHERE singleton');
+        if ($row) return json_decode($row[0]['profiles'], true, flags: JSON_THROW_ON_ERROR);
+      } catch (PDOException $e) {
+        if ($e->getCode() !== '42P01') throw $e;
+      }
+    }
     $out = [];
     foreach (class_profiles()[$source]['classes'] ?? [] as $cf) $out[$cf] = class_profile(load_talent_samples($source), $cf, $source);
     return $out;
@@ -479,10 +487,50 @@ function class_profiles_model(string $source): array {
 // Every race profile page's data for an edition, by race.
 function race_profiles_model(string $source): array {
   return published_page_model('race-profiles:' . $source, function () use ($source) {
+    if ($source === 'forever' && ($stored = forever_race_profiles_stored()) !== null) return $stored;
     $out = [];
     foreach (array_keys(race_profiles()[$source] ?? []) as $race) $out[$race] = race_profile_data(load_talent_samples($source), (string)$race, $source);
     return $out;
   });
+}
+
+/** Forever race profiles from every inspected and Armory build (build-forever-race-profiles.php), or null before it has run. */
+function forever_race_profiles_stored(): ?array {
+  try {
+    if (!Db::uncached('SELECT 1 FROM forever_race_profile_meta')) return null;
+    $out = [];
+    foreach (array_keys(race_profiles()['forever']) as $race)
+      $out[$race] = ['n' => 0, 'classes' => [], 'medLv' => null, 'sources' => ['inspect' => 0, 'armory' => 0]];
+    foreach (Db::uncached('SELECT race,class_file,n,inspect_n,armory_n,median_level FROM forever_race_profile_classes ORDER BY race,pos') as $r) {
+      if (!isset($out[$r['race']])) continue;
+      $D = &$out[$r['race']];
+      $D['n'] += (int)$r['n'];
+      $D['sources']['inspect'] += (int)$r['inspect_n']; $D['sources']['armory'] += (int)$r['armory_n'];
+      $D['classes'][$r['class_file']] = ['n' => (int)$r['n'], 'spec' => [], 'tal' => [], 'trees' => [],
+        'medLv' => $r['median_level'] === null ? null : (int)$r['median_level']];
+      unset($D);
+    }
+    $has = fn($r) => isset($out[$r['race']]['classes'][$r['class_file']]);
+    foreach (Db::uncached('SELECT race,class_file,spec,n FROM forever_race_profile_specs ORDER BY race,class_file,pos') as $r)
+      if ($has($r)) $out[$r['race']]['classes'][$r['class_file']]['spec'][$r['spec']] = (int)$r['n'];
+    foreach (Db::uncached('SELECT race,class_file,name,pct,avg_rank,max_rank,icon,tree FROM forever_race_profile_talents ORDER BY race,class_file,pos') as $r)
+      if ($has($r)) $out[$r['race']]['classes'][$r['class_file']]['tal'][] = ['name' => $r['name'], 'pct' => (int)$r['pct'],
+        'avgRank' => js_num((string)(float)$r['avg_rank']), 'max' => (int)$r['max_rank'], 'icon' => $r['icon'], 'tree' => $r['tree']];
+    foreach (Db::uncached('SELECT race,class_file,tree,avg_points FROM forever_race_profile_trees ORDER BY race,class_file,pos') as $r)
+      if ($has($r)) $out[$r['race']]['classes'][$r['class_file']]['trees'][$r['tree']] = js_num((string)(float)$r['avg_points']);
+    // The race's lower median level, from its builds per level.
+    $levels = [];
+    foreach (Db::uncached('SELECT race,level,n FROM forever_race_profile_levels ORDER BY race,level') as $r) $levels[$r['race']][(int)$r['level']] = (int)$r['n'];
+    foreach ($levels as $race => $byLevel) {
+      if (!isset($out[$race])) continue;
+      $target = intdiv(array_sum($byLevel) - 1, 2); $seen = 0;
+      foreach ($byLevel as $level => $n) if (($seen += $n) > $target) { $out[$race]['medLv'] = $level; break; }
+    }
+    return $out;
+  } catch (PDOException $e) {
+    if ($e->getCode() === '42P01') return null;
+    throw $e;
+  }
 }
 
 // The auction house views, each reduced to what its page section shows.

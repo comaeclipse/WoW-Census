@@ -43,7 +43,7 @@ namespace Wow2008;
     <?php component_end() ?>
 
     <!-- Talent picks -->
-    <?php component_start('section', ['title' => 'Selected Talent Popularity', 'icon' => 'r', 'sub_id' => 'talSub']) ?>
+    <?php component_start('section', ['title' => 'Talent Popularity', 'icon' => 'r']) ?>
         <div class="toolbar"><input id="tq" type="text" placeholder="Find a talent…" aria-label="Find a talent"></div>
         <div class="panel"><div class="tlist" id="tlist"></div></div>
         <div class="pager" id="tpager"></div>
@@ -160,9 +160,6 @@ function renderTalents() {
     .sort((a, b) => b.pct - a.pct || a.t.localeCompare(b.t));
   const pages = Math.max(1, Math.ceil(rows.length / TPER));
   tPage = Math.min(tPage, pages - 1);
-  document.getElementById('talSub').textContent = cls
-    ? `${cls} · ${fmt(TOTALS[cls])} players with readable talents · ${rows.length} talents`
-    : `All classes · ${rows.length} talents`;
   const slice = rows.slice(tPage * TPER, tPage * TPER + TPER);
   const el = document.getElementById('tlist');
   el.innerHTML = slice.map(r => {

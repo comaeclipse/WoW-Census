@@ -94,6 +94,53 @@ function forever_dungeon_path(?string $slug = null): string {
   return edition_path(DUNGEON_SOURCE) . 'dungeons/' . ($slug !== null ? $slug . '/' : '');
 }
 
+function forever_dungeon_healing_path(string $slug): string {
+  return forever_dungeon_guide_path($slug, 'healing');
+}
+
+function forever_dungeon_guide_path(string $slug, string $type): string {
+  return edition_path(DUNGEON_SOURCE) . 'dungeon/' . $slug . '/' . $type;
+}
+
+const FOREVER_DUNGEON_GUIDE_LABELS = [
+  'route' => 'Route & loot guide',
+  'healing' => 'Healing guide',
+  'tank' => 'Tank guide',
+  'dps' => 'DPS guide',
+];
+
+function forever_dungeon_guide(string $slug, string $type): ?array {
+  static $guides = [];
+  if (!isset(FOREVER_DUNGEON_GUIDE_LABELS[$type])) return null;
+  if (array_key_exists($slug, $guides[$type] ?? [])) return $guides[$type][$slug];
+  $path = getenv('DUNGEON_GUIDE_DB_PATH') ?: '/srv/wowcensus/data/blog.sqlite';
+  if (!is_file($path)) return $guides[$type][$slug] = null;
+  try {
+    static $db;
+    $db ??= new PDO('sqlite:' . $path, null, null, [
+      PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+      PDO::SQLITE_ATTR_OPEN_FLAGS => PDO::SQLITE_OPEN_READONLY,
+    ]);
+    $table = 'forever_dungeon_' . $type . '_guides';
+    $query = $db->prepare("SELECT published_on, title, excerpt, body_html FROM $table WHERE dungeon_slug = ?");
+    $query->execute([$slug]);
+    return $guides[$type][$slug] = $query->fetch(PDO::FETCH_ASSOC) ?: null;
+  } catch (PDOException $e) {
+    error_log('dungeon guides: ' . $e->getMessage());
+    return $guides[$type][$slug] = null;
+  }
+}
+
+function forever_dungeon_guide_links(string $slug, ?string $current = null): array {
+  $links = [];
+  foreach (FOREVER_DUNGEON_GUIDE_LABELS as $type => $label) {
+    if ($current !== $type && forever_dungeon_guide($slug, $type) !== null) {
+      $links[] = '<a href="' . esc(forever_dungeon_guide_path($slug, $type)) . '">' . esc($label) . '</a>';
+    }
+  }
+  return $links;
+}
+
 /** Bosses (and trash) that drop item $id: [['dungeon', 'slug', 'boss' (null for trash), 'from']]. */
 function forever_dungeon_item_sources(int $id): array {
   static $index = null;
@@ -323,30 +370,12 @@ function forever_mob_mechanics_items(array $m, array $mech): string {
 
 const FOREVER_MECHANICS_HINT = 'Debuff times are how long a debuff stayed on a player; "players per cast" counts players hit within the same instant. Interrupts are the ones players landed in these logs.';
 
-/** "What it does" on a mob's own page: the same spell notes as the dungeon page's card for it. */
+/** "What it does" on a mob's own page. */
 function forever_mob_mechanics_html(array $m): string {
   $rows = forever_mob_mechanics_items($m, forever_dungeon_mechanics($m['ids']));
   if ($rows === '') return '';
   return '<section class="dg-boss dg-mech"><h3>What it does <small>measured from players\' combat logs</small></h3>' .
     '<div class="dg-mech-mob dg-mech-solo"><ul>' . $rows . '</ul></div><p class="hint">' . FOREVER_MECHANICS_HINT . '</p></section>';
-}
-
-/** "What the mobs do": each measured mob's spells with what they did to players, trash first. */
-function forever_dungeon_mechanics_html(string $dungeon): string {
-  $mobs = forever_dungeon_mobs($dungeon);
-  if (!$mobs) return '';
-  $mech = forever_dungeon_mechanics(array_merge(...array_map(fn($m) => $m['ids'], array_values($mobs))));
-  $cards = '';
-  foreach ($mobs as $slug => $m) {
-    $rows = forever_mob_mechanics_items($m, $mech);
-    if ($rows === '') continue;
-    $cards .= '<div class="dg-mech-mob"><h4><a href="' . esc(forever_npc_path($slug)) . '">' . esc($m['name']) . '</a>' .
-      ($m['boss'] ? ' <span class="dg-rare">BOSS</span>' : '') . ' <small>Lv ' . esc(bestiary_levels($m)) . '</small></h4><ul>' . $rows . '</ul></div>';
-  }
-  if ($cards === '') return '';
-  return '<section class="dg-boss dg-mech"><h3>What the mobs do <small>measured from players\' combat logs</small></h3>' .
-    '<div class="dg-mech-grid">' . $cards . '</div>' .
-    '<p class="hint">' . FOREVER_MECHANICS_HINT . '</p></section>';
 }
 
 function forever_dungeon_mobs_html(string $dungeon): string {
@@ -441,7 +470,7 @@ function forever_dungeon_overview_html(array $d): string {
   if (!$g || !$g['overview']) return '';
   return '<section class="dg-boss dg-overview">' .
     '<div class="dg-ov-text"><h3>Overview</h3>' . implode('', array_map(fn($p) => '<p>' . esc($p) . '</p>', $g['overview'])) .
-    '<p class="dg-ov-src">Overview and artwork: <a href="' . esc($g['source']) . '" target="_blank" rel="noopener">Forever Journal</a></p></div></section>';
+    '</div></section>';
 }
 
 const DUNGEON_STYLE = <<<'CSS'
@@ -536,7 +565,6 @@ const DUNGEON_STYLE = <<<'CSS'
 .dg-overview{margin-top:0}
 .dg-ov-text h3{margin-top:0}
 .dg-ov-text p{margin:0 0 8px;line-height:1.5}
-.dg-ov-text p.dg-ov-src{margin:0;font-size:11px;opacity:.75}
 .dg-page{min-width:0;max-width:100%}
 .dg-route{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));row-gap:12px;list-style:none;margin:0;padding:4px 0 2px;overflow:hidden}
 .dg-route li{min-width:0;position:relative;text-align:center}
@@ -627,10 +655,7 @@ const DUNGEON_STYLE = <<<'CSS'
 .w8-framed .dg-split .bar i{background:#7a5a20}
 .w8-framed .dg-split li.slow .bar i{background:#7a1e10}
 .w8-framed .dg-split li.slow .n:after{color:#7a1e10}
-.dg-mech-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px}
 .dg-mech-mob{padding:6px 9px;border:1px solid rgba(255,255,255,.12);border-radius:3px}
-.dg-mech-mob h4{margin:0 0 4px;font-size:13px}
-.dg-mech-mob h4 small{font-weight:normal;opacity:.7;font-size:10.5px}
 .dg-mech-mob ul{margin:0;padding:0;list-style:none}
 .dg-mech-mob li{margin:4px 0;font-size:11.5px;line-height:1.4}
 .dg-mech-mob .sp{font-weight:bold;margin-right:4px}
@@ -638,7 +663,6 @@ const DUNGEON_STYLE = <<<'CSS'
 .dg-mech-solo{columns:2 300px;column-gap:18px}
 .dg-mech-solo li{break-inside:avoid}
 .dg-mtag{display:inline-block;margin-right:3px;padding:0 5px;font-size:9.5px;border-radius:2px;background:#5a2a10;color:#ffd75a;text-transform:uppercase;letter-spacing:.03em}
-@media (max-width:640px){.dg-mech-grid{grid-template-columns:minmax(0,1fr)}}
 .w8-framed .dg-mech-mob{border-color:#c9a86a;background:rgba(243,226,184,.5)}
 .w8-framed .dg-mech-mob .nt{color:#4a3618;opacity:1}
 .w8-framed .dg-mtag{background:#7a1e10;color:#fff}
@@ -659,7 +683,6 @@ const DUNGEON_STYLE = <<<'CSS'
 .w8-framed .dg-facts2 span{color:#6b5532;opacity:1}
 .w8-framed .dg-route .n{color:#3a2406}
 .w8-framed .dg-ov-text p{color:#2a1e0c}
-.w8-framed .dg-ov-text p.dg-ov-src{color:#6b5532;opacity:1}
 .w8-framed .dg-bh{border-color:rgba(60,40,10,.25)}
 .w8-framed .dg-bh h3 a.dg-npc{font-variant:small-caps}
 .w8-framed .dg-kill.none{background:#8a7a5a;color:#fff;opacity:1}
@@ -858,6 +881,16 @@ function forever_dungeon_meta(array $d): string {
   return implode(' · ', array_filter([$d['level'] ? 'Level ' . $d['level'] : null, $d['location'] ?: null, count($d['bosses']) . ' bosses']));
 }
 
+function forever_dungeon_picker(string $slug): string {
+  $pick = '<nav class="dg-pick" aria-label="Dungeons"><label for="dg-jump">Dungeon</label>' .
+    '<select id="dg-jump" onchange="if(this.value)location.href=this.value">';
+  foreach (forever_dungeons() as $d) {
+    $pick .= '<option value="' . esc(forever_dungeon_path($d['slug'])) . '"' .
+      ($d['slug'] === $slug ? ' selected' : '') . '>' . esc($d['name']) . '</option>';
+  }
+  return '<!--dg-pick-->' . $pick . '</select><a href="' . esc(forever_dungeon_path()) . '">All dungeons</a></nav><!--/dg-pick-->';
+}
+
 function forever_dungeons_body(?array $d): string {
   $data = forever_dungeon_data();
   $dungeons = forever_dungeons();
@@ -880,11 +913,6 @@ function forever_dungeons_body(?array $d): string {
   $observed = forever_dungeon_observed(array_map(fn($b) => $b['npcID'], $d['bosses']));
   $runLog = forever_dungeon_runs($d['name']);
   $anySeen = false;
-  $pick = '<nav class="dg-pick" aria-label="Dungeons"><label for="dg-jump">Dungeon</label>' .
-    '<select id="dg-jump" onchange="if(this.value)location.href=this.value">';
-  foreach ($dungeons as $x) $pick .= '<option value="' . esc(forever_dungeon_path($x['slug'])) . '"' . ($x['slug'] === $d['slug'] ? ' selected' : '') . '>' . esc($x['name']) . '</option>';
-  $pick .= '</select><a href="' . esc(forever_dungeon_path()) . '">All dungeons</a></nav>';
-
   $route = $cards = '';
   $best = [];
   $runs = 0;
@@ -948,19 +976,20 @@ function forever_dungeons_body(?array $d): string {
       esc(implode(' · ', array_filter([$it['slot'], $it['from'] ?? null]))) . '"><img src="' .
       esc(forever_dungeon_item_icon((int)$it['id'])) . '" alt="" loading="lazy">' . esc($it['name']) . '</a>';
 
+  $guides = forever_dungeon_guide_links($d['slug']);
   // The 2008 skin moves the marked picker and heading into its banner.
-  return '<div class="panel census dg-page"><!--dg-pick-->' . $pick . '<!--/dg-pick--><!--dg-head-->' .
+  return '<div class="panel census dg-page">' . forever_dungeon_picker($d['slug']) . '<!--dg-head-->' .
     '<div class="dg-head"><img src="' . esc(forever_dungeon_icon($d['icon'], 'large')) . '" alt=""><div><div class="ptitle" style="margin:0">' . esc($d['name']) .
     ($d['new'] ? '<span class="dg-new">NEW IN FOREVER</span>' : '') . '</div><p class="dg-meta">' . esc(forever_dungeon_meta($d)) . '</p>' .
     ($d['description'] !== '' ? '<p style="margin:4px 0 0">' . esc($d['description']) . '</p>' : '') . '</div></div><!--/dg-head-->' .
     $factHtml .
     ($d['lootIncomplete'] ? '<p class="hint">The loot list for this dungeon is still being filled in.</p>' : '') .
+    ($guides ? '<p>' . implode(' · ', $guides) . '</p>' : '') .
     forever_dungeon_overview_html($d) .
     ($count ? '<section class="dg-boss dg-route-box"><h3>Boss route <small>in the journal\'s order · pick a boss to see its loot</small></h3><ol class="dg-route">' . $route . '</ol></section>' : '') .
     forever_dungeon_run_profile_html($profile) .
     '<div class="dg-main' . ($questPanel === '' ? ' solo' : '') . '"><div class="dg-cards">' . $cards . '</div>' . $questPanel . '</div>' .
     forever_dungeon_mobs_html($d['name']) .
-    forever_dungeon_mechanics_html($d['name']) .
     ($bestHtml !== '' ? '<section class="dg-boss"><h3>Best of the dungeon <small>the drops players saw most often</small></h3><div class="dg-tiles">' . $bestHtml . '</div></section>' : '') .
     ($trash !== '' ? '<section class="dg-boss"><h3>Trash drops <small>from any mob in the dungeon · hover for the slot</small></h3><div class="dg-chips">' . $trash . '</div></section>' : '') .
     ($anySeen ? '<p class="hint">' . forever_dungeon_seen_note() . '</p>' : '') . '<p class="dg-credit"><a href="' . esc(forever_dungeon_path()) . '">All dungeons</a> · ' . forever_dungeon_credit() . '</p></div>' .
@@ -1311,24 +1340,49 @@ const DUNGEON_W8_INDEX_STYLE = <<<'CSS'
 CSS;
 
 /** The plain page (the default skins); the 2008 skin frames its body. */
-function forever_dungeons_html(?string $slug, string $stylesheet): ?string {
+function forever_dungeons_html(?string $slug, string $stylesheet, ?string $guideType = null): ?string {
   $d = $slug !== null ? (forever_dungeons()[$slug] ?? null) : null;
   if ($slug !== null && $d === null) return null;
+  $guide = $guideType !== null && $d !== null ? forever_dungeon_guide($d['slug'], $guideType) : null;
+  if ($guideType !== null && $guide === null) return null;
   $label = seo_label(EDITIONS[DUNGEON_SOURCE]['label']);
   $navigation = edition_nav(DUNGEON_SOURCE, 'dungeons');
-  if ($d === null) {
+  if ($guide !== null) {
+    $title = $guide['title'];
+    $desc = $guide['excerpt'];
+  } elseif ($d === null) {
     $title = $label . ' Dungeons';
     $desc = $label . ' dungeons: every boss, its level and its loot, including the dungeons new in Forever.';
   } else {
     $title = $d['name'] . ' – ' . $label . ' Dungeon';
     $desc = $d['name'] . ($d['level'] ? ' (level ' . $d['level'] . ')' : '') . ' in ' . $label . ': ' . count($d['bosses']) . ' bosses, their levels and what they drop.';
   }
-  $seo = seo_head($title . ' – WoWCensus', $desc, SITE_ORIGIN . forever_dungeon_path($slug));
+  $canonical = $guide !== null ? forever_dungeon_guide_path($d['slug'], $guideType) : forever_dungeon_path($slug);
+  $seo = seo_head($title . ' – WoWCensus', $desc, SITE_ORIGIN . $canonical);
   $heading = page_heading('WoWCensus', $navigation, $d['name'] ?? 'Dungeons');
   $css = esc($stylesheet);
   $census_css = CENSUS_STYLESHEET;
   $style = DUNGEON_STYLE;
-  $body = forever_dungeons_body($d);
+  if ($guide !== null) {
+    $style .= <<<'CSS'
+.dg-healing{line-height:1.55}
+.dg-healing .section{margin-top:14px}
+.dg-healing table{border-collapse:collapse;width:100%}
+.dg-healing th,.dg-healing td{padding:8px;text-align:left;vertical-align:top;border-bottom:1px solid #8b754c}
+.dg-healing thead th,.dg-healing .dg-healing-heading{font-family:Tahoma,sans-serif;color:#ffd75a;text-shadow:1px 1px 0 #000;background:linear-gradient(#6b4718,#3a2208 55%,#2a1804);border-bottom:1px solid #b08a40}
+.dg-healing .dg-healing-heading{margin:0 0 12px;padding:8px}
+.dg-healing .blog-table-wrap{overflow:auto}
+.dg-healing a[data-tip]{position:relative;text-decoration:underline;text-underline-offset:2px}
+.dg-healing a[data-tip]:focus-visible:not(:hover)::after{content:attr(data-tip-focus);position:absolute;z-index:10;top:100%;left:0;width:max-content;max-width:min(220px,65vw);padding:6px 8px;border:1px solid #8d7652;border-radius:4px;background:#120f19;color:#ffd100;font:12px/1.4 Tahoma,sans-serif;white-space:pre-line;pointer-events:none}
+CSS;
+    $links = ['<a href="' . esc(forever_dungeon_path($d['slug'])) . '">← ' . esc($d['name']) . ' overview</a>',
+      ...forever_dungeon_guide_links($d['slug'], $guideType)];
+    $body = '<article class="panel dg-page dg-healing">' . forever_dungeon_picker($d['slug']) .
+      '<p>' . implode(' · ', $links) . '</p><p><time datetime="' . esc($guide['published_on']) . '">' .
+      esc($guide['published_on']) . '</time></p>' . $guide['body_html'] . '</article>';
+  } else {
+    $body = forever_dungeons_body($d);
+  }
   return <<<HTML
 <!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

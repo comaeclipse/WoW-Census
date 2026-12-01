@@ -1042,9 +1042,9 @@ def rebuild_sales(cur, groups):
                 sales.append(dict(key=key, sg=sg, fac=fac, item=item, name=name, qty=qty, money=money, origin="wowcensus",
                                   taken=t, bound=t, live=None, mail=None, pending=pending))
 
-        # Exact times, best first: the game's "A buyer has been found" message, the Sale Pending
-        # mail's gold arrival time minus the mail delay, the "Auction successful" mail's delivery
-        # time (from its days left) minus the mail delay, TSM's live sighting; otherwise the bound.
+        # Prefer the game's buyer-found message. Otherwise use the Sale Pending gold ETA,
+        # successful-mail delivery minus the edition's delay, or a corroborated live TSM sale.
+        # Collection times and owned-auction snapshots only bound the sale.
         messages = [[t, name, False, to_int(row.get("auctionID"))] for _, _, _, section, t, _, name, _, _, row in rows
                     if section == "WoWCensus:sold"]
         sales.sort(key=lambda x: (x["bound"], x["key"]))
@@ -1054,7 +1054,27 @@ def rebuild_sales(cur, groups):
                 t_end, name_end, qty_end, auction_end = ended.pop(0)
                 use_listing(name_end, qty_end, t_end, auction_end)
             upper = x["bound"] + 60
-            msg = next((m for m in messages if not m[2] and m[1] == x["name"] and upper - SALE_WINDOW <= m[0] <= upper), None)
+            qty, money = x["qty"], x["money"]
+
+            def price_matches(post):
+                buyout = post["unit"] * qty if post["unit"] is not None else None
+                bid = post["bid"] * qty if post["bid"] is not None else None
+                return (buyout is not None and abs(buyout - money) <= 0.5) or (
+                    bid is not None and bid <= money + 0.5 and (buyout is None or money <= buyout + 0.5))
+
+            msg = None
+            for message in messages:
+                t, name, used, auction_id = message
+                if used or name != x["name"] or not upper - SALE_WINDOW <= t <= upper:
+                    continue
+                known = listing_of(name, auction_id)
+                if known and (known["t"] > t or not fits(known, qty) or not price_matches(known)):
+                    continue
+                if known:
+                    msg = message
+                    break
+                if msg is None:
+                    msg = message
             # Only a time from one of these is the sale's own; the bound is when the gold was
             # collected, which can be hours or days later, so it gets no time to sell.
             exact = True
@@ -1067,22 +1087,18 @@ def rebuild_sales(cur, groups):
             elif x["live"] is not None:
                 sold = x["live"]
             else:
-                sold, exact = x["bound"], x["origin"] == "tsm"
+                sold, exact = x["bound"], False
             posted = auction = None
             # Oldest unused posting of the same stack that this sale could have come from:
             # sold at buyout, or won with a bid between the posted bid and buyout. TSM logs no
             # listings, but the seller's Journalator or WoWCensus listing of the stack pairs the same way.
-            money, qty = x["money"], x["qty"]
             own = listing_of(x["name"], msg[3]) if msg else None
-            latest_post = sold if msg else upper
+            latest_post = sold if exact else upper
             for p in ([own] if own else posts.get(x["name"], [])):
                 if not fits(p, qty) or p["t"] > latest_post or upper - p["t"] > SALE_WINDOW or (
                         p is not own and p["auctions"] and p["auctions"] <= named):
                     continue
-                buyout = p["unit"] * qty if p["unit"] is not None else None
-                bid = p["bid"] * qty if p["bid"] is not None else None
-                if (buyout is not None and abs(buyout - money) <= 0.5) or (
-                        bid is not None and bid <= money + 0.5 and (buyout is None or money <= buyout + 0.5)):
+                if price_matches(p):
                     take(p, qty)
                     posted = p["t"]
                     auction = msg[3] if own else next(iter(p["auctions"]), None) if len(p["auctions"]) == 1 else None
@@ -1090,11 +1106,14 @@ def rebuild_sales(cur, groups):
             if posted is not None:
                 seen = sighted.get(auction) if auction is not None else None
                 if seen and not msg:
-                    if seen[1] is not None:
-                        sold, exact = min(sold, seen[1]), exact or seen[0] is not None
-                    if seen[0] is not None:
-                        sold = max(sold, seen[0])
-                sold = max(sold, posted)
+                    last_active, first_sold = seen
+                    if ((last_active is not None and sold < last_active)
+                            or (first_sold is not None and sold > first_sold)):
+                        exact = False
+                    if first_sold is not None and posted <= first_sold:
+                        sold = min(sold, first_sold)
+                if sold < posted:
+                    posted = None
             cur.execute("""INSERT INTO marketlens_import.addon_auction_sales VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                         (x["key"], edition, x["sg"], region, realm, x["fac"], x["item"], x["name"], x["qty"], x["money"],
                          round(x["money"] / x["qty"]), sold, posted, (sold - posted) if posted is not None and exact else None,

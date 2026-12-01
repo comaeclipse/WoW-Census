@@ -10,7 +10,7 @@ namespace Wow2008;
 
 const TEMPLATE_DIR = __DIR__ . '/wow2008';
 // Bump when public/wow2008/ changes, so browsers fetch the new files.
-const ASSET_VERSION = '80';
+const ASSET_VERSION = '83';
 const DISCORD_URL = 'https://discord.gg/kSUGgYDd8V';
 
 // Home page "Support WoWCensus" box: this month's donations against the monthly server bill, in US dollars.
@@ -269,6 +269,14 @@ function render_page(string $html, string $path): string {
     $GLOBALS['w8_source'] = $source;
     return ($m[2] ?? '') !== '' ? profession_page($source, $m[2], $html) : professions_page($source, $html);
   }
+  if (preg_match('#^/forever/dungeon/([a-z0-9-]+)/(?:route|healing|tank|dps)/?$#', $path, $m)
+      && ($d = \forever_dungeons()[$m[1]] ?? null)) {
+    $GLOBALS['w8_source'] = \DUNGEON_SOURCE;
+    $tools = preg_match('#<!--dg-pick-->(.*?)<!--/dg-pick-->#s', $html, $pm) ? $pm[1] : null;
+    $html = preg_replace('#<!--dg-pick-->.*?<!--/dg-pick-->#s', '', $html, 1);
+    return framed_page(\DUNGEON_SOURCE, $html, 'dungeons', dungeon_banner_art($d['slug']),
+      subtitle: \forever_dungeon_meta($d), icon: \forever_dungeon_icon($d['icon'], 'large'), tools: $tools);
+  }
   if (preg_match('#^/forever/dungeons(?:/([a-z0-9-]+))?/?(?:index\.html)?$#', $path, $m)
       && (($m[1] ?? '') === '' || isset(\forever_dungeons()[$m[1]]))) {
     $GLOBALS['w8_source'] = \DUNGEON_SOURCE;
@@ -300,15 +308,20 @@ function render_page(string $html, string $path): string {
     $GLOBALS['w8_source'] = \DUNGEON_SOURCE;
     $npc = \forever_npcs()[$m[1]];
     $dungeon = $npc['dungeon'];
-    $html = str_replace('</head>', '<style>' . \DUNGEON_STYLE . \BESTIARY_STYLE . '</style></head>', $html);
+    $html = str_replace('</head>', '<style>' . \DUNGEON_STYLE . \BESTIARY_STYLE . NPC_DETAIL_STYLE . '</style></head>', $html);
     return framed_page(\DUNGEON_SOURCE, $html, 'dungeons', $m[1] === 'edwin-vancleef' ? 'deadmines-1' : dungeon_banner_art($dungeon['slug']), $npc['boss']['name'],
       subtitle: \forever_npc_subtitle($npc), icon: \forever_boss_portrait($npc['boss']) ?? \forever_dungeon_icon($dungeon['icon'], 'large'), notice: contribute_notice());
   }
   if (preg_match('#^/forever/npc(?:/([a-z0-9-]+))?/?(?:index\.html)?$#', $path, $m)
       && (($m[1] ?? '') === '' || isset(\forever_bestiary()[$m[1]]))) {
     $GLOBALS['w8_source'] = \DUNGEON_SOURCE;
-    $html = str_replace('</head>', '<style>' . \DUNGEON_STYLE . \BESTIARY_STYLE . '</style></head>', $html);
-    return framed_page(\DUNGEON_SOURCE, $html, 'bestiary', 'dungeons', ($m[1] ?? '') !== '' ? \forever_bestiary()[$m[1]]['name'] : 'Bestiary', notice: contribute_notice());
+    $mob = \forever_bestiary()[$m[1] ?? ''] ?? null;
+    $styles = \DUNGEON_STYLE . \BESTIARY_STYLE . ($mob !== null ? NPC_DETAIL_STYLE : '');
+    $html = str_replace('</head>', '<style>' . $styles . '</style></head>', $html);
+    if ($mob === null) return framed_page(\DUNGEON_SOURCE, $html, 'bestiary', 'dungeons', 'Bestiary', notice: contribute_notice());
+    $html = preg_replace('#<!--bx-npc-heading-->.*?<!--/bx-npc-heading-->#s', '', $html, 1);
+    return framed_page(\DUNGEON_SOURCE, $html, 'bestiary', 'dungeons', $mob['name'],
+      subtitle: \bestiary_mob_subtitle($mob), icon: \bestiary_mob_portrait($mob), notice: contribute_notice());
   }
   if (preg_match('#^/forever/combat-logs/(?:([a-z-]+)/)?(?:index\.html)?$#', $path, $m)
       && (($m[1] ?? '') === '' || isset(\forever_combat_logs_classes()[$m[1]]))) {
@@ -338,6 +351,15 @@ function dungeon_banner_art(?string $slug): string {
   $d = \forever_dungeons()[$slug] ?? null;
   return ($d ? \forever_dungeon_art($d, 'detail') : null) ?? 'none';
 }
+
+const NPC_DETAIL_STYLE = <<<'CSS'
+.w8-framed .dg-npc .dg-boss>h3{
+  margin:0 0 8px;padding:6px 8px;border-bottom:1px solid #b08a40;
+  background:linear-gradient(#6b4718,#3a2208 55%,#2a1804);
+  color:#ffd75a;font:700 13px Tahoma,sans-serif;text-shadow:1px 1px 0 #000
+}
+.w8-framed .dg-npc .dg-boss>h3 small{color:inherit}
+CSS;
 
 /** A page without a 2008 design of its own: its content, inside the 2008 frame. */
 function framed_page(?string $source, string $html, ?string $page, string $art = 'census', ?string $bannerTitle = null, ?string $subtitle = null, ?string $icon = null, ?string $intro = null, ?string $tools = null, ?string $notice = null, ?string $overlay = null): string {
@@ -425,18 +447,23 @@ const HOME_NAMES = ['forever' => 'WoW: Forever', 'classic-beta' => 'WoW: Forever
 function home_page(): string {
   require_once __DIR__ . '/HomeFreshness.php';
   $updates = \homepage_update_times();
+  $observations = \homepage_observation_counts();
   $editions = [];
   foreach (\EDITIONS as $source => $_) {
-    $seen = \seen_activity($source);
-    if (!$seen) continue;
+    $observed = $observations[$source] ?? null;
+    if ($observations && !$observed) continue;
+    $seen = $observed ? null : \seen_activity($source);
+    if (!$observed && !$seen) continue;
     $census = \load_census($source);
-    // A week-over-week change only when the data covers both weeks (as components/seen.php).
-    $r = $seen['7'];
-    $delta = $r['prev'] && $seen['all']['firstDay'] <= $seen['lastDay'] - 13 ? 100 * ($r['n'] - $r['prev']) / $r['prev'] : null;
+    $n7 = (int)($observed['seen_7d'] ?? $seen['7']['n']);
+    $prior = (int)($observed['prior_7d'] ?? $seen['7']['prev']);
+    $delta = $prior ? 100 * ($n7 - $prior) / $prior : null;
+    $lastT = max((int)($observed['last_observed'] ?? 0), (int)($updates[$source] ?? $census['lastT']));
     $editions[] = ['source' => $source, 'name' => HOME_NAMES[$source] ?? edition_name($source), 'href' => url('census', $source),
-      'color' => EDITION_COLORS[$source] ?? '#c9a050', 'n7' => $r['n'], 'prev7' => $r['prev'], 'delta' => $delta,
-      'total' => $seen['all']['n'], 'realms' => count($census['realms']), 'lastT' => $updates[$source] ?? (int)$census['lastT'],
-      'week' => $seen['daily'] ?? $r['running'], 'lastDay' => (int)$seen['lastDay']];
+      'color' => EDITION_COLORS[$source] ?? '#c9a050', 'n7' => $n7, 'prev7' => $prior, 'delta' => $delta,
+      'total' => (int)($observed['tracked'] ?? $seen['all']['n']), 'realms' => count($census['realms']), 'lastT' => $lastT,
+      'week' => $observed ? json_decode($observed['daily'], true, flags: JSON_THROW_ON_ERROR) : ($seen['daily'] ?? $seen['7']['running']),
+      'lastDay' => $observed ? intdiv((int)$observed['last_observed'], 86400) : (int)$seen['lastDay']];
   }
   usort($editions, fn($a, $b) => $b['n7'] <=> $a['n7']);
 
@@ -466,7 +493,7 @@ function home_page(): string {
     '<link rel="canonical" href="' . e(\SITE_ORIGIN . '/') . '">' . \ANALYTICS_TAG;
   $GLOBALS['w8_sections'] = [];
   $content = render('pages/home.php', ['editions' => $editions, 'news' => $news, 'totals' => $totals,
-    'poll' => require __DIR__ . '/poll-question.php']);
+    'allObservations' => (bool)$observations, 'poll' => require __DIR__ . '/poll-question.php']);
   return render('layout.php', ['head' => $head, 'content' => $content, 'wide' => false, 'source' => null,
     'page' => 'home', 'route' => ['page' => 'home']]);
 }
@@ -785,7 +812,6 @@ function gear_page(string $source, string $html): string {
   }
   return page('gear', common_vars($source) + ['data' => ['latest' => \inspect_time($model['lastT']), 'generated' => \utc_timestamp(\generated_at()), 'slots' => $slots,
     'inspectBuilds' => $model['sources']['inspect'] ?? count($records), 'armoryBuilds' => $model['sources']['armory'] ?? 0,
-    'wowhead' => $packed['wowhead'],
     'itemBase' => \item_page_base($source)]], $html, 'gear');
 }
 
@@ -808,7 +834,7 @@ function guilds_page(string $source, string $html): string {
       $g['realm'] = $group['key'];
     }
     return $g;
-  }, $snap['guilds']);
+  }, \guild_directory_membership($source, $snap['guilds']));
   // The overall top 100, plus each realm and faction's own top 25 so small realms still have a list.
   $top = []; $perRealm = [];
   foreach (array_values(array_filter($guilds, fn($g) => in_array($g['faction'], ['Alliance', 'Horde'], true))) as $i => $g) {
@@ -845,14 +871,14 @@ function guild_page(string $source, array $g, string $html): string {
     $bands[$band] = ($bands[$band] ?? 0) + 1;
   }
   uksort($bands, fn($a, $b) => (int)$b <=> (int)$a);
-  $characterUrls = \guild_member_character_urls($source, $g);
+  $characterUrls = empty($g['officialRoster']) ? \guild_member_character_urls($source, $g) : [];
   $members = array_map(fn($m) => [$m[0], $m[1], $m[2], $m[3] !== null ? class_name($m[3]) : null, $m[4], $m[5] ? gmdate('Y-m-d', (int)$m[5]) : null,
-    $characterUrls[mb_strtolower((string)$m[0])] ?? null], $g['members']);
+    $m[6] ?? $characterUrls[mb_strtolower((string)$m[0])] ?? null, $m[7] ?? null], $g['members']);
   $specs = array_map(fn($s) => [class_name($s[0]), $s[1], $s[2]], $g['specs']);
   foreach ($g['specs'] as $s) $classColor[class_name($s[0])] = '#' . (\CLASS_META[$s[0]][1] ?? 'C0C0C0');
   return page('guild', common_vars($source) + ['name' => \guild_display_name($g['name']), 'realm' => $realm, 'faction' => $g['faction'], 'members' => $members,
     'classes' => (object)$classes, 'races' => (object)$races, 'bands' => (object)$bands, 'specs' => $specs, 'classColor' => (object)$classColor,
-    'armorySpecs' => $g['armorySpecs'] ?? false, 'inspected' => array_sum(array_column($g['specs'], 2)),
+    'officialRoster' => $g['officialRoster'] ?? false, 'armorySpecs' => $g['armorySpecs'] ?? false, 'inspected' => array_sum(array_column($g['specs'], 2)),
     'avgLevel' => $levels ? round(array_sum($levels) / count($levels), 1) : 0, 'maxLevel' => $max,
     'firstSeen' => $g['firstT'] ? gmdate('M j, Y', (int)$g['firstT']) : '—', 'lastSeen' => $g['lastT'] ? gmdate('M j, Y', (int)$g['lastT']) : '—',
     'allianceRaces' => array_keys(array_filter(\RACE_FACTION, fn($f) => $f === 'Alliance'))], $html, 'guilds');
@@ -982,7 +1008,7 @@ function auction_page(string $source, string $html): string {
       'sales' => $s['sales'], 'expired' => $s['expired']];
   foreach ($model['dims']['realm'] as $r) $movers['market'][$r['key']] = \auction_view_market_key($source, $r['key']);
   return page('auction-house', common_vars($source) + ['data' => ['generated' => \utc_timestamp(\generated_at()), 'views' => $views, 'movers' => $movers],
-    'realms' => $realms, 'factions' => $factions, 'wowhead' => 'https://www.wowhead.com/' . ($branch !== '' ? $branch . '/' : '') . 'item=',
+    'realms' => $realms, 'factions' => $factions,
     'itemBase' => \item_page_base($source),
     'recentSales' => \edition_recent_sales_table($source)], $html, 'auction-house');
 }
@@ -1018,10 +1044,8 @@ function profession_page(string $source, string $slug, string $html): string {
   [$realms, $factions] = profession_filters($model['dims']);
   $views = array_map(fn($v) => ['realm' => $v['realm'], 'faction' => $v['faction'], 'scanned' => $v['scanned'], 'empty' => $v['empty'] || !$v['professions'][$slug]['items'],
     'p' => $v['professions'][$slug]], $model['views']);
-  $branch = \EDITIONS[$source]['branch'];
   return page('profession', common_vars($source) + ['slug' => $slug, 'prof' => $catalog[$slug], 'cards' => profession_cards($source),
     'data' => ['generated' => \utc_timestamp(\generated_at()), 'views' => $views], 'realms' => $realms, 'factions' => $factions,
-    'wowhead' => 'https://www.wowhead.com/' . ($branch !== '' ? $branch . '/' : '') . 'item=',
     'itemBase' => \armory_item_path($source, ''), 'professionSource' => $source], $html, 'professions');
 }
 
@@ -1032,17 +1056,13 @@ function item_page(array $item, string $html): string {
   $roleLabel = ['mats' => 'Material', 'crafted' => 'Crafted', 'recipes' => 'Recipe'];
   $trades = array_values(array_map(fn($r) => ['name' => $catalog[$r[0]]['name'], 'icon' => $catalog[$r[0]]['icon'], 'url' => \profession_path($r[0], $source),
     'role' => $r[1] === 'mats' && in_array($r[0], $gathering, true) ? 'Gathered' : $roleLabel[$r[1]]], $item['roles']));
-  $branch = \EDITIONS[$source]['branch'];
   return page('item', common_vars($source) + ['item' => $item, 'trades' => $trades,
-    'data' => ['generated' => \utc_timestamp(\generated_at())] + \forever_item_market_summary(\forever_item_markets($item['scans'])),
-    'wowhead' => 'https://www.wowhead.com/' . ($branch !== '' ? $branch . '/' : '') . 'item=' . $item['id']], $html, 'auction-house');
+    'data' => ['generated' => \utc_timestamp(\generated_at())] + \forever_item_market_summary(\forever_item_markets($item['scans'], $source === 'classic'))], $html, 'auction-house');
 }
 
 function character_page(array $c, string $html): string {
   $source = $c['source'] ?? 'forever';
-  $branch = \EDITIONS[$source]['branch'];
-  return page('character', common_vars($source) + ['c' => $c, 'classColor' => '#' . (\CLASS_META[$c['cf']][1] ?? 'C0C0C0'),
-    'wowhead' => 'https://www.wowhead.com/' . ($branch !== '' ? $branch . '/' : '') . 'item='], $html, 'guilds');
+  return page('character', common_vars($source) + ['c' => $c, 'classColor' => '#' . (\CLASS_META[$c['cf']][1] ?? 'C0C0C0')], $html, 'guilds');
 }
 
 /** Talent points available at the edition's level cap, for the "avg points per tree" bars. */

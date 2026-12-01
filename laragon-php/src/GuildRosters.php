@@ -7,6 +7,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/GuildMembership.php';
+
 // Blizzard guild 22648067. The connected-realm /who tag names its home realm.
 const TRUE_FREEDOM_ID = '576508665255';
 const TRUE_FREEDOM_ALIAS_ID = '476173590530';
@@ -48,26 +50,27 @@ function guild_hash_id(string $source, string $scope, string $guild): string {
 function guild_path(string $source, string $id): string { return page_path($source, 'guilds') . '/' . $id . '/'; }
 
 /** Distinct members per guild id, counting a character seen on several of a merged guild's realms once. */
-function guild_member_counts(string $source): array {
+function guild_member_counts(string $source, int $since = 0): array {
   static $cache = [];
-  if (isset($cache[$source])) return $cache[$source];
+  $cacheKey = "$source:$since";
+  if (isset($cache[$cacheKey])) return $cache[$cacheKey];
   $chars = census_characters_sql($source);
   // Counted in SQL, one row per (scope, guild): reading one row per character (528k for
   // Forever) ran PHP out of its 512 MB on the guilds page.
   $games = array_column(Db::all("SELECT DISTINCT c.cgame game FROM $chars c
     WHERE c.rn=1 AND TRIM(COALESCE(c.guild, '')) <> ''", []), 'game');
-  if (!$games) return $cache[$source] = [];
+  if (!$games) return $cache[$cacheKey] = [];
   $values = []; $params = [];
   foreach ($games as $game) { $values[] = '(?, ?)'; $params[] = $game; $params[] = guild_scope($source, $game); }
   $rows = Db::all("SELECT m.scope scope, c.guild guild, COUNT(DISTINCT lower(c.name)) n FROM $chars c
     JOIN (VALUES " . implode(', ', $values) . ") m(game, scope) ON m.game = c.cgame
-    WHERE c.rn=1 AND TRIM(COALESCE(c.guild, '')) <> '' GROUP BY 1, 2", $params);
+    WHERE c.rn=1 AND c.last_seen>=? AND TRIM(COALESCE(c.guild, '')) <> '' GROUP BY 1, 2", [...$params, $since]);
   $counts = [];
   foreach ($rows as $r) {
-    $id = guild_hash_id($source, $r['scope'], $r['guild']);
+    $id = $source === 'mop-classic' ? guild_id($source, $r['scope'], $r['guild']) : guild_hash_id($source, $r['scope'], $r['guild']);
     $counts[$id] = ($counts[$id] ?? 0) + (int)$r['n'];
   }
-  return $cache[$source] = $counts;
+  return $cache[$cacheKey] = $counts;
 }
 
 /**
@@ -132,9 +135,13 @@ function guild_rosters_from_rows(string $source, array $rows, bool $connected, a
     $g['lastT'] = max($g['lastT'], $c['last_seen'] ?: 0);
     // name, level, race, class file, zone, last seen. A character seen on two collector realms of a
     // merged guild is one member (names are unique per region): keep the newest sighting.
-    $member = [$c['name'], $c['level'], $c['race'], $c['cf'], $c['zone'], $c['last_seen']];
-    $nameKey = $source === 'mop-classic' && $id === TRUE_FREEDOM_ID && !empty($c['ckey'])
-      ? $c['ckey'] : mb_strtolower((string)$c['name']);
+    $member = [$c['name'], $c['level'], $c['race'], $c['cf'], $c['zone'], $c['last_seen'], null, $c['character_realm'] ?? null];
+    $nameKey = mb_strtolower((string)$c['name']);
+    if ($source === 'mop-classic' && !empty($c['character_realm'])) {
+      $nameKey .= "\t" . guild_realm_key($c['character_realm']);
+    } elseif ($source === 'mop-classic' && $id === TRUE_FREEDOM_ID && !empty($c['ckey'])) {
+      $nameKey = $c['ckey'];
+    }
     if (isset($memberAt[$id][$nameKey])) {
       $at = $memberAt[$id][$nameKey];
       if (($c['last_seen'] ?? 0) > ($g['members'][$at][5] ?? 0)) $g['members'][$at] = $member;
@@ -165,6 +172,7 @@ function guild_rosters_from_rows(string $source, array $rows, bool $connected, a
 
 /** Character-page URLs for the members whose stored Armory identity matches this guild realm. */
 function guild_member_character_urls(string $source, array $g): array {
+  if ($g['officialRoster'] ?? false) return array_values(array_filter(array_column($g['members'], 6)));
   $names = array_column($g['members'], 0);
   if ($source === 'forever') {
     if (!preg_match('/CAMWOW\s+(US|EU|KR)/i', (string)$g['game'], $match)) return [];
@@ -246,7 +254,7 @@ function forever_guild_armory_specs(array $guild): ?array {
   return $specs;
 }
 
-/** Summarize the active Armory build of each linked Classic roster member. */
+/** Summarize the active Armory build of each linked roster member. */
 function classic_guild_armory_specs(string $source, array $guild): ?array {
   $ids = array_values(array_unique(array_map(fn($url) => basename(rtrim($url, '/')), guild_member_character_urls($source, $guild))));
   if (!$ids) return null;
@@ -263,7 +271,7 @@ function classic_guild_armory_specs(string $source, array $guild): ?array {
         SELECT value FROM jsonb_array_elements(snapshot.specializations_json->'specialization_groups')
           WITH ORDINALITY AS groups(value, position)
         ORDER BY (value->>'is_active'='true') DESC NULLS LAST, position LIMIT 1
-      ) active_build ON p.source_game<>'mop-classic'
+      ) active_build ON p.source_game NOT IN ('mop-classic', 'retail')
       LEFT JOIN LATERAL (
         SELECT COALESCE(value->>'specialization_name',value->'specialization'->>'name') AS name
         FROM jsonb_array_elements(active_build.value->'specializations') WITH ORDINALITY AS trees(value, position)
@@ -271,7 +279,7 @@ function classic_guild_armory_specs(string $source, array $guild): ?array {
         ORDER BY (value->>'spent_points')::int DESC, position LIMIT 1
       ) tree ON true
       CROSS JOIN LATERAL (
-        SELECT CASE WHEN p.source_game='mop-classic'
+        SELECT CASE WHEN p.source_game IN ('mop-classic', 'retail')
           THEN snapshot.specializations_json->'active_specialization'->>'name'
           ELSE tree.name END AS name
       ) spec
@@ -281,7 +289,7 @@ function classic_guild_armory_specs(string $source, array $guild): ?array {
     if (in_array($e->getCode(), ['42P01', '42703'], true)) return null;
     throw $e;
   }
-  $classFiles = FOREVER_CLASS_FILES + [6 => 'DEATHKNIGHT', 10 => 'MONK'];
+  $classFiles = FOREVER_CLASS_FILES + [6 => 'DEATHKNIGHT', 10 => 'MONK', 12 => 'DEMONHUNTER', 13 => 'EVOKER'];
   $specs = [];
   foreach ($rows as $row) {
     $file = $classFiles[$row['class_id']] ?? null;
@@ -357,15 +365,16 @@ function guild_roster(string $source, string $id): ?array {
   if (count($guards) > 1) throw new RuntimeException("Guild id $current is shared by two guilds");
   $marks = implode(',', array_fill(0, count($matches), '(?, ?)'));
   $rows = $read("SELECT c.cgame game, c.guild guild, c.character_key ckey, c.name name, c.level level,
-      c.race race, c.class_file cf, c.zone zone, c.first_seen first_seen, c.last_seen last_seen
+      c.race race, c.class_file cf, c.zone zone, c.realm character_realm, c.first_seen first_seen, c.last_seen last_seen
     FROM $chars c WHERE c.rn=1 AND (c.cgame, c.guild) IN ($marks)
     ORDER BY c.level DESC NULLS LAST, c.name COLLATE \"C\"", $params);
   $connected = $source === 'mop-classic';
   $guild = guild_rosters_from_rows($source, $rows, $connected, [])[$current] ?? null;
   if ($guild === null) return $cache["$source-$id"] = null;
+  $guild = guild_apply_membership($source, $guild);
   $armorySpecs = match ($source) {
     'forever' => forever_guild_armory_specs($guild),
-    'classic', 'sod', 'hardcore', 'mop-classic' => classic_guild_armory_specs($source, $guild),
+    'classic', 'sod', 'hardcore', 'mop-classic', 'retail' => classic_guild_armory_specs($source, $guild),
     'classic-progression' => ($freshArmory || guild_has_armory_refresh($source, $current))
       ? classic_guild_armory_specs($source, $guild) : null,
     default => null,
@@ -373,8 +382,9 @@ function guild_roster(string $source, string $id): ?array {
   if ($armorySpecs !== null) {
     $guild['specs'] = $armorySpecs;
     $guild['armorySpecs'] = true;
-  } else {
-    $guild = guild_rosters_from_rows($source, $rows, $connected, guild_member_specs($source, $rows, $connected))[$current];
+  } elseif (empty($guild['officialRoster'])) {
+    $activeRows = array_values(array_filter($rows, fn($row) => (int)$row['last_seen'] >= strtotime(GUILD_ACTIVITY_START)));
+    $guild['specs'] = guild_rosters_from_rows($source, $activeRows, $connected, guild_member_specs($source, $activeRows, $connected))[$current]['specs'] ?? [];
   }
   return $cache["$source-$id"] = $guild;
 }
@@ -385,9 +395,9 @@ function guild_page_html(string $source, array $g): string {
   $guild = guild_display_name($g['name']);
   $title = $guild . ' – ' . $g['faction'] . ' Guild Roster';
   $rows = '';
-  $characterUrls = guild_member_character_urls($source, $g);
-  foreach ($g['members'] as [$name, $level, $race, $cf, $zone, $seen]) {
-    $url = $characterUrls[mb_strtolower((string)$name)] ?? null;
+  $characterUrls = empty($g['officialRoster']) ? guild_member_character_urls($source, $g) : [];
+  foreach ($g['members'] as [$name, $level, $race, $cf, $zone, $seen, $memberUrl]) {
+    $url = $memberUrl ?? $characterUrls[mb_strtolower((string)$name)] ?? null;
     $shownName = $url ? '<a href="' . esc($url) . '">' . esc($name) . '</a>' : esc($name);
     $rows .= '<tr><td>' . $shownName . '</td><td>' . esc($level ?? '') . '</td><td>' . esc($race ?? '') . '</td><td>' . esc(CLASS_META[$cf][0] ?? $cf ?? '') .
       '</td><td>' . esc($zone ?? '') . '</td><td>' . ($seen ? gmdate('Y-m-d', (int)$seen) : '') . '</td></tr>';
@@ -396,7 +406,7 @@ function guild_page_html(string $source, array $g): string {
     '<meta name="viewport" content="width=device-width,initial-scale=1">' .
     seo_head($title . ' – WoWCensus', "Characters seen in the $edition guild <" . $guild . '> and their class, race and spec mix.', null) .
     '<link rel="stylesheet" href="/' . stylesheet()['name'] . '"></head><body><main class="wrap">' .
-    '<h1 class="iname">&lt;' . esc($guild) . '&gt;</h1><p><a href="' . esc(page_path($source, 'guilds')) . '">' . esc($edition) . ' guilds</a></p>' .
+    '<h1 class="iname">&lt;' . esc($guild) . '&gt;</h1><p><a href="' . esc(page_path($source, 'guilds')) . '">' . esc($edition) . ' guilds</a></p><p>Active members since ' . esc(GUILD_ACTIVITY_LABEL) . ' · ' . count($g['members']) . '</p>' .
     '<table><thead><tr><th>Name</th><th>Level</th><th>Race</th><th>Class</th><th>Zone</th><th>Last seen</th></tr></thead><tbody>' . $rows .
     '</tbody></table></main></body></html>' . "\n");
 }

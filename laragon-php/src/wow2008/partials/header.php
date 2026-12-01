@@ -23,11 +23,12 @@ namespace Wow2008;
     </div>
     <form class="search" action="/" onsubmit="if(this.edition.value)location.href=this.edition.value;return false">
       <label class="w8-pick" for="w8-edition">Edition</label>
-      <select id="w8-edition" name="edition" aria-label="Edition">
+      <select id="w8-edition" name="edition" aria-label="Edition" onchange="if(this.value)location.href=this.value">
 <?php if ($source === null): ?>
         <option value="" selected disabled>Choose edition…</option>
 <?php endif; ?>
 <?php foreach (\EDITIONS as $key => $ed): ?>
+<?php if ($key === 'classic-beta' && $source !== $key) continue; ?>
         <option value="<?= e(url('census', $key)) ?>"<?= $key === $source ? ' selected' : '' ?>><?= e(edition_name($key)) ?></option>
 <?php endforeach; ?>
       </select>

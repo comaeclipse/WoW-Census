@@ -302,7 +302,7 @@ export function buildEditionModels(source, { inspects, census, games, snaps }) {
 export function renderEditionData(source, page, model) {
   if (page === "talents") return talentData(model.inspects);
   if (page === "gear" && model.inspects.records.some((r) => r.gear && r.gear.length))
-    return gearData(model.inspects, { branch: EDITIONS[source].branch });
+    return gearData(model.inspects, { itemBase: editionPath(source) + "item/" });
   return null;
 }
 
@@ -338,7 +338,7 @@ export function renderEditionPage(source, page, model, { stylesheet, generatedAt
       const first = model.views[0];
       return renderMarketHtml(model.views, model.dims, {
         ...common, notes: ["Latest auction scan: " + utcTimestamp(first && first.snapshot.updatedAt)],
-        tbcAnalysis: source === "classic-progression",
+        tbcAnalysis: source === "classic-progression", itemBase: editionPath(source) + "item/",
       });
     }
     case "guilds":
@@ -357,7 +357,7 @@ export function renderEditionPage(source, page, model, { stylesheet, generatedAt
           color: "#" + (CLASS_META[cf]?.[1] || "ffce43"), icon: "classicon_" + cf.toLowerCase() })) });
     }
     case "gear":
-      return renderGearHtml(model.inspects, { ...common, branch: edition.branch });
+      return renderGearHtml(model.inspects, { ...common, itemBase: editionPath(source) + "item/" });
   }
   throw new Error("unknown page: " + page);
 }

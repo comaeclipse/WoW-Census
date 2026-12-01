@@ -23,11 +23,10 @@ function item_label(array $it): string {
   return preg_match('/^item:(\d+)$/', (string)($it['name'] ?? ''), $m) ? 'Item ' . $m[1] : js_string($it['name']);
 }
 
-function item_link(array $it, string $branch, ?string $source = null): string {
+function item_link(array $it, ?string $source = null): string {
   $base = item_page_base($source);
-  $local = $base !== null;
-  $href = $local ? $base . js_string($it['id']) :'https://www.wowhead.com/' . ($branch !== '' ? $branch . '/' : '') . 'item=' . js_string($it['id']);
-  return '<a href="' . esc($href) . '"' . ($local ? '' : ' target="_blank" rel="noopener"') . '>' . esc(item_label($it)) . '</a>';
+  $name = esc(item_label($it));
+  return $base === null || empty($it['id']) ? $name : '<a href="' . esc($base . js_string($it['id'])) . '">' . $name . '</a>';
 }
 
 function qty_change(array $it): string {
@@ -151,7 +150,7 @@ function render_market_view(array $summary, string $analysisLabel = '', ?string 
   $supplyBreakouts = $summary['breakouts'];
 
   $qtyCell = fn($it) => js_locale($it['q'] ?: 0);
-  $linkCell = fn($it, $b) => item_link($it, $b, $source);
+  $linkCell = fn($it) => item_link($it, $source);
   $qtyTable = top_table('Most listed items', 'By quantity sitting on the auction house.', $byQty, $branch, [
     ['label' => 'Item', 'left' => true, 'cell' => $linkCell],
     ['label' => 'Qty', 'cell' => $qtyCell],

@@ -1,0 +1,15 @@
+{
+  "name": "wowcensus-forever-activity-pilot",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-11-26",
+  "workers_dev": true,
+  "preview_urls": false,
+  "triggers": { "crons": [] },
+  "services": [{ "binding": "EU_WORKER", "service": "wowcensus-forever-activity-eu" }],
+  "vars": { "REGION": "us" },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "wowcensus-forever-activity-pilot",
+    "database_id": "f78c3ce1-b0b6-47a8-88d7-aed914e30795"
+  }]
+}

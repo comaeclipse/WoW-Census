@@ -395,10 +395,22 @@ function forever_bestiary_index_body(): string {
     '})();</script>';
 }
 
+function bestiary_mob_subtitle(array $m): string {
+  return implode(' · ', array_filter([$m['levels'] ? 'Level ' . bestiary_levels($m) : null, array_key_first($m['places'])]));
+}
+
+function bestiary_mob_portrait(array $m): ?string {
+  foreach ($m['ids'] as $id) {
+    $portrait = '/wow2008/portraits/npc-' . (int)$id . '.webp';
+    if (is_file(dirname(__DIR__) . '/public' . $portrait)) return $portrait;
+  }
+  return null;
+}
+
 function forever_bestiary_mob_body(string $slug, array $m): string {
-  $sub = array_filter(['Level ' . bestiary_levels($m), array_key_first($m['places'])]);
   return '<div class="panel census dg-npc">' .
-    '<div class="dg-head"><div><div class="ptitle" style="margin:0">' . esc($m['name']) . '</div><p class="dg-meta">' . esc(implode(' · ', $sub)) . '</p></div></div>' .
+    '<!--bx-npc-heading--><div class="dg-head"><div><div class="ptitle" style="margin:0">' . esc($m['name']) .
+    '</div><p class="dg-meta">' . esc(bestiary_mob_subtitle($m)) . '</p></div></div><!--/bx-npc-heading-->' .
     '<div class="dg-npc-grid"><div>' . bestiary_sections($m) . '</div><aside>' .
     '<section class="dg-boss"><h3>Details</h3>' . bestiary_facts($m) . '</section></aside></div>' .
     '<nav class="dg-npc-nav"><span></span><a href="' . esc(forever_npc_path()) . '">All mobs in the bestiary</a><span></span></nav>' .
@@ -549,9 +561,16 @@ function forever_spell_html(int $id, string $stylesheet): ?string {
     ) p ON true
     ORDER BY o.npc_id IS NOT NULL, o.total DESC, o.casts DESC, n.name, o.npc_id",
     [DUNGEON_SOURCE, $id, DUNGEON_SOURCE, DUNGEON_SOURCE, DUNGEON_SOURCE]) : [];
-  if (!$rows && !$players) return null;
+  // Utility spells and some healing ranks have no public combat aggregates.
+  $guideSpellNames = [
+    355 => 'Taunt', 586 => 'Fade', 592 => 'Power Word: Shield', 1160 => 'Demoralizing Shout',
+    1244 => 'Power Word: Fortitude', 2054 => 'Heal', 2565 => 'Shield Block', 7386 => 'Sunder Armor',
+    1277370 => 'Divine Grace',
+  ];
+  $guideSpellName = $guideSpellNames[$id] ?? null;
+  if (!$rows && !$players && $guideSpellName === null) return null;
   $summary = array_shift($rows);
-  $name = $summary['ability'] ?? $players[0]['name'];
+  $name = $summary['ability'] ?? $players[0]['name'] ?? $guideSpellName;
   $school = bestiary_school($summary['school'] ?? null);
   $cells = fn(array $r) => bestiary_attack_cells($r['casts'], $r['hits'], $r['crits'], $r['misses'], $r['lo'], $r['hi'], $r['total'], true);
   $casters = '';
@@ -590,8 +609,10 @@ function forever_spell_html(int $id, string $stylesheet): ?string {
     bestiary_attack_table('NPC', '<tr><td><b>All NPCs</b></td>' . $cells($summary) . '</tr>' . $casters) . '</section>' .
     '<p class="dg-credit">Casts and damage come from NPC observations in WoW: Forever combat logs. Damage includes absorbed damage.</p>';
   if ($players) $body .= forever_player_spell_observations($players);
+  if (!$summary && !$players) $body .= '<p class="dg-meta">No combat observations are published for this spell yet.</p>';
   $body .= '</div>';
-  return bestiary_page($name . ' – WoW: Forever', 'Combat-log observations for ' . $name . ' in WoW: Forever.',
+  $description = $summary || $players ? 'Combat-log observations for ' . $name . ' in WoW: Forever.' : $name . ' in WoW: Forever.';
+  return bestiary_page($name . ' – WoW: Forever', $description,
     forever_spell_path($id), $name, $body, $stylesheet, 'spells');
 }
 

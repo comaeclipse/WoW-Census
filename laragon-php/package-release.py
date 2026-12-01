@@ -27,7 +27,10 @@ def main() -> None:
         for source, target in [
             (REPO / "laragon-php/src", "src"),
             (REPO / "laragon-php/build-census-cache.php", "build-census-cache.php"),
+            (REPO / "laragon-php/build-forever-class-profiles.php", "build-forever-class-profiles.php"),
+            (REPO / "laragon-php/build-forever-race-profiles.php", "build-forever-race-profiles.php"),
             (REPO / "laragon-php/build-guild-views.php", "build-guild-views.php"),
+            (REPO / "laragon-php/build-item-wearers.php", "build-item-wearers.php"),
             (REPO / "laragon-php/public/index.php", "public/index.php"),
             (REPO / "laragon-php/public/blog.php", "public/blog.php"),
             (REPO / "laragon-php/public/blog-economy.css", "public/blog-economy.css"),
