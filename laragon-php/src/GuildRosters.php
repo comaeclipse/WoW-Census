@@ -206,19 +206,23 @@ function forever_guild_armory_specs(array $guild): ?array {
   $region = strtolower($match[1]);
   $slug = preg_replace('/\s+/u', '-', mb_strtolower(trim($guild['name'])));
   try {
-    $roster = Db::uncached("SELECT roster_json FROM forever_armory_guild_rosters
-      WHERE region=? AND guild_slug=? AND roster_json->'guild'->'faction'->>'name'=?
-      ORDER BY fetched_at DESC LIMIT 1", [$region, $slug, $guild['faction']])[0] ?? null;
-    if (!$roster) return null;
+    $ids = array_values(array_unique(array_map(fn($url) => basename(rtrim($url, '/')), guild_member_character_urls('forever', $guild))));
+    if (!$ids) return null;
+    // Reads the members' newest talent rows directly: forever_armory_current_builds groups every
+    // character of the region before the member filter applies (5-8 s per guild on live).
     $rows = Db::uncached("WITH members AS (
-        SELECT DISTINCT (member->'character'->>'id')::bigint AS character_id
-        FROM jsonb_array_elements(CAST(? AS jsonb)->'members') AS member
+        SELECT p.region, p.character_id, p.class_name,
+          (SELECT max(s.snapshot_at) FROM forever_armory_snapshots s
+            WHERE s.region=p.region AND s.character_id=p.character_id) AS snap
+        FROM forever_armory_profiles p WHERE p.region=? AND p.public_id=ANY(CAST(? AS text[]))
       ), trees AS (
-        SELECT b.character_id, b.class_name, b.specialization_name,
-          COALESCE(b.spent_points, (SELECT SUM((talent->>'rank')::int)
-            FROM jsonb_array_elements(b.talents) AS talent), 0) AS points
-        FROM members m JOIN forever_armory_current_builds b USING (character_id)
-        WHERE b.region=? AND b.is_active AND b.specialization_name IS NOT NULL
+        SELECT t.character_id, m.class_name, t.specialization_name,
+          COALESCE(t.spent_points, SUM(t.talent_rank) FILTER (WHERE t.talent_id IS NOT NULL), 0) AS points
+        FROM members m JOIN forever_armory_talents t
+          ON t.region=m.region AND t.character_id=m.character_id AND t.snapshot_at=m.snap
+        WHERE t.is_active AND t.specialization_name IS NOT NULL
+        GROUP BY t.character_id, m.class_name, t.group_index, t.specialization_index,
+          t.specialization_id, t.specialization_name, t.spent_points
       ), ranked AS (
         SELECT *, DENSE_RANK() OVER (PARTITION BY character_id ORDER BY points DESC) AS tree_rank
         FROM trees WHERE points > 0
@@ -227,7 +231,7 @@ function forever_guild_armory_specs(array $guild): ?array {
         FROM ranked WHERE tree_rank=1 GROUP BY character_id, class_name
       )
       SELECT class_name, spec, COUNT(*) AS n FROM builds GROUP BY class_name, spec
-      ORDER BY n DESC, class_name, spec", [$roster['roster_json'], $region]);
+      ORDER BY n DESC, class_name, spec", [$region, '{' . implode(',', $ids) . '}']);
   } catch (PDOException $e) {
     if (in_array($e->getCode(), ['42P01', '42703'], true)) return null;
     throw $e;
