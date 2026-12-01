@@ -75,7 +75,7 @@ function guild_official_roster(string $source, array $guild, string $region): ?a
   try {
     $params = [$source, $guild['id']];
     $match = '';
-    if ($source === 'mop-classic' && ($identity = guild_blizzard_identity($source, $guild))) {
+    if ($source !== 'forever' && ($identity = guild_blizzard_identity($source, $guild))) {
       $match = " OR (substring(roster::jsonb #>> '{guild,key,href}' from '^https://(us|eu|kr|tw)[.]api[.]blizzard[.]com/')=?
         AND regexp_replace(lower(roster::jsonb #>> '{guild,realm,slug}'), '[^[:alnum:]]', '', 'g')=?
         AND lower(roster::jsonb #>> '{guild,name}')=? AND roster::jsonb #>> '{guild,faction,name}'=?)";
@@ -223,7 +223,7 @@ function guild_directory_membership(string $source, array $guilds): array {
     $row['members'] = isset($row['activityKeys']) ? count(array_intersect_key($row['activityKeys'], $activity)) : null;
     unset($row['activityKeys']);
     $byId[$row['guild_id']] = $row;
-    if ($source === 'mop-classic' && $row['region'] && $row['realm_slug'] && $row['guild_name'] && $row['faction']) {
+    if ($source !== 'forever' && $row['region'] && $row['realm_slug'] && $row['guild_name'] && $row['faction']) {
       $key = implode("\t", [$row['region'], guild_realm_key($row['realm_slug']), mb_strtolower($row['guild_name']), $row['faction']]);
       if (!isset($byIdentity[$key]) || strtotime($row['fetched_at']) > strtotime($byIdentity[$key]['fetched_at'])) $byIdentity[$key] = $row;
     }
@@ -264,14 +264,14 @@ function guild_directory_membership(string $source, array $guilds): array {
     if ($automatic && (!$row || strtotime($automatic['fetched_at']) > strtotime($row['fetched_at']))) $row = $automatic;
     $guild['members'] = $row['members'] ?? $censusCounts[$id] ?? 0;
     if (!$guild['members']) continue;
-    if ($source !== 'mop-classic' || !$automatic) {
+    if ($source === 'forever' || $key === '') {
       $directory[$id] = $guild;
       continue;
     }
-    // The same Blizzard roster can appear under several connected-realm census tags.
+    // The same Blizzard guild can appear under several connected-realm census tags.
     $home = guild_realm_key(preg_replace('/ \([A-Z]{2}\)$/', '', realm_name($guild['realm']))) === $identity[1];
-    $priority = isset($byId[$id]) ? 2 : (int)$home;
-    if (($homeRows[$key] ?? -1) >= $priority) continue;
+    $priority = [isset($byId[$id]) ? 1 : 0, $automatic ? (int)$home : 0, $guild['members'], (int)$home];
+    if (isset($homeRows[$key]) && $homeRows[$key] >= $priority) continue;
     $directory[$key] = $guild;
     $homeRows[$key] = $priority;
   }

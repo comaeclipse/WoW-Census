@@ -70,7 +70,8 @@ IMPORTERS = {"csv": REPO / "tools" / "import-forever-ah-csv-pg.py",
              "dungeon-guides": REPO / "tools" / "import-dungeon-guides-pg.py",
              "combatlog": REPO / "tools" / "import-combatlog-pg.py",
              "repair-ledger-identity": REPO / "tools" / "repair-ledger-identity-pg.py",
-             "armory-push": REPO / "tools" / "push-armory-pg.py"}
+             "armory-push": REPO / "tools" / "push-armory-pg.py",
+             "guild-activity": REPO / "tools" / "sync-guild-activity.py"}
 LIVE_DB = "dbname=marketlens user=wowcensus"
 LIVE_ARCHIVE = Path(os.environ.get("MARKETLENS_DATA_ROOT", Path.home() / "Documents" / "MarketLensData")) / "imports-live"
 LIVE_PG_PORT = 5432

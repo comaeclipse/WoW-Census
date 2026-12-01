@@ -839,7 +839,7 @@ function guilds_page(string $source, string $html): string {
   $top = []; $perRealm = [];
   foreach (array_values(array_filter($guilds, fn($g) => in_array($g['faction'], ['Alliance', 'Horde'], true))) as $i => $g) {
     $n = $perRealm[$g['realm'] . '|' . $g['faction']] = ($perRealm[$g['realm'] . '|' . $g['faction']] ?? 0) + 1;
-    if ($i < 100 || $n <= 25) $top[] = $g + ['rank' => $i + 1];
+    if ($i < 100 || $n <= 25) $top[] = ['rank' => $i + 1] + $g;
   }
   $realms = array_values(array_unique(array_merge(array_map(fn($g) => $g['realm'], array_filter($top, fn($g) => $g['rank'] <= 100)),
     array_map(fn($g) => $g['realm'], $top))));
