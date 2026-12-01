@@ -54,6 +54,8 @@ $build = function (string $table, string $select, string $indexes) use ($pdo): v
 $build('census_characters', implode("\nUNION ALL\n", array_map(
     fn($s) => 'SELECT * FROM ' . census_characters_live_sql($s) . ' x', $sources)),
   'source_game, rn; source_game, cgame');
+// Guild pages read one guild's members; without this a merged Forever guild scans every character of each realm it spans.
+$pdo->exec("CREATE INDEX census_characters_next_i2 ON census_characters_next (source_game, cgame, guild) WHERE rn = 1 AND guild <> ''");
 $t = microtime(true);
 $pdo->exec('DROP TABLE IF EXISTS census_guilds_next');
 // One row per census game and guild name. A merged Forever guild has a row per collector realm, all
