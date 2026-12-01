@@ -15,6 +15,10 @@ after a failed connect refuses to try again for COOLDOWN_S (the live sshd bans b
     python tools/wowcensus-mcp.py status     is the daemon up, is SSH connected
     python tools/wowcensus-mcp.py stop       stop the daemon (closes the SSH connection)
 
+The daemon also forwards 127.0.0.1:47616 to live's PostgreSQL over the same connection and serves two
+token-guarded plain HTTP endpoints for tools/import-live.py (/live/pg hands it the database password,
+/live/run runs its icon/publish commands), so imports open no SSH connection of their own either.
+
 Long work goes through job_start: setsid nohup on the server with an optional flock, so jobs from
 different agents never run over each other. Job files live in /var/lib/wowcensus-mcp/jobs/<id>/.
 
@@ -43,6 +47,8 @@ USER = os.environ.get("WOWCENSUS_SSH_USER", "root")
 KEY = os.environ.get("WOWCENSUS_SSH_KEY", str(Path.home() / ".ssh" / "id_ed25519"))
 KNOWN_HOSTS = str(Path.home() / ".ssh" / "known_hosts")
 PORT = int(os.environ.get("WOWCENSUS_MCP_PORT", "47615"))
+PG_FWD_PORT = PORT + 1
+LIVE_PG_PORT = 5432
 if "--state" in sys.argv:
     STATE = Path(sys.argv[sys.argv.index("--state") + 1])
 else:
@@ -497,6 +503,90 @@ echo "job {job} running (pid $(cat "$d/pid"))"
     return mcp
 
 
+def start_pg_forward() -> None:
+    """127.0.0.1:PG_FWD_PORT -> live PostgreSQL, each connection a direct-tcpip channel on the one SSH link."""
+    srv = socket.socket()
+    if os.name == "nt":
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    try:
+        srv.bind(("127.0.0.1", PG_FWD_PORT))
+    except OSError as e:
+        log(f"PostgreSQL forward not started: port {PG_FWD_PORT}: {e}")
+        return
+    srv.listen(16)
+
+    def pump(src_recv, dst_send, on_eof):
+        try:
+            while data := src_recv(65536):
+                dst_send(data)
+        except OSError:
+            pass
+        finally:
+            try:
+                on_eof()
+            except OSError:
+                pass
+
+    def handle(sock: socket.socket) -> None:
+        try:
+            chan = REMOTE.transport().open_channel("direct-tcpip", ("127.0.0.1", LIVE_PG_PORT),
+                                                   sock.getpeername(), timeout=20)
+        except Exception as e:
+            log(f"pg forward refused: {e}")
+            sock.close()
+            return
+        up = threading.Thread(target=pump, args=(sock.recv, chan.sendall, chan.shutdown_write), daemon=True)
+        up.start()
+        pump(chan.recv, sock.sendall, lambda: sock.shutdown(socket.SHUT_WR))
+        up.join()
+        chan.close()
+        sock.close()
+
+    def accept() -> None:
+        while True:
+            sock, _ = srv.accept()
+            threading.Thread(target=handle, args=(sock,), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+    log(f"PostgreSQL forward on 127.0.0.1:{PG_FWD_PORT} -> live 127.0.0.1:{LIVE_PG_PORT}")
+
+
+def live_app():
+    """Plain HTTP endpoints for tools/import-live.py (not MCP tools, so the password never reaches an agent):
+    GET /live/pg -> {port, password}; POST /live/run {command, stdin, timeout_s} -> {code, output}."""
+    import anyio
+    from starlette.applications import Starlette
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
+
+    async def pg(request):
+        started = time.time()
+        try:
+            code, out = await anyio.to_thread.run_sync(lambda: REMOTE.run("cat /etc/wowcensus/pg-password", 30))
+        except Exception as e:
+            audit("live/pg", {}, "error", started)
+            return JSONResponse({"error": str(e)}, status_code=503)
+        audit("live/pg", {}, code, started)
+        if code != 0 or not out.strip():
+            return JSONResponse({"error": f"could not read the password (exit {code})"}, status_code=500)
+        return JSONResponse({"port": PG_FWD_PORT, "password": out.strip()})
+
+    async def run(request):
+        body = await request.json()
+        command, stdin = body["command"], body.get("stdin")
+        timeout_s = max(1, min(int(body.get("timeout_s", 120)), 3600))
+        started = time.time()
+        try:
+            code, out = await anyio.to_thread.run_sync(lambda: REMOTE.run(command, timeout_s, stdin))
+        except Exception as e:
+            audit("live/run", {"command": command}, "error", started)
+            return JSONResponse({"error": str(e)}, status_code=503)
+        audit("live/run", {"command": command}, code, started)
+        return JSONResponse({"code": code, "output": out})
+
+    return Starlette(routes=[Route("/live/pg", pg, methods=["GET"]), Route("/live/run", run, methods=["POST"])])
+
+
 def run_daemon() -> None:
     import uvicorn
 
@@ -505,6 +595,7 @@ def run_daemon() -> None:
         TOKEN_FILE.write_text(secrets.token_urlsafe(32))
     token = TOKEN_FILE.read_text().strip()
     app = build_daemon().streamable_http_app()
+    live = live_app()
 
     async def guarded(scope, receive, send):
         if scope["type"] == "http":
@@ -512,6 +603,9 @@ def run_daemon() -> None:
             if headers.get(b"authorization", b"").decode() != f"Bearer {token}":
                 await send({"type": "http.response.start", "status": 401, "headers": []})
                 await send({"type": "http.response.body", "body": b"unauthorized"})
+                return
+            if scope["path"].startswith("/live/"):
+                await live(scope, receive, send)
                 return
         await app(scope, receive, send)
 
@@ -524,6 +618,7 @@ def run_daemon() -> None:
         return
     PID_FILE.write_text(str(os.getpid()))
     log(f"daemon listening on 127.0.0.1:{PORT} (pid {os.getpid()})")
+    start_pg_forward()
     uvicorn.Server(uvicorn.Config(guarded, host="127.0.0.1", port=PORT, log_level="warning")).run()
 
 

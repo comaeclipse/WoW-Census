@@ -24,10 +24,13 @@ write in one transaction, so a run is safe to repeat and a failure writes
 nothing. Files already imported locally are still imported live if live lacks
 them.
 
-The live side uses exactly one SSH connection: it forwards a local port to the
-server's PostgreSQL, reads the database password from /etc/wowcensus/pg-password
-(kept in memory, passed to the importer as PGPASSWORD, never printed), and stays
-open until the import ends. The live run archives into
+The live side opens no SSH connection of its own: it goes through the wowcensus-mcp
+daemon (tools/wowcensus-mcp.py, started if needed), which holds the one shared SSH
+connection to live for every agent. The importer reaches live PostgreSQL through
+the daemon's local forward; the password (from /etc/wowcensus/pg-password) is kept
+in memory, passed as PGPASSWORD and never printed. Only one live import runs at a
+time from this PC (~/.wowcensus-mcp/live-import.lock); others wait. --ssh uses the
+old private SSH connection instead (forward + commands on stdin). The live run archives into
 MarketLensData/imports-live/<UTC time>/: its import-report.json (with timings) and
 a copy of each file it imported, so a live-only run can be replayed locally later
 (--target local --game-root pointing at that folder, or the CSVs in it).
@@ -41,6 +44,7 @@ Options for this wrapper (everything else goes to the importer):
   --host root@162.243.9.180  the production server
   --publish-now              start FORCE=1 wowcensus-data-refresh after a live change
   --skip-icons               don't fill and ship item icons after the live import
+  --ssh                      own SSH connection instead of the wowcensus-mcp daemon
 
 After every successful live import, the wrapper reads the item ids in live's AH
 scans through the tunnel and runs tools/update-item-icons.mjs for them. Any
@@ -113,7 +117,127 @@ AH_PAGE = {"forever": "/forever/auctionhouse", "classic-beta": "/forever-beta/au
            "hardcore": "/hardcore/auctionhouse", "mop-classic": "/mop/auctionhouse", "retail": "/retail/auctionhouse"}
 
 
-def fill_icons(dsn, password, ssh):
+def parse_hashes(lines):
+    live, ended = {}, False
+    for line in lines:
+        parts = line.strip().split()
+        if parts and parts[0] == "HASH":
+            live[parts[1]] = parts[2] if len(parts) > 2 else ""
+        elif parts == ["HASHES", "END"]:
+            ended = True
+            break
+    if not ended:
+        raise RuntimeError("the server did not answer the icon hash check")
+    return live
+
+
+class SshLive:
+    """--ssh: the wrapper's own SSH connection (port forward + REMOTE on stdin), as before the daemon."""
+
+    def __init__(self, host):
+        self.port = free_port()
+        self.ssh = subprocess.Popen(["ssh", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
+                                     "-o", "ServerAliveInterval=30", "-L",
+                                     f"127.0.0.1:{self.port}:127.0.0.1:{LIVE_PG_PORT}", host, REMOTE],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        self.password = self.ssh.stdout.readline().strip()
+        if self.ssh.stdout.readline().strip() != "READY" or not self.password:
+            self.close()
+            raise SystemExit("could not open the SSH tunnel to the live database (not retrying)")
+
+    def hashes(self):
+        self.ssh.stdin.write("hashes\n")
+        self.ssh.stdin.flush()
+        lines = []
+        while (line := self.ssh.stdout.readline()) and line.strip() != "HASHES END":
+            lines.append(line)
+        return parse_hashes([*lines, "HASHES END" if line else ""])
+
+    def finish(self, commands):
+        self.ssh.stdin.write("".join(commands))
+        self.ssh.stdin.flush()
+        return self.ssh.communicate(timeout=60)[0].strip()
+
+    def close(self):
+        if self.ssh.poll() is None:
+            self.ssh.kill()
+
+
+class DaemonLive:
+    """Default: everything over the wowcensus-mcp daemon's one shared SSH connection (tools/wowcensus-mcp.py).
+    PostgreSQL goes through its local forward; REMOTE's commands run as channels via /live/run."""
+
+    def __init__(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("wowcensus_mcp", REPO / "tools" / "wowcensus-mcp.py")
+        mcp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mcp)
+        mcp.ensure_daemon()
+        self.base = f"http://127.0.0.1:{mcp.PORT}"
+        self.token = mcp.TOKEN_FILE.read_text().strip()
+        info = self.call("GET", "/live/pg", timeout=90)
+        self.port, self.password = info["port"], info["password"]
+        # REMOTE without its first line, which prints the password for the --ssh path.
+        self.remote = REMOTE.split("\n", 1)[1]
+
+    def call(self, method, path, body=None, timeout=120):
+        import json
+        import urllib.error
+        import urllib.request
+        req = urllib.request.Request(self.base + path, method=method,
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Authorization": f"Bearer {self.token}",
+                                              "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read())
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")
+            raise SystemExit(f"live via wowcensus-mcp daemon failed (HTTP {e.code}): {detail}; not retrying")
+        except urllib.error.URLError as e:
+            raise SystemExit(f"wowcensus-mcp daemon unreachable: {e}")
+
+    def hashes(self):
+        res = self.call("POST", "/live/run", {"command": self.remote, "stdin": "hashes\ndone\n", "timeout_s": 60})
+        return parse_hashes(res["output"].splitlines())
+
+    def finish(self, commands):
+        res = self.call("POST", "/live/run", {"command": self.remote, "stdin": "".join(commands), "timeout_s": 300},
+                        timeout=360)
+        return res["output"].strip()
+
+    def close(self):
+        pass
+
+
+def import_lock():
+    """One live import at a time from this PC, whichever agent or task starts it. The OS drops the lock
+    when the process exits, so a crashed import never leaves it held."""
+    import time
+    path = Path.home() / ".wowcensus-mcp" / "live-import.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    f = open(path, "a+")
+    waited = 0
+    while True:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except OSError:
+            if waited == 0:
+                print("live: another live import is running; waiting for it", flush=True)
+            if waited >= 3 * 3600:
+                raise SystemExit("live: still locked by another import after 3 h; giving up")
+            time.sleep(5)
+            waited += 5
+
+
+def fill_icons(dsn, password, live_hashes):
     """Cache icons for every item in the live AH scans; return the remote commands that ship them.
 
     Before this, icons came from one-off fills of tools/item-icons/*.json, and prod's copy only
@@ -143,15 +267,7 @@ def fill_icons(dsn, password, ssh):
                 print(f"icons {source}: {line.strip()}")
         if out.returncode:
             print(f"icons {source}: update-item-icons.mjs failed (exit {out.returncode})")
-    ssh.stdin.write("hashes\n")
-    ssh.stdin.flush()
-    live = {}
-    while (line := ssh.stdout.readline().strip()) != "HASHES END":
-        if not line:
-            raise RuntimeError("the server did not answer the icon hash check")
-        parts = line.split()
-        if parts[0] == "HASH":
-            live[parts[1]] = parts[2] if len(parts) > 2 else ""
+    live = live_hashes()
     commands = []
     for stem, f in sorted(files.items()):
         if f.exists() and hashlib.sha256(f.read_bytes()).hexdigest() != live.get(stem):
@@ -191,6 +307,7 @@ def main():
     parser.add_argument("--host", default="root@162.243.9.180")
     parser.add_argument("--publish-now", action="store_true")
     parser.add_argument("--skip-icons", action="store_true")
+    parser.add_argument("--ssh", action="store_true")
     args, rest = parser.parse_known_args()
     if any(a == "--dsn" or a.startswith("--dsn=") or a == "--archive" or a.startswith("--archive=") for a in rest):
         raise SystemExit("--dsn and --archive are set by this wrapper; leave them out")
@@ -206,22 +323,17 @@ def main():
     if args.target == "local":
         return
 
-    print(f"=== live PostgreSQL via {args.host}", flush=True)
-    port = free_port()
-    ssh = subprocess.Popen(["ssh", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
-                            "-o", "ServerAliveInterval=30", "-L", f"127.0.0.1:{port}:127.0.0.1:{LIVE_PG_PORT}",
-                            args.host, REMOTE],
-                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+    lock = import_lock()
+    print(f"=== live PostgreSQL via {args.host if args.ssh else 'the wowcensus-mcp daemon'}", flush=True)
+    live = SshLive(args.host) if args.ssh else DaemonLive()
     # Kept, not deleted: the live run's import report (with timings) and a copy of
     # every file it imported, so a live-only import can be replayed locally later.
     archive = LIVE_ARCHIVE
     archive.mkdir(parents=True, exist_ok=True)
     try:
-        password = ssh.stdout.readline().strip()
-        if ssh.stdout.readline().strip() != "READY" or not password:
-            raise SystemExit("could not open the SSH tunnel to the live database (not retrying)")
+        password = live.password
         env = {**os.environ, "PGPASSWORD": password, "PGCONNECT_TIMEOUT": "15"}
-        dsn = f"host=127.0.0.1 port={port} {LIVE_DB}"
+        dsn = f"host=127.0.0.1 port={live.port} {LIVE_DB}"
         code, last = run_importer(args.kind, [*rest, f"--dsn={dsn}", f"--archive={archive}"], env)
         # Any committed run ends with a CHANGED line (unmapped AH houses print it empty but
         # still add local_imports rows, which is what the refresh watches).
@@ -231,18 +343,16 @@ def main():
         publish = changed and args.publish_now
         # Icons for new items, shipped over this connection. The import is already
         # committed, so a failure here only warns.
+        commands = []
         if code == 0 and not dry and not args.skip_icons:
             try:
-                commands = fill_icons(dsn, password, ssh)
-                for command in commands:
-                    ssh.stdin.write(command)
+                commands = fill_icons(dsn, password, live.hashes)
                 if not commands:
                     print("icons: live already has every scanned item's icon")
             except Exception as e:
+                commands = []
                 print(f"icons: skipped ({type(e).__name__}: {e})")
-        ssh.stdin.write("publish\n" if publish else "done\n")
-        ssh.stdin.flush()
-        tail = ssh.communicate(timeout=60)[0].strip()
+        tail = live.finish([*commands, "publish\n" if publish else "done\n"])
         if tail:
             print(tail)
         if code:
@@ -250,8 +360,8 @@ def main():
         if changed and not publish:
             print("live: the hourly wowcensus-data-refresh publishes this (census rebuild, then page rollout)")
     finally:
-        if ssh.poll() is None:
-            ssh.kill()
+        live.close()
+        lock.close()
 
 
 if __name__ == "__main__":

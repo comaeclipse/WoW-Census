@@ -96,7 +96,7 @@ That writes `site.tar.gz`: `src/`, the public files the script names, and the re
 3. Run `php -l` on the changed PHP files, repoint `/srv/wowcensus/current` to the new directory, and `systemctl restart php8.3-fpm`.
 4. Start `wowcensus-release-rollout` (see "Cache strategy"). Without it cached pages keep the old release's HTML.
 
-Bump `ASSET_VERSION` in `src/Wow2008.php` when `public/wow2008/` changed. Keep only the newest few releases; the disk is small. New PHP-FPM settings go in both pools.
+Bump `ASSET_VERSION` in `src/Wow2008.php` when `public/wow2008/` changed. Keep only the newest few releases; the disk is small. New PHP-FPM settings go in all four pools (`wowcensus`, `-live`, `-refresh`, `-bots`).
 
 ### Page cache and publishing data
 
@@ -105,10 +105,24 @@ new data version retires them (`wowcensus-data-refresh`). Since 2026-11-08 the
 key holds a fixed code version from `/etc/nginx/conf.d/wowcensus-code-version.conf`
 instead of the release directory, because a release that emptied the cache left
 3 PHP workers re-rendering cold pages for over an hour. Change that string only to
-retire every page on purpose. The same file sends the per-visitor routes
-(`/shoutbox`, `/poll`, `/contact`, `/admin`, `/upload`, `/skin`) to their own
-PHP-FPM pool (`pool.d/wowcensus-live.conf`, 2 workers), so they never queue
-behind page renders.
+retire every page on purpose. The same file picks the PHP-FPM pool per request
+(`$wowcensus_pool`), so visitors never queue behind background work:
+
+| Requests | Pool | Workers |
+|---|---|---|
+| Per-visitor routes (`/shoutbox`, `/poll`, `/contact`, `/admin`, `/upload`, `/skin`) | `wowcensus-live` | 3 |
+| From 127.0.0.1: rollout, warm-cache, hourly Armory character re-renders | `wowcensus-refresh` | 2 |
+| Crawlers (`$wowcensus_crawler`: bot/crawl/spider UAs, headless browsers, scripts, empty UA) | `wowcensus-bots` | 2 |
+| Everyone else | `wowcensus` | 4 |
+
+Until 2026-12-01 everything but the per-visitor routes shared one 5-worker pool. The
+hourly Armory refresh (about 24,000 character re-renders a day), the rollout and
+crawlers on uncached item pages kept about 190 requests queued on its socket, so a
+guild page that renders in under a second timed out at 120 s. Each pool has its own
+`pool.d/wowcensus-<name>.conf` (a copy of `wowcensus.conf`, env lines included) and
+its own access and slow logs in `zz-wowcensus-observability.conf`. `ss -xl | grep
+wowcensus` shows each socket's queue (Recv-Q); anything above 0 for long means that
+pool is saturated. Backup of the one-pool setup: `/root/wowcensus-backup-20261201-1906-pools/`.
 
 New data goes live through `/usr/local/bin/wowcensus-data-refresh` (copy:
 `laragon-php/wowcensus-data-refresh`; cron `/etc/cron.d/wowcensus-data`, every 5
@@ -204,7 +218,7 @@ publish and release re-rendered every cached page, one at a time: 8,000-12,000 e
    Markdown from HTML. `snippets/wowcensus-site.conf` 301-redirects URLs whose query is only
    tracking parameters (`fbclid`, `gclid`, `msclkid`, `utm_*`) to the clean URL, so shared links
    don't each get their own cache entry. `nginx -t && systemctl reload nginx` after any change.
-3. **Cloudflare keeps pages for 1 hour.** Both PHP-FPM pools set `env[ML_EDGE_HTML_TTL] = 3600`.
+3. **Cloudflare keeps pages for 1 hour.** All PHP-FPM pools set `env[ML_EDGE_HTML_TTL] = 3600`.
    `wowcensus-rollout` purges each page it re-renders (30 URLs per API call) when
    `/etc/wowcensus/cloudflare.env` (root:root 600) holds `CF_ZONE_ID` and `CF_API_TOKEN` (Zone >
    Cache Purge on wowcensus.io only), so busy pages change at the edge at once. Pages refreshed
