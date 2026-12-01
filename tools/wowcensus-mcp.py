@@ -362,7 +362,8 @@ SELECT count(*) FILTER (WHERE state = 'idle') AS idle, count(*) AS total_backend
         job = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-") + name
         d = f"{JOBS}/{job}"
         wait = max(0, min(int(wait_for_lock_s), 6 * 3600))
-        flock = f"flock -E 75 {'-n' if wait == 0 else f'-w {wait}'} {lock_path} " if lock_path else ""
+        # -o: background processes the job starts must not inherit (and keep holding) the lock.
+        flock = f"flock -o -E 75 {'-n' if wait == 0 else f'-w {wait}'} {lock_path} " if lock_path else ""
         inner = (f'echo $$ > "$0/pid"; {flock}bash "$0/cmd" > "$0/out.log" 2>&1; echo $? > "$0/exit"; '
                  f'date -u +%FT%TZ > "$0/ended"')
         script = f"""set -e
