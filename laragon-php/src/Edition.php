@@ -448,14 +448,14 @@ function inspect_summary(string $source): array {
 
 function talent_sample_summary(string $source): array {
   return published_page_model('talent-summary:' . $source, function () use ($source) {
-    $samples = load_talent_samples($source);
+    $samples = load_talent_samples($source, false);
     return ['lastT' => $samples['lastT'], 'windowDays' => $samples['windowDays'], 'truncated' => $samples['truncated'],
       'coverage' => $samples['coverage'], 'sources' => $samples['sources'] ?? ['inspect' => count($samples['records']), 'armory' => 0]];
   });
 }
 
 function talent_page_model(string $source): array {
-  return published_page_model('talents:' . $source, fn() => pack_talent_records(load_talent_samples($source)['records']));
+  return published_page_model('talents:' . $source, fn() => pack_talent_records(load_talent_samples($source, false)['records']));
 }
 
 // The gear page's packed records and inspection time.

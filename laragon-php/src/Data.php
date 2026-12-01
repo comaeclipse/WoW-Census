@@ -590,7 +590,6 @@ function load_inspects(string $source): array {
   $truncated = count($rows) > 10000;
   if ($truncated) array_pop($rows);
   $records = normalize_inspect_rows($source, $rows);
-  $retained = Db::first('SELECT COUNT(*) n FROM characters WHERE source_game=?', [$source])['n'] ?? 0;
   $linkedKeys = [];
   foreach ($records as $r) if (($r['game'] ?? '') !== '') $linkedKeys[$r['game'] . ':' . js_string($r['characterKey'])] = true;
   $history = Db::first('SELECT COUNT(*) n FROM character_inspects WHERE source_game=?', [$source])['n'] ?? 0;
@@ -598,7 +597,7 @@ function load_inspects(string $source): array {
   $model = ['source' => $source, 'lastT' => $end, 'windowDays' => INSPECT_WINDOW_DAYS, 'truncated' => $truncated, 'records' => $records,
     'coverage' => ['inspected' => count($records), 'withSelectedTalents' => $count(fn($r) => count($r['talents']) > 0),
       'withGear' => $count(fn($r) => count($r['gear']) > 0), 'linked' => count($linkedKeys), 'unmatched' => $count(fn($r) => ($r['game'] ?? '') === ''),
-      'ambiguous' => $count(fn($r) => $r['matchStatus'] === 'ambiguous'), 'retainedCensusCharacters' => $retained ?: 0, 'history' => $history ?: 0]];
+      'ambiguous' => $count(fn($r) => $r['matchStatus'] === 'ambiguous'), 'history' => $history ?: 0]];
   return $cache[$source] = $model;
 }
 
@@ -753,9 +752,9 @@ function forever_armory_gear_from_snapshots(?string $since): array {
 }
 
 /** Latest active Armory talent build and equipment for each stored Forever character, normalized like character_inspects. */
-function forever_armory_talent_records(?int $classId = null): array {
-  static $cached = null;
-  if ($classId === null && $cached !== null) return $cached;
+function forever_armory_talent_records(?int $classId = null, bool $withGear = true): array {
+  static $cached = [];
+  if ($classId === null && ($hit = $cached[$withGear] ?? ($withGear ? null : $cached[true] ?? null)) !== null) return $hit;
   try {
     $since = null;
     if ($classId !== null) {
@@ -793,7 +792,7 @@ function forever_armory_talent_records(?int $classId = null): array {
     if (in_array($e->getCode(), ['42P01', '42703'], true)) return [];
     throw $e;
   }
-  $gearById = $classId === null ? forever_armory_gear($since === null ? null : (string)$since) : [];
+  $gearById = $classId === null && $withGear ? forever_armory_gear($since === null ? null : (string)$since) : [];
   $shared = [];
   $classFiles = [];
   foreach (CLASS_META as $file => $meta) $classFiles[js_lower($meta[0])] = $file;
@@ -843,7 +842,7 @@ function forever_armory_talent_records(?int $classId = null): array {
     }
   }
   if ($group !== null) $emit($id, $group);
-  if ($classId === null) $cached = $records;
+  if ($classId === null) $cached[$withGear] = $records;
   return $records;
 }
 
@@ -1009,13 +1008,14 @@ function merge_talent_records(string $source, array $inspects, array $armory): a
 /**
  * Records used by the talent, gear, class and race pages: the newest valid record per character across
  * in-game inspects and the Armory, for every edition. When the chosen record has no gear, the other
- * source's gear for the same character is kept.
+ * source's gear for the same character is kept. Without $withGear, Forever's Armory records carry no gear
+ * (the talents page never reads it, and loading it cost 11-28 s on live).
  */
-function load_talent_samples(string $source): array {
+function load_talent_samples(string $source, bool $withGear = true): array {
   static $cache = [];
-  if (isset($cache[$source])) return $cache[$source];
+  if (($hit = $cache[$source][$withGear] ?? ($withGear ? null : $cache[$source][true] ?? null)) !== null) return $hit;
   $inspects = load_inspects($source);
-  $armory = $source === 'forever' ? forever_armory_talent_records() : character_armory_records($source);
+  $armory = $source === 'forever' ? forever_armory_talent_records(null, $withGear) : character_armory_records($source);
   $records = merge_talent_records($source, $inspects['records'], $armory);
   $sources = ['inspect' => 0, 'armory' => 0];
   foreach ($records as $r) $sources[$r['provenance']] = ($sources[$r['provenance']] ?? 0) + 1;
@@ -1025,7 +1025,7 @@ function load_talent_samples(string $source): array {
   $coverage['armory'] = count($armory);
   $coverage['withSelectedTalents'] = $count(fn($r) => count($r['talents'] ?? []) > 0);
   $coverage['withGear'] = $count(fn($r) => count($r['gear'] ?? []) > 0);
-  return $cache[$source] = array_merge($inspects, ['records' => $records,
+  return $cache[$source][$withGear] = array_merge($inspects, ['records' => $records,
     'lastT' => max([$inspects['lastT'], ...array_map(fn($r) => $r['time'] ?? 0, $records)]),
     'coverage' => $coverage, 'sources' => $sources]);
 }
