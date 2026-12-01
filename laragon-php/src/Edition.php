@@ -446,25 +446,97 @@ function inspect_summary(string $source): array {
   });
 }
 
+// Forever reads the talents and gear pages from build-forever-talent-gear.php's tables once they exist.
 function talent_sample_summary(string $source): array {
-  return published_page_model('talent-summary:' . $source, function () use ($source) {
-    $samples = load_talent_samples($source, false);
-    return ['lastT' => $samples['lastT'], 'windowDays' => $samples['windowDays'], 'truncated' => $samples['truncated'],
-      'coverage' => $samples['coverage'], 'sources' => $samples['sources'] ?? ['inspect' => count($samples['records']), 'armory' => 0]];
-  });
+  return published_page_model('talent-summary:' . $source,
+    fn() => ($source === 'forever' ? forever_talent_gear_stored('summary') : null) ?? talent_sample_summary_live($source));
+}
+
+function talent_sample_summary_live(string $source): array {
+  $samples = load_talent_samples($source, false);
+  return ['lastT' => $samples['lastT'], 'windowDays' => $samples['windowDays'], 'truncated' => $samples['truncated'],
+    'coverage' => $samples['coverage'], 'sources' => $samples['sources'] ?? ['inspect' => count($samples['records']), 'armory' => 0]];
 }
 
 function talent_page_model(string $source): array {
-  return published_page_model('talents:' . $source, fn() => pack_talent_records(load_talent_samples($source, false)['records']));
+  return published_page_model('talents:' . $source,
+    fn() => ($source === 'forever' ? forever_talent_gear_stored('talents') : null) ?? talent_page_model_live($source));
+}
+
+function talent_page_model_live(string $source): array {
+  return pack_talent_records(load_talent_samples($source, false)['records']);
 }
 
 // The gear page's packed records and inspection time.
 function gear_page_model(string $source): array {
-  return published_page_model('gear:' . $source, function () use ($source) {
-    $inspects = inspects_with_icons($source);
-    return ['lastT' => $inspects['lastT'], 'packed' => pack_gear_page($inspects, $source),
-      'coverage' => $inspects['coverage'], 'sources' => $inspects['sources'] ?? ['inspect' => count($inspects['records']), 'armory' => 0]];
-  });
+  return published_page_model('gear:' . $source,
+    fn() => ($source === 'forever' ? forever_talent_gear_stored('gear') : null) ?? gear_page_model_live($source));
+}
+
+function gear_page_model_live(string $source): array {
+  $inspects = inspects_with_icons($source);
+  return ['lastT' => $inspects['lastT'], 'packed' => pack_gear_page($inspects, $source),
+    'coverage' => $inspects['coverage'], 'sources' => $inspects['sources'] ?? ['inspect' => count($inspects['records']), 'armory' => 0]];
+}
+
+/** A PostgreSQL integer[] as read back ('{1,NULL,3}'), as PHP ints and nulls. */
+function pg_int_array(?string $v): array {
+  if ($v === null || $v === '{}') return [];
+  return array_map(fn($x) => $x === 'NULL' ? null : (int)$x, explode(',', substr($v, 1, -1)));
+}
+
+/**
+ * From build-forever-talent-gear.php's tables, or null before its first build: the Forever talents page's
+ * packed records ('talents') and sample summary ('summary'), or the gear page's model ('gear'). Read in one
+ * read-only snapshot, so a build committing meanwhile is never half read.
+ */
+function forever_talent_gear_stored(string $part): ?array {
+  $pdo = Db::pdo();
+  $own = !$pdo->inTransaction();
+  try {
+    if ($own) { $pdo->beginTransaction(); $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'); }
+    $page = $part === 'gear' ? 'gear' : 'talents';
+    $meta = Db::uncached('SELECT last_t,window_days,truncated FROM forever_talent_gear_meta WHERE page=?', [$page]);
+    if (!$meta) return null;
+    $keyed = fn(string $table) => array_column(Db::uncached("SELECT key,n FROM $table WHERE page=? ORDER BY pos", [$page]), 'n', 'key');
+    $summary = ['lastT' => $meta[0]['last_t'], 'windowDays' => $meta[0]['window_days'], 'truncated' => $meta[0]['truncated'],
+      'coverage' => $keyed('forever_talent_gear_coverage'), 'sources' => $keyed('forever_talent_gear_sources')];
+    if ($part === 'summary') return $summary;
+    $kind = $part === 'talents' ? 'talent' : 'gear';
+    $fields = $part === 'talents' ? TALENT_PACKED_FIELDS : GEAR_PACKED_FIELDS;
+    $values = array_fill_keys($fields, []);
+    foreach (Db::uncached("SELECT field,val,num FROM forever_{$kind}_page_values ORDER BY field,idx") as $r) {
+      if (!isset($values[$r['field']])) return null;
+      $values[$r['field']][] = $r['num'] ? (int)$r['val'] : $r['val'];
+    }
+    $rows = [];
+    if ($part === 'talents') {
+      $names = array_column(Db::uncached('SELECT name FROM forever_talent_page_names ORDER BY idx'), 'name');
+      foreach (Db::uncached('SELECT refs,level,hybrid,talents FROM forever_talent_page_rows ORDER BY idx') as $r)
+        $rows[] = [...pg_int_array($r['refs']), $r['level'], $r['hybrid'] ? 1 : 0, pg_int_array($r['talents'])];
+      return ['fields' => $fields, 'values' => $values, 'names' => $names, 'rows' => $rows];
+    }
+    $items = [];
+    foreach (Db::uncached('SELECT item_id,name,quality,icon FROM forever_gear_page_items ORDER BY idx') as $r)
+      $items[] = [$r['item_id'], $r['name'], $r['quality'], $r['icon']];
+    $runes = array_column(Db::uncached('SELECT name FROM forever_gear_page_runes ORDER BY idx'), 'name');
+    foreach (Db::uncached('SELECT refs,level,slots,items,enchants,runes FROM forever_gear_page_rows ORDER BY idx') as $r) {
+      $slots = pg_int_array($r['slots']); $its = pg_int_array($r['items']); $ench = pg_int_array($r['enchants']); $rn = pg_int_array($r['runes']);
+      $worn = [];
+      foreach ($slots as $i => $slot) $worn[] = $rn[$i] < 0 ? [$slot, $its[$i], $ench[$i]] : [$slot, $its[$i], $ench[$i], $rn[$i]];
+      $rows[] = [...pg_int_array($r['refs']), $r['level'], $worn];
+    }
+    $packed = ['fields' => $fields, 'values' => $values, 'items' => $items, 'rows' => $rows];
+    if ($runes) $packed['runes'] = $runes;
+    $packed['itemBase'] = item_page_base('forever');
+    return ['lastT' => $summary['lastT'], 'packed' => $packed, 'coverage' => $summary['coverage'], 'sources' => $summary['sources']];
+  } catch (PDOException $e) {
+    if ($own && $pdo->inTransaction()) $pdo->rollBack();
+    if ($e->getCode() === '42P01') return null;
+    throw $e;
+  } finally {
+    if ($own && $pdo->inTransaction()) $pdo->commit();
+  }
 }
 
 // Every class profile page's data for an edition, by class file.

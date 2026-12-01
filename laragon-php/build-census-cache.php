@@ -165,3 +165,8 @@ if (!is_resource($proc) || proc_close($proc) !== 0) fwrite(STDERR, "warning: bui
 $proc = proc_open([PHP_BINARY, '-d', 'memory_limit=' . ini_get('memory_limit'), __DIR__ . '/build-forever-race-profiles.php'],
   [STDIN, STDOUT, STDERR], $pipes, null, $env);
 if (!is_resource($proc) || proc_close($proc) !== 0) fwrite(STDERR, "warning: build-forever-race-profiles.php failed; Forever race pages keep their last build\n");
+
+// The Forever talents and gear pages, packed (forever_talent_page_*, forever_gear_page_*).
+$proc = proc_open([PHP_BINARY, '-d', 'memory_limit=' . ini_get('memory_limit'), __DIR__ . '/build-forever-talent-gear.php'],
+  [STDIN, STDOUT, STDERR], $pipes, null, $env);
+if (!is_resource($proc) || proc_close($proc) !== 0) fwrite(STDERR, "warning: build-forever-talent-gear.php failed; Forever talents and gear pages keep their last build\n");

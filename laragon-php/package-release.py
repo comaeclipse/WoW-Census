@@ -29,6 +29,7 @@ def main() -> None:
             (REPO / "laragon-php/build-census-cache.php", "build-census-cache.php"),
             (REPO / "laragon-php/build-forever-class-profiles.php", "build-forever-class-profiles.php"),
             (REPO / "laragon-php/build-forever-race-profiles.php", "build-forever-race-profiles.php"),
+            (REPO / "laragon-php/build-forever-talent-gear.php", "build-forever-talent-gear.php"),
             (REPO / "laragon-php/build-guild-views.php", "build-guild-views.php"),
             (REPO / "laragon-php/build-item-wearers.php", "build-item-wearers.php"),
             (REPO / "laragon-php/public/index.php", "public/index.php"),
