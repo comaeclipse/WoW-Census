@@ -181,31 +181,43 @@ def schema(cur) -> None:
         t.specialization_id,t.specialization_name,t.spent_points""")
 
 
+def _load_blizzard_keys():
+    spec = importlib.util.spec_from_file_location("blizzard_keys", os.path.join(os.path.dirname(__file__), "blizzard_keys.py"))
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    return mod
+
+
 class Blizzard:
     def __init__(self, rate: float):
-        cid, secret = os.getenv("BLIZZARD_CLIENT_ID"), os.getenv("BLIZZARD_CLIENT_SECRET")
-        if not cid or not secret:
-            raise SystemExit("set BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET")
-        basic = base64.b64encode(f"{cid}:{secret}".encode()).decode()
-        req = urllib.request.Request("https://us.battle.net/oauth/token", data=b"grant_type=client_credentials",
-                                     headers={"Authorization": "Basic " + basic})
-        with urllib.request.urlopen(req, timeout=25) as response:
-            self.token = json.load(response)["access_token"]
-        self.gap, self.next, self.lock = 1 / rate, 0.0, threading.Lock()
+        self.pool = _load_blizzard_keys().KeyPool(rate)
+
+    @property
+    def token(self) -> str:
+        return self.pool.slots[0].token
 
     def get(self, url: str) -> tuple[int, dict | None, str | None]:
         for attempt in range(4):
-            with self.lock:
-                now = time.monotonic(); due = max(now, self.next); self.next = due + self.gap
-            time.sleep(max(0, due - now))
+            slot, delay = self.pool.acquire(url)
+            if delay > 0:
+                time.sleep(delay)
+            token = slot.token
             try:
-                req = urllib.request.Request(url, headers={"Authorization": "Bearer " + self.token})
+                req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token})
                 with urllib.request.urlopen(req, timeout=30) as response:
                     return response.status, json.load(response), None
             except urllib.error.HTTPError as error:
                 if error.code == 404:
                     return 404, None, None
-                if error.code in (429, 500, 502, 503, 504) and attempt < 3:
+                if error.code == 401 and attempt < 3:
+                    slot.refresh(token); continue
+                if error.code == 429 and attempt < 3:
+                    retry_after = error.headers.get("Retry-After") if error.headers else None
+                    wait = float(retry_after) if (retry_after and retry_after.replace(".", "", 1).isdigit()) else min(2 ** (attempt + 1), 12)
+                    self.pool.backoff(slot, wait)
+                    if len(self.pool.slots) == 1:
+                        time.sleep(wait)
+                    continue
+                if error.code in (500, 502, 503, 504) and attempt < 3:
                     time.sleep(min(2 ** (attempt + 1), 12)); continue
                 return error.code, None, f"HTTP {error.code}"
             except (urllib.error.URLError, TimeoutError, ValueError) as error:

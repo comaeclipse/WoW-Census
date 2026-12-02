@@ -58,38 +58,44 @@ def api_url(source: str, region: str, realm_slug: str, name_slug: str, endpoint:
             f"?namespace={namespace}&locale=en_US")
 
 
+def _load_blizzard_keys():
+    spec = importlib.util.spec_from_file_location("blizzard_keys", os.path.join(os.path.dirname(__file__), "blizzard_keys.py"))
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    return mod
+
+
 class Blizzard:
     def __init__(self, rate: float):
-        cid, secret = os.getenv("BLIZZARD_CLIENT_ID"), os.getenv("BLIZZARD_CLIENT_SECRET")
-        if not cid or not secret:
-            raise SystemExit("set BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET")
-        self.basic = base64.b64encode(f"{cid}:{secret}".encode()).decode()
-        self.token_lock = threading.Lock()
-        self.refresh()
-        self.gap, self.next_at, self.lock = 1 / rate, 0.0, threading.Lock()
+        self.pool = _load_blizzard_keys().KeyPool(rate)
+
+    @property
+    def token(self) -> str:
+        return self.pool.slots[0].token
 
     def refresh(self, stale: str | None = None) -> None:
-        with self.token_lock:
-            if stale is not None and getattr(self, "token", None) != stale:
-                return
-            req = urllib.request.Request("https://us.battle.net/oauth/token", data=b"grant_type=client_credentials",
-                                         headers={"Authorization": "Basic " + self.basic})
-            self.token = json.load(urllib.request.urlopen(req, timeout=25))["access_token"]
+        self.pool.slots[0].refresh(stale)
 
     def get(self, url: str) -> tuple[int, dict | None]:
         for attempt in range(5):
-            with self.lock:
-                now = time.monotonic(); due = max(now, self.next_at); self.next_at = due + self.gap
-            time.sleep(max(0, due - now))
-            token = self.token
+            slot, delay = self.pool.acquire(url)
+            if delay > 0:
+                time.sleep(delay)
+            token = slot.token
             try:
                 req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token})
                 with urllib.request.urlopen(req, timeout=30) as response:
                     return response.status, json.load(response)
             except urllib.error.HTTPError as error:
                 if error.code == 401:
-                    self.refresh(token); continue
-                if error.code == 429 or error.code >= 500:
+                    slot.refresh(token); continue
+                if error.code == 429:
+                    retry_after = error.headers.get("Retry-After") if error.headers else None
+                    wait = float(retry_after) if (retry_after and retry_after.replace(".", "", 1).isdigit()) else min(16, 2 ** attempt)
+                    self.pool.backoff(slot, wait)
+                    if len(self.pool.slots) == 1:
+                        time.sleep(wait)
+                    continue
+                if error.code >= 500:
                     time.sleep(min(16, 2 ** attempt)); continue
                 return error.code, None
             except (TimeoutError, urllib.error.URLError, http.client.HTTPException, ConnectionError, json.JSONDecodeError):

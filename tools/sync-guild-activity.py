@@ -166,22 +166,25 @@ def character_profile_url(source: str, region: str, realm_slug: str, char_slug: 
     return f"https://{region}.api.blizzard.com{path}?namespace={ns}&locale=en_US"
 
 
+def load_helper(filename: str):
+    path = TOOLS / filename
+    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 class KeepAliveBlizzard:
-    """Thread-safe Blizzard OAuth client using per-thread keep-alive HTTPS connections."""
+    """Thread-safe Blizzard OAuth client with multi-key rotation and keep-alive HTTPS."""
 
     def __init__(self, rate: float):
-        cid = os.getenv("BLIZZARD_CLIENT_ID")
-        secret = os.getenv("BLIZZARD_CLIENT_SECRET")
-        if not cid or not secret:
-            raise SystemExit("Set BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET (or place them in .env)")
-        self.basic = base64.b64encode(f"{cid}:{secret}".encode()).decode()
-        self.gap = 1.0 / max(0.1, rate)
-        self.rate_lock = threading.Lock()
-        self.token_lock = threading.Lock()
-        self.next_at = 0.0
+        self.keys_mod = load_helper("blizzard_keys.py")
         self.local = threading.local()
-        self.token = ""
-        self.refresh()
+        self.pool = self.keys_mod.KeyPool(rate, fetch_token=self._fetch_token)
+
+    @property
+    def token(self) -> str:
+        return self.pool.slots[0].token
 
     def _conn(self, host: str) -> http.client.HTTPSConnection:
         conns = getattr(self.local, "conns", None)
@@ -203,42 +206,39 @@ class KeepAliveBlizzard:
                 pass
             del conns[host]
 
+    @staticmethod
+    def _fetch_token(basic: str) -> str:
+        conn = http.client.HTTPSConnection("us.battle.net", timeout=20)
+        try:
+            conn.request(
+                "POST",
+                "/oauth/token",
+                body=b"grant_type=client_credentials",
+                headers={
+                    "Authorization": f"Basic {basic}",
+                    "Content-Type": "application/x-www-form-urlencoded",
+                },
+            )
+            resp = conn.getresponse()
+            raw = resp.read()
+            if resp.status != 200:
+                raise RuntimeError(f"Blizzard OAuth token failed: HTTP {resp.status}")
+            return json.loads(raw)["access_token"]
+        finally:
+            conn.close()
+
     def refresh(self, stale: str | None = None) -> None:
-        with self.token_lock:
-            if stale is not None and self.token != stale:
-                return
-            conn = http.client.HTTPSConnection("us.battle.net", timeout=20)
-            try:
-                conn.request(
-                    "POST",
-                    "/oauth/token",
-                    body=b"grant_type=client_credentials",
-                    headers={
-                        "Authorization": f"Basic {self.basic}",
-                        "Content-Type": "application/x-www-form-urlencoded",
-                    },
-                )
-                resp = conn.getresponse()
-                raw = resp.read()
-                if resp.status != 200:
-                    raise RuntimeError(f"Blizzard OAuth token failed: HTTP {resp.status}")
-                self.token = json.loads(raw)["access_token"]
-            finally:
-                conn.close()
+        self.pool.slots[0].refresh(stale)
 
     def get(self, url: str) -> tuple[int, dict | None]:
         parsed = urllib.parse.urlsplit(url)
         host = parsed.netloc
         path = f"{parsed.path}?{parsed.query}" if parsed.query else parsed.path
         for attempt in range(5):
-            with self.rate_lock:
-                now = time.monotonic()
-                due = max(now, self.next_at)
-                self.next_at = due + self.gap
-            delay = due - now
+            slot, delay = self.pool.acquire(url)
             if delay > 0:
                 time.sleep(delay)
-            token = self.token
+            token = slot.token
             try:
                 conn = self._conn(host)
                 conn.request(
@@ -256,11 +256,16 @@ class KeepAliveBlizzard:
                 continue
 
             if status == 401:
-                self.refresh(token)
+                slot.refresh(token)
                 continue
-            if status == 429 or status >= 500:
+            if status == 429:
                 wait = float(retry_after) if (retry_after and retry_after.replace(".", "", 1).isdigit()) else min(16.0, 2 ** attempt)
-                time.sleep(wait)
+                self.pool.backoff(slot, wait)
+                if len(self.pool.slots) == 1:
+                    time.sleep(wait)
+                continue
+            if status >= 500:
+                time.sleep(min(16.0, 2 ** attempt))
                 continue
             if status == 200:
                 try:
@@ -269,14 +274,6 @@ class KeepAliveBlizzard:
                     return 599, None
             return status, None
         return 599, None
-
-
-def load_helper(filename: str):
-    path = TOOLS / filename
-    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 def ensure_schema(cur) -> None:
