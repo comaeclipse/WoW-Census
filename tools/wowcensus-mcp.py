@@ -503,17 +503,33 @@ echo "job {job} running (pid $(cat "$d/pid"))"
     return mcp
 
 
-def start_pg_forward() -> None:
-    """127.0.0.1:PG_FWD_PORT -> live PostgreSQL, each connection a direct-tcpip channel on the one SSH link."""
+def bind_exclusive(port: int) -> socket.socket:
+    """A listening socket on 127.0.0.1:port that no other process can share; raises OSError if taken."""
     srv = socket.socket()
     if os.name == "nt":
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
     try:
-        srv.bind(("127.0.0.1", PG_FWD_PORT))
-    except OSError as e:
-        log(f"PostgreSQL forward not started: port {PG_FWD_PORT}: {e}")
-        return
-    srv.listen(16)
+        srv.bind(("127.0.0.1", port))
+        srv.listen(16)
+    except OSError:
+        srv.close()
+        raise
+    return srv
+
+
+def start_pg_forward() -> bool:
+    """127.0.0.1:PG_FWD_PORT -> live PostgreSQL, each connection a direct-tcpip channel on the one SSH link.
+    Returns False if the port stays taken (a stray process from an earlier daemon), so the caller can refuse
+    to run as a daemon that answers MCP calls but leaves every live import with "connection refused"."""
+    for attempt in range(20):
+        try:
+            srv = bind_exclusive(PG_FWD_PORT)
+            break
+        except OSError as e:
+            if attempt == 19:
+                log(f"PostgreSQL forward not started: port {PG_FWD_PORT}: {e}")
+                return False
+            time.sleep(0.25)
 
     def pump(src_recv, dst_send, on_eof):
         try:
@@ -549,6 +565,7 @@ def start_pg_forward() -> None:
 
     threading.Thread(target=accept, daemon=True).start()
     log(f"PostgreSQL forward on 127.0.0.1:{PG_FWD_PORT} -> live 127.0.0.1:{LIVE_PG_PORT}")
+    return True
 
 
 def live_app():
@@ -609,17 +626,21 @@ def run_daemon() -> None:
                 return
         await app(scope, receive, send)
 
+    # Keep the bound socket and hand it to uvicorn: a bind-then-close probe let two daemons started at the
+    # same moment both pass, and the loser died after taking the PostgreSQL forward port and the pid file.
     try:
-        probe = socket.socket()
-        probe.bind(("127.0.0.1", PORT))
-        probe.close()
+        sock = bind_exclusive(PORT)
     except OSError:
         log(f"port {PORT} is taken; another daemon is already running")
         return
+    if not start_pg_forward():
+        sock.close()
+        log("daemon not started: without the PostgreSQL forward live imports cannot run; "
+            f"`{Path(__file__).name} stop` clears stray daemons")
+        return
     PID_FILE.write_text(str(os.getpid()))
     log(f"daemon listening on 127.0.0.1:{PORT} (pid {os.getpid()})")
-    start_pg_forward()
-    uvicorn.Server(uvicorn.Config(guarded, host="127.0.0.1", port=PORT, log_level="warning")).run()
+    uvicorn.Server(uvicorn.Config(guarded, log_level="warning")).run(sockets=[sock])
 
 
 # ---------------------------------------------------------------------------------------------- proxy
@@ -716,18 +737,61 @@ async def status() -> None:
         print("daemon running on 127.0.0.1:%d; ssh: %s" % (PORT, res.content[0].text))
 
 
-def stop() -> None:
-    try:
-        pid = int(PID_FILE.read_text())
-    except (OSError, ValueError):
-        print("no daemon pid file")
-        return
+def listening_pids(port: int) -> set[int]:
+    """Pids of processes listening on 127.0.0.1:port, asked of the OS (the pid file can name a dead daemon)."""
+    pids = set()
     if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+        out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True).stdout
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) == 5 and parts[1] == f"127.0.0.1:{port}" and parts[3] == "LISTENING":
+                pids.add(int(parts[4]))
     else:
-        os.kill(pid, 15)
+        out = subprocess.run(["ss", "-Hltnp", f"sport = :{port}"], capture_output=True, text=True).stdout
+        pids.update(int(p) for p in re.findall(r"pid=(\d+)", out))
+    return pids
+
+
+def pid_alive(pid: int) -> bool:
+    if os.name == "nt":
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"],
+                             capture_output=True, text=True).stdout
+        return f'"{pid}"' in out
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def stop() -> None:
+    pids = listening_pids(PORT) | listening_pids(PG_FWD_PORT)
+    try:
+        recorded = int(PID_FILE.read_text())
+        if recorded not in pids and pid_alive(recorded):
+            pids.add(recorded)
+    except (OSError, ValueError):
+        pass
+    if not pids:
+        PID_FILE.unlink(missing_ok=True)
+        print("daemon not running")
+        return
+    for pid in sorted(pids):
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+        else:
+            try:
+                os.kill(pid, 15)
+            except OSError:
+                pass
+    for _ in range(50):
+        if not listening_pids(PORT) and not listening_pids(PG_FWD_PORT):
+            break
+        time.sleep(0.1)
     PID_FILE.unlink(missing_ok=True)
-    print(f"stopped daemon {pid}")
+    left = listening_pids(PORT) | listening_pids(PG_FWD_PORT)
+    print(f"stopped daemon pid(s) {', '.join(map(str, sorted(pids)))}"
+          + (f"; still listening: {sorted(left)}" if left else ""))
 
 
 def main() -> None:
