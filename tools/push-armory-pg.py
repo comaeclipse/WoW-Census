@@ -6,6 +6,7 @@
 Reads local (MARKETLENS_PG_DSN or the Laragon default) and writes --dsn (set by import-live.py):
   character_armory_profiles   newest fetched_at wins (live's hourly Armory job may hold newer rows)
   character_armory_snapshots  missing keys only; live's triggers fill slim/equipped/professions
+                              (Retail talents travel as armory_slim_expand() of the local slim row)
   character_armory_items      missing keys only
   character_armory_misses     newest checked_at wins
 Then reconcile-armory-characters-pg.py runs against --dsn for that edition, which also records the
@@ -79,9 +80,14 @@ def main():
          WHERE {S}character_armory_profiles.fetched_at<excluded.fetched_at""",
          "(" + ",".join(["%s"] * 22) + ",%s::jsonb)", "profiles")
 
-    json_select = ",".join(f"{c}::text" for c in SNAP_JSON.split(","))
-    copy(src, dst, f"""SELECT source_game,region,character_id,snapshot_at,{json_select}
-        FROM {S}character_armory_snapshots WHERE source_game=%s AND snapshot_at>=%s""", key,
+    # Retail snapshots keep no raw specializations response (tools/armory-slim-pg.sql): send the slim copy
+    # in the raw shape with its shared descriptions filled in, so the target's trigger rebuilds the same row.
+    json_select = ",".join(f"s.{c}::text" for c in SNAP_JSON.split(",")).replace(
+        "s.specializations_json::text", f"""COALESCE(s.specializations_json, (SELECT {S}armory_slim_expand(x.specializations)
+            FROM {S}character_armory_slim x WHERE (x.source_game,x.region,x.character_id,x.snapshot_at)
+              =(s.source_game,s.region,s.character_id,s.snapshot_at)))::text""")
+    copy(src, dst, f"""SELECT s.source_game,s.region,s.character_id,s.snapshot_at,{json_select}
+        FROM {S}character_armory_snapshots s WHERE s.source_game=%s AND s.snapshot_at>=%s""", key,
          f"""INSERT INTO {S}character_armory_snapshots (source_game,region,character_id,snapshot_at,{SNAP_JSON})
          VALUES %s ON CONFLICT DO NOTHING""",
          "(%s,%s,%s,%s," + ",".join(["%s::jsonb"] * 11) + ")", "snapshots")

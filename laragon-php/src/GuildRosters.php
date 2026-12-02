@@ -263,9 +263,14 @@ function classic_guild_armory_specs(string $source, array $guild): ?array {
     $rows = Db::uncached("SELECT p.class_id, spec.name, COUNT(*) AS n
       FROM character_armory_profiles p
       CROSS JOIN LATERAL (
-        SELECT specializations_json FROM character_armory_snapshots s
-        WHERE (s.source_game,s.region,s.character_id)=(p.source_game,p.region,p.character_id)
-          AND s.specializations_json IS NOT NULL ORDER BY s.snapshot_at DESC LIMIT 1
+        (SELECT specializations_json FROM character_armory_snapshots s
+        WHERE p.source_game <> 'retail' AND (s.source_game,s.region,s.character_id)=(p.source_game,p.region,p.character_id)
+          AND s.specializations_json IS NOT NULL ORDER BY s.snapshot_at DESC LIMIT 1)
+        UNION ALL
+        -- Retail keeps no raw talent responses, only the slim copy (tools/armory-slim-pg.sql).
+        (SELECT specializations FROM character_armory_slim sl
+        WHERE p.source_game = 'retail' AND (sl.source_game,sl.region,sl.character_id)=(p.source_game,p.region,p.character_id)
+          AND sl.specializations IS NOT NULL ORDER BY sl.snapshot_at DESC LIMIT 1)
       ) snapshot
       LEFT JOIN LATERAL (
         SELECT value FROM jsonb_array_elements(snapshot.specializations_json->'specialization_groups')
