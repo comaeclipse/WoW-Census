@@ -37,7 +37,7 @@ $requested = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
            data-ad-format="auto"
            data-full-width-responsive="true"></ins>
       <script>
-        (adsbygoogle = window.adsbygoogle || []).push({});
+        if (matchMedia('(min-width:901px)').matches) (adsbygoogle = window.adsbygoogle || []).push({});
       </script>
     </div>
     <div class="lamp-badges<?= $source === 'retail' ? ' is-retail' : '' ?>" aria-label="Retro web badges">

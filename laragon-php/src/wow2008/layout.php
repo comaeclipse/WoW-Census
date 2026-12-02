@@ -31,6 +31,7 @@ namespace Wow2008;
 <div class="page<?= $wide ? ' wide' : '' ?>">
 
 <?= render('partials/sidebar.php', ['source' => $source, 'page' => $page]) ?>
+<?= render('partials/mobile-ad.php') ?>
 
 <?= $content ?>
 
