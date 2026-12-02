@@ -256,7 +256,13 @@ function armory_character_rows(string $source, string $id): ?array {
   try {
     $p = Db::first('SELECT * FROM character_armory_profiles WHERE source_game=? AND public_id=? ORDER BY fetched_at DESC LIMIT 1', [$source, $id]);
     if (!$p) return null;
-    $s = Db::first('SELECT * FROM character_armory_snapshots WHERE source_game=? AND region=? AND character_id=? ORDER BY snapshot_at DESC LIMIT 1',
+    // Retail reads the slim talent copy (tools/armory-slim-pg.sql): the raw response is ~95 KB of every spec and loadout.
+    $specs = $source === 'retail' ? '(SELECT sl.specializations FROM character_armory_slim sl
+        WHERE sl.source_game=s.source_game AND sl.region=s.region AND sl.character_id=s.character_id AND sl.snapshot_at=s.snapshot_at)'
+      : 's.specializations_json';
+    $s = Db::first("SELECT s.snapshot_at,s.profile_json,s.equipment_json,s.statistics_json,s.professions_json,s.achievements_json,
+        s.reputations_json,s.pvp_summary_json,s.character_media_json,COALESCE($specs, s.specializations_json) specializations_json
+      FROM character_armory_snapshots s WHERE s.source_game=? AND s.region=? AND s.character_id=? ORDER BY s.snapshot_at DESC LIMIT 1",
       [$source, $p['region'], $p['character_id']]);
   } catch (PDOException $e) {
     if ($e->getCode() === '42P01') return null;
@@ -280,6 +286,24 @@ function retail_armory_loadout(array $specs): array {
     if (!empty($loadout['is_active'])) return $loadout;
   }
   return $loadouts[0] ?? [];
+}
+
+/** Shared talent descriptions by spell id, for slim talents that carry no text of their own (tools/armory-slim-pg.sql). */
+function armory_talent_texts(array $loadout): array {
+  $ids = [];
+  foreach (['selected_class_talents', 'selected_spec_talents', 'selected_hero_talents'] as $key)
+    foreach ($loadout[$key] ?? [] as $talent) {
+      $spell = $talent['tooltip']['spell_tooltip'] ?? [];
+      if (!isset($spell['description']) && ($sid = (int)($spell['spell']['id'] ?? 0)) > 0) $ids[$sid] = true;
+    }
+  if (!$ids) return [];
+  try {
+    $rows = Db::all('SELECT spell_id, description FROM armory_talent_text WHERE spell_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')', array_keys($ids));
+  } catch (PDOException $e) {
+    if ($e->getCode() === '42P01') return [];
+    throw $e;
+  }
+  return array_column($rows, 'description', 'spell_id');
 }
 
 function armory_character_model(string $source, string $id): ?array {
@@ -349,6 +373,7 @@ function armory_character_model(string $source, string $id): ?array {
   if ($source === 'retail') {
     $activeSpec = $specializations['active_specialization']['name'] ?? null;
     $loadout = retail_armory_loadout($specializations);
+    $texts = armory_talent_texts($loadout);
     $trees = [];
     foreach ([
       'selected_class_talents' => $loadout['selected_class_talent_tree']['name'] ?? 'Class',
@@ -362,7 +387,7 @@ function armory_character_model(string $source, string $id): ?array {
         $talents[] = [
           'name' => $tooltip['talent']['name'] ?? $spell['spell']['name'] ?? ('Talent node ' . ($talent['id'] ?? 'unknown')),
           'rank' => max(1, (int)($talent['rank'] ?? $talent['default_points'] ?? 1)),
-          'desc' => $spell['description'] ?? '',
+          'desc' => $spell['description'] ?? $texts[(int)($spell['spell']['id'] ?? 0)] ?? '',
         ];
       }
       if ($talents) $trees[] = ['name' => $name, 'points' => array_sum(array_column($talents, 'rank')), 'talents' => $talents];
