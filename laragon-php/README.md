@@ -176,6 +176,8 @@ origin sends `Cloudflare-CDN-Cache-Control: public, max-age=3600` (`ML_EDGE_HTML
 zone's Cache Rule "Pages: default skin" makes HTML eligible except for
 `wowcensus_skin=current|cobalt` cookies, Accept headers naming Markdown or `text/*`,
 and the per-visitor routes. Those always reach the origin (`cf-cache-status: DYNAMIC`).
+Since 2026-12-04 the 2008 skin is the only skin: the cookie is ignored and cleared, and
+`/skin?...&return=<path>` 301-redirects to `<path>` (or `/`).
 New data reaches visitors as soon as the rollout re-renders and purges a busy page; other pages
 within about 2 hours (1 hour in nginx, 1 hour at the edge).
 

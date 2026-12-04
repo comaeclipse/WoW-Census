@@ -70,10 +70,9 @@ function with_analytics(string $html): string {
 // Public names of the skins.
 const SKIN_NAMES = ['wow2008' => '2008', 'cobalt' => 'retail', 'current' => 'pixel'];
 
+// Every page renders the 2008 skin; the wowcensus_skin cookie is ignored since 2026-12-04.
 function with_skin(string $html): string {
-  $skin = $_COOKIE['wowcensus_skin'] ?? '';
-  $skin = isset(SKIN_NAMES[$skin]) ? $skin : 'wow2008';
-  return render_skin($html, $skin);
+  return render_skin($html, 'wow2008');
 }
 
 // True when an Accept header ranks Markdown above HTML (text/markdown or text/*; */* alone stays HTML).

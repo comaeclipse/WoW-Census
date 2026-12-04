@@ -222,7 +222,7 @@ function render_geography_html(array $views, array $dims, array $opts): string {
   $activeRealm = $realms ? $realms[0]['key'] : 'all';
   $activeFaction = $factions ? $factions[0]['key'] : 'all';
   $chips = chip_row('realm', $realms, $activeRealm) . chip_row('faction', $factions, $activeFaction);
-  $renderer = ($_COOKIE['wowcensus_skin'] ?? '') === 'cobalt' ? 'render_geography_aero_view' : 'render_geography_view';
+  $renderer = 'render_geography_view';
   $panes = view_panes($views, $activeRealm, $activeFaction, $renderer,
     pane_url('geography', $renderer === 'render_geography_aero_view' ? 'view=aero' : ''));
   $gameLabel = $opts['gameLabel'] ?? 'WoW Forever';

@@ -369,7 +369,7 @@ function render_gear_html(array $model, array $opts): string {
   $games = $nav['games'] ?? '';
   $crumbs = $nav['breadcrumbs'] ?? '';
   $pages = $nav['pages'] ?? '';
-  $cobalt = ($_COOKIE['wowcensus_skin'] ?? '') === 'cobalt';
+  $cobalt = false;
   if ($cobalt && $withGear) {
     $allRecords = $records;
     foreach (['classFile', 'race', 'realm', 'faction', 'level'] as $field) {

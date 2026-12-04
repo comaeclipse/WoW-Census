@@ -210,8 +210,7 @@ function render_class_profile(array $D, string $source, string $classFile, strin
   $eSheet = esc_profile($stylesheet); $style = profile_style($prefix) . js_template_const('class-profile.mjs', 'CLASS_STYLE');
   $eNav = esc_profile($P['nav']); $talents = talents_path($source); $portrait = esc_profile($icon('classicon_' . js_lower($classFile)));
   $bigN = js_locale($D['n']); $ePlural = esc_profile($plural); $with = $modern ? 'known specs' : 'talents';
-  $combat = $source === 'forever' && in_array($_COOKIE['wowcensus_skin'] ?? '', ['current', 'cobalt'], true)
-    ? forever_class_combat($classFile, $route) : '';
+  $combat = '';
   if ($combat !== '') {
     $style .= BESTIARY_STYLE;
     $combat = '<section class="panel" id="combat"><h2>Combat logs</h2>' . $combat . '</section>';

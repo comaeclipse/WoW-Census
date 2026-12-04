@@ -24,18 +24,18 @@ if ($path === '/last-scans.json') {
   }
   exit;
 }
+// Skin switching was retired on 2026-12-04: every page renders the 2008 skin. Old /skin links
+// (still crawled) send visitors straight to the page they came from and clear the old cookie.
 if ($path === '/skin') {
-  $choice = $_GET['choice'] ?? '';
   $back = $_GET['return'] ?? '/';
-  if (!in_array($choice, ['current', 'cobalt', 'wow2008'], true) || !is_string($back) || !str_starts_with($back, '/') || str_starts_with($back, '//') || str_contains($back, "\r") || str_contains($back, "\n")) {
-    http_response_code(400);
-    exit;
-  }
-  setcookie('wowcensus_skin', $choice, ['expires' => time() + 31536000, 'path' => '/', 'samesite' => 'Lax', 'httponly' => true]);
+  if (!is_string($back) || !str_starts_with($back, '/') || str_starts_with($back, '//') || str_starts_with($back, '/\\') || preg_match('/[\x00-\x1f]/', $back)) $back = '/';
+  if (isset($_COOKIE['wowcensus_skin'])) setcookie('wowcensus_skin', '', ['expires' => 1, 'path' => '/', 'samesite' => 'Lax', 'httponly' => true]);
+  header('X-Robots-Tag: noindex');
   header('Cache-Control: private, no-store');
-  header('Location: ' . $back, true, 303);
+  header('Location: ' . $back, true, 301);
   exit;
 }
+if (isset($_COOKIE['wowcensus_skin'])) setcookie('wowcensus_skin', '', ['expires' => 1, 'path' => '/', 'samesite' => 'Lax', 'httponly' => true]);
 if (preg_match('#^/mop/guilds/' . TRUE_FREEDOM_ALIAS_ID . '/(?:index\.html)?$#', $path)) {
   header('X-Accel-Expires: 3600');
   header('Location: ' . guild_path('mop-classic', TRUE_FREEDOM_ID), true, 301);
@@ -119,16 +119,12 @@ if ($negotiated) {
   header('Cache-Control: public, max-age=300');
   header('Cloudflare-CDN-Cache-Control: public, max-age=3600');
 } else if (str_starts_with($type, 'text/html')) {
-  // Browsers always ask again, so a skin switch shows at once. Cloudflare may keep the
-  // default (2008) skin for ML_EDGE_HTML_TTL seconds (15 minutes unless the pool sets it):
-  // its Cache Rule bypasses the edge for visitors whose wowcensus_skin cookie picks another
-  // skin and for Accept headers that may want Markdown. Raise the TTL only where
-  // wowcensus-rollout purges re-rendered pages from Cloudflare, or changes show late.
-  $skinCookie = $_COOKIE['wowcensus_skin'] ?? '';
-  $defaultSkin = !isset(SKIN_NAMES[$skinCookie]) || $skinCookie === 'wow2008';
+  // Cloudflare may keep a page for ML_EDGE_HTML_TTL seconds (15 minutes unless the pool sets it);
+  // its Cache Rule bypasses the edge for Accept headers that may want Markdown. Raise the TTL only
+  // where wowcensus-rollout purges re-rendered pages from Cloudflare, or changes show late.
   $edgeTtl = max(0, (int) (getenv('ML_EDGE_HTML_TTL') ?: 900));
   header('Cache-Control: private, no-store');
-  header('Cloudflare-CDN-Cache-Control: ' . ($defaultSkin && $edgeTtl > 0 ? "public, max-age=$edgeTtl" : 'no-store'));
+  header('Cloudflare-CDN-Cache-Control: ' . ($edgeTtl > 0 ? "public, max-age=$edgeTtl" : 'no-store'));
 } else {
   header('Cache-Control: public, max-age=60');
   header('Cloudflare-CDN-Cache-Control: public, max-age=300');

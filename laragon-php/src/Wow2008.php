@@ -181,17 +181,6 @@ function head_tags(string $html): string {
   return implode("\n", $keep);
 }
 
-/** Links that switch the site's appearance, for the top bar. */
-function skin_links(): string {
-  $back = $_SERVER['REQUEST_URI'] ?? '/';
-  if (!str_starts_with($back, '/') || str_starts_with($back, '//')) $back = '/';
-  $back = rawurlencode($back);
-  $out = '';
-  foreach (['cobalt' => 'Retail', 'wow2008' => '2008', 'current' => 'Pixel'] as $choice => $label)
-    $out .= '<a href="/skin?choice=' . $choice . '&amp;return=' . $back . '"' . ($choice === 'wow2008' ? ' aria-current="true"' : '') . '>' . $label . '</a>';
-  return '<span class="w8-skins" aria-label="Site appearance">Skin:' . $out . '</span>';
-}
-
 /** Render a page template inside the layout. */
 function page(string $template, array $vars, string $html, ?string $page): string {
   $GLOBALS['w8_sections'] = [];
