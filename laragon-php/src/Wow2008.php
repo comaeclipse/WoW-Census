@@ -10,7 +10,7 @@ namespace Wow2008;
 
 const TEMPLATE_DIR = __DIR__ . '/wow2008';
 // Bump when public/wow2008/ changes, so browsers fetch the new files.
-const ASSET_VERSION = '84';
+const ASSET_VERSION = '85';
 const DISCORD_URL = 'https://discord.gg/kSUGgYDd8V';
 
 // Home page "Support WoWCensus" box: this month's donations against the monthly server bill, in US dollars.
@@ -430,6 +430,10 @@ const EDITION_COLORS = [
   'forever' => '#007ea6', 'classic-beta' => '#4b8a9e', 'classic-progression' => '#7db642', 'classic' => '#f7b804', 'sod' => '#00b1e1',
   'hardcore' => '#ff4c02', 'mop-classic' => '#4abe7f', 'retail' => '#715ce8',
 ];
+const EDITION_ICONS = [
+  'forever' => 'wowforever', 'classic-beta' => 'wowforever', 'classic-progression' => 'tbc', 'classic' => 'classic', 'sod' => 'sod',
+  'hardcore' => 'hardcore', 'mop-classic' => 'mop', 'retail' => 'retail',
+];
 const HOME_NAMES = ['forever' => 'WoW: Forever', 'classic-beta' => 'WoW: Forever (Beta)', 'sod' => 'Season of Discovery'];
 
 /** The front page: news, per-edition activity and the shoutbox, from data the census pages already use. */
@@ -449,7 +453,7 @@ function home_page(): string {
     $delta = $prior ? 100 * ($n7 - $prior) / $prior : null;
     $lastT = max((int)($observed['last_observed'] ?? 0), (int)($updates[$source] ?? $census['lastT']));
     $editions[] = ['source' => $source, 'name' => HOME_NAMES[$source] ?? edition_name($source), 'href' => url('census', $source),
-      'color' => EDITION_COLORS[$source] ?? '#c9a050', 'n7' => $n7, 'prev7' => $prior, 'delta' => $delta,
+      'color' => EDITION_COLORS[$source] ?? '#c9a050', 'icon' => EDITION_ICONS[$source] ?? null, 'n7' => $n7, 'prev7' => $prior, 'delta' => $delta,
       'total' => (int)($observed['tracked'] ?? $seen['all']['n']), 'realms' => count($census['realms']), 'lastT' => $lastT,
       'week' => $observed ? json_decode($observed['daily'], true, flags: JSON_THROW_ON_ERROR) : ($seen['daily'] ?? $seen['7']['running']),
       'lastDay' => $observed ? intdiv((int)$observed['last_observed'], 86400) : (int)$seen['lastDay']];

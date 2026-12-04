@@ -68,7 +68,11 @@ $thumbs = ['shoutbox-stone.avif', 'banner-census.webp', 'banner-guilds.webp'];
           <tbody>
 <?php foreach ($listed as $ed): $pts = $spark($ed['week']); ?>
             <tr>
+<?php if ($ed['icon']): ?>
+              <td class="ic"><img class="crest-img" src="<?= e(asset('edition-' . $ed['icon'] . '.png')) ?>" alt="" width="28" height="28"></td>
+<?php else: ?>
               <td class="ic"><span class="crest" style="background:radial-gradient(circle at 40% 35%,#fff6,<?= e($ed['color']) ?> 55%,#000 95%)"></span></td>
+<?php endif; ?>
               <td class="nm"><a href="<?= e($ed['href']) ?>"><?= e($ed['name']) ?></a></td>
               <td><span class="n"><?= e(fmt($ed['n7'])) ?></span></td>
               <td><svg viewBox="0 0 208 38" preserveAspectRatio="none" aria-hidden="true"><path d="M<?= str_replace(' ', ' L', $pts) ?> L208,38 L0,38Z" fill="rgba(176,122,0,.22)"/><polyline points="<?= $pts ?>" fill="none" stroke="#7a2a00" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg></td>

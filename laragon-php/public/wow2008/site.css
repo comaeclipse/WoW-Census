@@ -325,6 +325,7 @@ table.dir{width:100%;border-collapse:separate;border-spacing:0 1px;background:#6
 .dir tr:nth-child(even) td{background:#efe1bd}
 .dir tr:hover td{background:#fff3cf}
 .dir td.ic{width:30px;padding:5px 4px 5px 6px;background:#e8d6aa!important}
+.dir .crest-img{display:block;width:28px;height:28px;filter:drop-shadow(0 1px 2px #0008)}
 .dir .crest{box-sizing:border-box;display:block;width:24px;height:24px;border:2px solid #8e897f;border-radius:50%;box-shadow:0 0 0 1px #2e2b26,inset 0 0 0 1px rgba(0,0,0,.4),0 1px 3px #0008}
 .dir .nm a{font:700 12px Tahoma,Arial,sans-serif;color:#0a3f88;text-decoration:none}
 .dir .nm a:hover{color:#a03000;text-decoration:underline}
