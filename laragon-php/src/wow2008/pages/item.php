@@ -538,6 +538,25 @@ const used = {};
 Object.values(series).forEach(sr => { const i = used[sr.fac] = (used[sr.fac] ?? -1) + 1; sr.color = PAL[sr.fac][i % 3]; });
 const latest = Object.values(series).map(sr => ({ ...sr.pts[sr.pts.length - 1], prev: sr.pts.length > 1 ? sr.pts[sr.pts.length - 2] : null, color: sr.color }));
 
+// Retail lists every realm as its own market; past a handful, the charts start from one combined line
+// (each day: every realm's latest scan from the last 3 days, quantities summed, lowest the minimum,
+// median weighted by quantity) and the dropdown picks a single realm.
+const MANY = Object.keys(series).length > 8;
+const ALL = MANY ? (() => {
+  const srs = Object.values(series);
+  const pts = [...new Set(SC.map(s => s.t))].sort((a, b) => a - b).map(t => {
+    const rows = srs.map(sr => { let r = null; for (const p of sr.pts) if (p.t <= t && p.t > t - 3 * 86400) r = p; return r; }).filter(Boolean);
+    const qty = rows.reduce((a, r) => a + r.qty, 0);
+    rows.sort((a, b) => a.med - b.med);
+    let med = rows[rows.length - 1].med, acc = 0;
+    for (const r of rows) if ((acc += r.qty) * 2 >= qty) { med = r.med; break; }
+    return { k: '*', fac: 'Neutral', t, qty, lo: Math.min(...rows.map(r => r.lo)), med, n: rows.length };
+  });
+  IT.markets['*'] = [`All ${srs.length} realms`, 'Neutral'];
+  IT.lastScan['*'] = Math.max(...Object.values(IT.lastScan));
+  return { k: '*', fac: 'Neutral', pts, color: '#ffd75a' };
+})() : null;
+
 // Region + ruleset ("US PvE") without the faction; the chart dropdown filters on it.
 const groupOf = k => k.split('|')[0];
 const groupLabel = k => IT.markets[k][0].replace(/ · (Alliance|Horde|Neutral)$/, '');
@@ -545,8 +564,8 @@ let pick = '';
 
 function chart(el, title, field, fmtAxis, fmtTip, withLow) {
   const W = 440, H = 210, L = 54, R = 10, T = 22, B = 26;
-  const pts = SC.filter(s => !pick || groupOf(s.k) === pick);
-  const srs = Object.values(series).filter(sr => !pick || groupOf(sr.k) === pick);
+  const pts = ALL && !pick ? ALL.pts : SC.filter(s => !pick || groupOf(s.k) === pick);
+  const srs = ALL && !pick ? [ALL] : Object.values(series).filter(sr => !pick || groupOf(sr.k) === pick);
   const ts = pts.map(s => s.t), t0 = Math.min(...ts), t1 = Math.max(...ts);
   const vals = pts.flatMap(s => withLow ? [s[field], s.lo] : [s[field]]);
   let v1 = Math.max(...vals) * 1.1 || 1, v0 = 0;
@@ -565,7 +584,7 @@ function chart(el, title, field, fmtAxis, fmtTip, withLow) {
     if (withLow && p.length > 1) g += `<polyline fill="none" stroke="${sr.color}" stroke-width="1.5" stroke-dasharray="4 3" opacity=".55" points="${p.map(s => `${x(s.t)},${y(s.lo)}`).join(' ')}"/>`;
     if (p.length > 1) g += `<polyline fill="none" stroke="${sr.color}" stroke-width="2.5" points="${p.map(s => `${x(s.t)},${y(s[field])}`).join(' ')}"/>`;
     p.forEach(s => g += `<circle cx="${x(s.t)}" cy="${y(s[field])}" r="4.5" fill="${sr.color}" stroke="#000" stroke-width="1.5" style="cursor:pointer"
-      data-tip="${esc(label(s))}|${day(s.t)}|${fmtTip(s)}"/>`);
+      data-tip="${esc(label(s))}|${day(s.t)}|${fmtTip(s)}${s.n ? `|${s.n} realm${s.n === 1 ? '' : 's'} scanned` : ''}"/>`);
   });
   const legend = srs.map(sr => `<span><i style="background:${sr.color}"></i>${esc(label(sr))}</span>`).join('') +
     (withLow ? '<span><span class="lo"></span>lowest listing</span>' : '');
@@ -584,6 +603,7 @@ function render() {
   const groups = {};
   Object.keys(series).forEach(k => groups[groupOf(k)] ||= groupLabel(k));
   const sel = document.getElementById('itPick');
+  if (MANY) { sel.closest('label').firstChild.textContent = 'Realm '; sel.options[0].text = 'All realms combined'; }
   Object.entries(groups).sort((a, b) => a[1].localeCompare(b[1])).forEach(([g, l]) => sel.add(new Option(l, g)));
   if (Object.keys(groups).length < 2) sel.closest('label').style.display = 'none';
   sel.onchange = () => { pick = sel.value; charts(); };
@@ -592,10 +612,24 @@ function render() {
   const tbl = (title, sub, head, rows) => `<div class="ahwin"><div class="wt">${title}<small>${sub}</small></div>
     <table class="ahtable"><thead><tr>${head.map(([h, n]) => `<th class="${n ? 'num' : ''}">${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
   const sw = c => `<i style="display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:${c};border:1px solid #000"></i>`;
-  document.getElementById('itNow').innerHTML = tbl('Current Listings', <?= json_encode(($item['source'] ?? '') === 'classic' ? 'latest scan per realm cluster and auction house' : 'latest scans per region, ruleset and faction') ?>,
-    [['Market'], ['Qty', 1], ['Change', 1], ['Lowest', 1], ['Median', 1], ['Scanned', 1]],
-    [...latest].sort((a, b) => b.qty - a.qty).map(s => `<tr><td>${sw(s.color)}${esc(label(s))}</td><td class="num">${fmt(s.qty)}</td>
-      <td class="num">${chg(s.qty, s.prev ? s.prev.qty : null)}</td><td class="num">${money(s.lo)}</td><td class="num">${money(s.med)}</td><td class="num">${day(lastScan(s.k))}</td></tr>`).join(''));
+  const SHOWN = 10;
+  const row = (s, i) => `<tr${MANY && i >= SHOWN ? ' class="it-more" hidden' : ''}${s.k === '*' ? ' style="font-weight:bold"' : ''}><td>${MANY ? '' : sw(s.color)}${esc(label(s))}</td><td class="num">${fmt(s.qty)}</td>
+      <td class="num">${chg(s.qty, s.prev ? s.prev.qty : null)}</td><td class="num">${money(s.lo)}</td><td class="num">${money(s.med)}</td><td class="num">${day(lastScan(s.k))}</td></tr>`;
+  const rows = [...latest].sort((a, b) => b.qty - a.qty).map(row).join('');
+  const allNow = ALL ? row({ ...ALL.pts[ALL.pts.length - 1], prev: ALL.pts.length > 1 ? ALL.pts[ALL.pts.length - 2] : null }, -1) : '';
+  const now = document.getElementById('itNow');
+  now.innerHTML = tbl('Current Listings', MANY ? `latest scan per realm · ${latest.length} realms, most listed first`
+      : <?= json_encode(($item['source'] ?? '') === 'classic' ? 'latest scan per realm cluster and auction house' : 'latest scans per region, ruleset and faction') ?>,
+    [[MANY ? 'Realm' : 'Market'], ['Qty', 1], ['Change', 1], ['Lowest', 1], ['Median', 1], ['Scanned', 1]], allNow + rows) +
+    (MANY && latest.length > SHOWN ? `<p class="tfoot"><a href="#" id="itMore">Show all ${latest.length} realms</a></p>` : '');
+  const more = document.getElementById('itMore');
+  if (more) more.onclick = e => {
+    e.preventDefault();
+    const open = more.dataset.open !== '1';
+    now.querySelectorAll('.it-more').forEach(tr => tr.hidden = !open);
+    more.dataset.open = open ? '1' : '';
+    more.textContent = open ? `Show the top ${SHOWN} only` : `Show all ${latest.length} realms`;
+  };
 }
 if (SC.length) render();
 // The worn-by bars grow in like the other charts.
