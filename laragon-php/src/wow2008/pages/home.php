@@ -21,21 +21,20 @@ if ($top) $slides[] = ['lava-dragon', $top['name'] . ': ' . fmt($top['n7']) . ($
 foreach (array_slice($news, 0, 2) as $i => $post)
   $slides[] = [$i ? 'moonbrook' : 'molten-core', $post['title'], mb_strimwidth($post['excerpt'], 0, 150, '…'), '/blog.php?id=' . $post['id'], 'Read more »'];
 $slides[] = ['realms', 'Every realm, side by side', 'Compare population and faction balance across the realms we scan.', '/realms', 'Open the Realm Viewer »'];
-// Slides take turns through the homepage screenshots, moving on a step each day; banner-home-5 is kept
-// for the milestone slide below so it never shows twice.
+// Slides take turns through the homepage screenshots (banner-home-1..23), moving on a step each day;
+// banner-home-2 and banner-home-9 are kept for the fixed slides below so they never show twice.
 $day = intdiv(time(), 86400);
-$rotation = [1, 2, 3, 4, 6, 7, 8, 9];
+$rotation = array_values(array_diff(range(1, 23), [2, 9]));
 foreach ($slides as $i => &$slide) $slide[0] = 'home-' . $rotation[($day + $i) % count($rotation)];
 unset($slide);
-// Fixed slides first. The Discord banner carries its own text, so it shows whole ("plain": not cropped),
-// sitting above the caption bar, and the whole picture links to the invite as well.
+// Fixed slides first.
 $discord = 'https://discord.gg/kSUGgYDd8V';
-$fixed = [['discord', 'Volunteers needed!', 'Help us scan realms and grow the census. Everyone is welcome.', $discord, 'Join the Discord »', true]];
+$fixed = [['home-2', 'Volunteers needed!', 'Help us scan realms and grow the census. Everyone is welcome.', $discord, 'Join the Discord »']];
 if ($totals['tracked'] >= 1000000)
-  $fixed[] = ['home-5', 'Over ' . fmt((int)(floor($totals['tracked'] / 1000000) * 1000000)) . ' characters in our database',
+  $fixed[] = ['home-9', 'Over ' . fmt((int)(floor($totals['tracked'] / 1000000) * 1000000)) . ' characters in our database',
     fmt($totals['tracked']) . ' characters tracked across ' . count($editions) . ' editions, and counting.', $top['href'] ?? '/realms', 'See the census »'];
 $slides = array_merge($fixed, $slides);
-$thumbs = ['shoutbox-stone.avif', 'banner-orgrimmar.webp', 'banner-theramore.webp'];
+$thumbs = ['banner-home-13.webp', 'banner-home-11.webp', 'banner-home-4.webp'];
 ?>
   <main class="main home">
     <div class="crumb">» Home</div>
@@ -47,7 +46,7 @@ $thumbs = ['shoutbox-stone.avif', 'banner-orgrimmar.webp', 'banner-theramore.web
 <?php if ($plain): ?>
         <a href="<?= e($href) ?>"<?= $ext ?>><img src="<?= e(asset("banner-$art.webp")) ?>" alt="<?= e($title) ?>" width="639" height="246"></a>
 <?php else: ?>
-        <img src="<?= e(asset("banner-$art.webp")) ?>" alt="" width="880" height="150">
+        <img src="<?= e(asset("banner-$art.webp")) ?>" alt="" width="639" height="246">
 <?php endif; ?>
         <div class="cap"><b><?= e($title) ?></b><?= e($text) ?> <a href="<?= e($href) ?>"<?= $ext ?>><?= e($more) ?></a></div>
       </div>
