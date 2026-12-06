@@ -247,8 +247,8 @@ def read_log(path):
                         m[11] = max(m[11], ms)
                 elif ev in ("SPELL_DAMAGE", "RANGE_DAMAGE") and f[5].startswith("Player-"):
                     m[0] = f[10]
-                    first = volley_at.get(key)
-                    if first is None or now - first > VOLLEY_SECONDS:
+                    volley_first = volley_at.get(key)
+                    if volley_first is None or now - volley_first > VOLLEY_SECONDS:
                         volley_at[key] = now
                         m[12] += 1
                     m[13] += 1
