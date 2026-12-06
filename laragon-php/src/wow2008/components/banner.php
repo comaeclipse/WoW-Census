@@ -18,12 +18,16 @@ namespace Wow2008;
  *   overlay         optional raw HTML (a stats strip), drawn bottom right
  */
 // Echo the rotating image banners used by the original site's Flash-era headers.
-$paintedBanners = ['census', 'realms', 'auction-house', 'guilds', 'geography', 'talents', 'gear', 'molten-core', 'moonbrook', 'lava-dragon', 'uldaman-1', 'uldaman-2'];
+// Every one is an in-game screenshot.
+$paintedBanners = ['molten-core', 'moonbrook', 'lava-dragon', 'uldaman-1', 'uldaman-2', 'orgrimmar', 'theramore', 'blackrock-depths-1'];
+// Section pages that show the shared rotation (their SVG art is only the no-data fallback).
+$rotationPages = ['census', 'realms', 'auction-house', 'guilds', 'geography', 'talents', 'gear'];
 // Pages with an image of their own always show it.
 $fixedBanners = ['contact', 'deadmines-1'];
 // Pages with their own set rotate within it (banner-<name>.webp).
 $bannerSets = [
-  'dungeons' => ['dungeons-1', 'dungeons-2', 'dungeons-3', 'uldaman-1', 'uldaman-2'],
+  'dungeons' => ['dungeons-1', 'dungeons-2', 'dungeons-3', 'uldaman-1', 'uldaman-2', 'blackrock-depths-1'],
+  'blackrock-depths' => ['blackrock-depths-1', '/wow2008/dungeons/blackrock-depths-card.webp'],
   'uldaman' => ['uldaman-1', 'uldaman-2'],
   'ragefire-chasm' => ['dungeons-1', 'dungeons-2'],
   'dire-maul' => ['dungeons-3'],
@@ -31,7 +35,7 @@ $bannerSets = [
   'deadmines' => ['deadmines-1', 'deadmines-2', 'deadmines-3', 'deadmines-4', '/wow2008/dungeons/the-deadmines-card.webp'],
 ];
 $rotation = in_array($art, $fixedBanners, true) ? [$art]
-  : ($bannerSets[$art] ?? (in_array($art, $paintedBanners, true) ? $paintedBanners : []));
+  : ($bannerSets[$art] ?? (in_array($art, $paintedBanners, true) || in_array($art, $rotationPages, true) ? $paintedBanners : []));
 $randomBanner = $rotation ? $rotation[random_int(0, count($rotation) - 1)] : null;
 if ($randomBanner !== null && str_starts_with($randomBanner, '/')) { $art = $randomBanner; $randomBanner = null; }
 // Pages are cached, so the browser picks again on each visit: [url, drawn cropped like an art URL].

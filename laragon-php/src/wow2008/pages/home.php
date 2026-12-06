@@ -35,7 +35,7 @@ if ($totals['tracked'] >= 1000000)
   $fixed[] = ['home-5', 'Over ' . fmt((int)(floor($totals['tracked'] / 1000000) * 1000000)) . ' characters in our database',
     fmt($totals['tracked']) . ' characters tracked across ' . count($editions) . ' editions, and counting.', $top['href'] ?? '/realms', 'See the census »'];
 $slides = array_merge($fixed, $slides);
-$thumbs = ['shoutbox-stone.avif', 'banner-census.webp', 'banner-guilds.webp'];
+$thumbs = ['shoutbox-stone.avif', 'banner-orgrimmar.webp', 'banner-theramore.webp'];
 ?>
   <main class="main home">
     <div class="crumb">» Home</div>

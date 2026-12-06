@@ -44,7 +44,7 @@
 .race-hero .crest img,.class-hero .emb img{width:110px;height:110px;margin:12px auto;object-fit:cover;border:3px ridge #b08a40;box-shadow:0 3px 12px #000}
 .class-hero{isolation:isolate;background:#090a0c}
 .class-hero>.bg{display:none}
-.class-hero::before{content:"";position:absolute;inset:-10px;z-index:0;background:url('banner-talents.webp') center 53%/cover no-repeat;filter:blur(5px) brightness(.85) saturate(.88)}
+.class-hero::before{content:"";position:absolute;inset:-10px;z-index:0;background:url('banner-orgrimmar.webp') center 53%/cover no-repeat;filter:blur(5px) brightness(.85) saturate(.88)}
 .class-hero::after{content:"";position:absolute;inset:0;z-index:1;background:linear-gradient(90deg,rgba(0,0,0,.86),rgba(0,0,0,.65) 49%,rgba(0,0,0,.23));box-shadow:inset 0 0 45px #0009;pointer-events:none}
 .class-hero .t,.class-hero .emb{z-index:2}
 .class-hero .emb img{width:118px;height:118px;margin:9px auto;border:3px ridge #b08a40;image-rendering:pixelated}
