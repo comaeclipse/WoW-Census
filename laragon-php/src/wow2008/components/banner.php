@@ -23,11 +23,12 @@ $paintedBanners = ['molten-core', 'moonbrook', 'lava-dragon', 'uldaman-1', 'ulda
 // Section pages that show the shared rotation (their SVG art is only the no-data fallback).
 $rotationPages = ['census', 'realms', 'auction-house', 'guilds', 'geography', 'talents', 'gear'];
 // Pages with an image of their own always show it.
-$fixedBanners = ['contact', 'deadmines-1'];
+$fixedBanners = ['contact', 'deadmines-1', 'stratholme-living-1'];
 // Pages with their own set rotate within it (banner-<name>.webp).
 $bannerSets = [
   'dungeons' => ['dungeons-1', 'dungeons-2', 'dungeons-3', 'uldaman-1', 'uldaman-2', 'blackrock-depths-1'],
   'blackrock-depths' => ['blackrock-depths-1', '/wow2008/dungeons/blackrock-depths-card.webp'],
+  'stratholme-living' => ['stratholme-living-1', '/wow2008/dungeons/stratholme-living-card.webp'],
   'uldaman' => ['uldaman-1', 'uldaman-2'],
   'ragefire-chasm' => ['dungeons-1', 'dungeons-2'],
   'dire-maul' => ['dungeons-3'],

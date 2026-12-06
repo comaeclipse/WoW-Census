@@ -298,7 +298,7 @@ function render_page(string $html, string $path): string {
     $npc = \forever_npcs()[$m[1]];
     $dungeon = $npc['dungeon'];
     $html = str_replace('</head>', '<style>' . \DUNGEON_STYLE . \BESTIARY_STYLE . NPC_DETAIL_STYLE . '</style></head>', $html);
-    return framed_page(\DUNGEON_SOURCE, $html, 'dungeons', $m[1] === 'edwin-vancleef' ? 'deadmines-1' : dungeon_banner_art($dungeon['slug']), $npc['boss']['name'],
+    return framed_page(\DUNGEON_SOURCE, $html, 'dungeons', (['edwin-vancleef' => 'deadmines-1', 'malor-the-zealous' => 'stratholme-living-1'][$m[1]] ?? dungeon_banner_art($dungeon['slug'])), $npc['boss']['name'],
       subtitle: \forever_npc_subtitle($npc), icon: \forever_boss_portrait($npc['boss']) ?? \forever_dungeon_icon($dungeon['icon'], 'large'), notice: contribute_notice());
   }
   if (preg_match('#^/forever/npc(?:/([a-z0-9-]+))?/?(?:index\.html)?$#', $path, $m)
@@ -338,6 +338,7 @@ function dungeon_banner_art(?string $slug): string {
   if (str_starts_with($slug, 'dire-maul')) return 'dire-maul';
   if ($slug === 'the-deadmines') return 'deadmines';
   if ($slug === 'blackrock-depths') return 'blackrock-depths';
+  if ($slug === 'stratholme-living') return 'stratholme-living';
   $d = \forever_dungeons()[$slug] ?? null;
   return ($d ? \forever_dungeon_art($d, 'detail') : null) ?? 'none';
 }
