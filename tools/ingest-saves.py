@@ -44,7 +44,7 @@ FAMILIES = (
     (re.compile(r"^(?:wowcensus-)?retail-", re.I), "_retail_", {"retail"}),
     (re.compile(r"^(?:wowcensus|wow)-forever-", re.I), "_forever_", {"forever", "classic-beta"}),
 )
-REALM_RE = re.compile(r"^(?P<region>[a-z]+):(?P<game>[^:]+):(?P<realm>.+)-(?P<faction>Alliance|Horde)$")
+REALM_RE = re.compile(r"^(?P<region>[a-z]+):(?P<game>[^:]+):(?P<realm>.*)-(?P<faction>Alliance|Horde)$")
 # Older addon versions wrote region-less buckets ("Chants éternels-Horde"); the
 # importer routes those by the save's flavor, so only the shape is checked here.
 LEGACY_REALM_RE = re.compile(r"^(?P<realm>[^:]+)-(?P<faction>Alliance|Horde)$")
@@ -116,6 +116,9 @@ def main():
                     identities.append({"region": None, "game": None, **legacy.groupdict()})
                     continue
                 identity = match.groupdict()
+                # Forever saves can hold a blank-realm bucket; the importer places it from the save's characters.
+                if not identity["realm"] and identity["game"] != "forever":
+                    raise ValueError(f"blank realm in a non-Forever bucket: {realm}")
                 if identity["game"] not in games:
                     raise ValueError(
                         f"bucket game {identity['game']!r} does not match filename family"
