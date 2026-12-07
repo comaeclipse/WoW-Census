@@ -260,15 +260,27 @@ function armory_character_rows(string $source, string $id): ?array {
     $specs = $source === 'retail' ? '(SELECT sl.specializations FROM character_armory_slim sl
         WHERE sl.source_game=s.source_game AND sl.region=s.region AND sl.character_id=s.character_id AND sl.snapshot_at=s.snapshot_at)'
       : 's.specializations_json';
-    $s = Db::first("SELECT s.snapshot_at,s.profile_json,s.equipment_json,s.statistics_json,s.professions_json,s.achievements_json,
+    $s = Db::first("SELECT s.snapshot_at,s.statistics_json,s.achievements_json,
         s.reputations_json,s.pvp_summary_json,s.character_media_json,COALESCE($specs, s.specializations_json) specializations_json
       FROM character_armory_snapshots s WHERE s.source_game=? AND s.region=? AND s.character_id=? ORDER BY s.snapshot_at DESC LIMIT 1",
       [$source, $p['region'], $p['character_id']]);
+    if (!$s) return null;
+    // Gear, professions and the title come from the typed copies (tools/armory-typed-pg.sql), not the raw responses.
+    $key = [$source, $p['region'], $p['character_id']];
+    $gear = Db::all('SELECT g.slot_name,g.item_id,g.ilvl,array_to_json(g.enchants) enchants,v.name,v.quality,v.inventory_type,v.subclass,
+        array_to_json(v.lines) lines
+      FROM character_armory_gear g JOIN armory_item_variants v USING (variant_id)
+      WHERE g.source_game=? AND g.region=? AND g.character_id=? ORDER BY g.ord', $key);
+    $professions = Db::all('SELECT kind,profession,tier,skill,max_skill,recipes FROM character_armory_profession_tiers
+      WHERE source_game=? AND region=? AND character_id=? AND t_ord<=1 ORDER BY kind,p_ord', $key);
+    $hasProfessions = Db::first('SELECT 1 FROM character_armory_profession_chars WHERE source_game=? AND region=? AND character_id=?', $key) !== null;
+    $title = Db::first('SELECT title FROM character_armory_titles WHERE source_game=? AND region=? AND character_id=?', $key)['title'] ?? null;
   } catch (PDOException $e) {
     if ($e->getCode() === '42P01') return null;
     throw $e;
   }
-  return $s ? ['profile' => $p, 'snapshot' => $s] : null;
+  return ['profile' => $p, 'snapshot' => $s, 'gear' => $gear, 'professions' => $professions,
+    'hasProfessions' => $hasProfessions, 'title' => $title];
 }
 
 function retail_armory_loadout(array $specs): array {
@@ -327,18 +339,15 @@ function armory_character_model(string $source, string $id): ?array {
   $icons = (array)item_cache('item-icons', $source) + (array)item_cache('item-icons', $edition['branch'] ?: 'retail');
 
   $gear = [];
-  foreach ($j($s['equipment_json'])['equipped_items'] ?? [] as $it) {
-    $itemId = (int)($it['item']['id'] ?? 0);
-    $lines = [];
-    if (!empty($it['armor']['display']['display_string'])) $lines[] = $it['armor']['display']['display_string'];
-    foreach ($it['stats'] ?? [] as $st) if (!empty($st['display']['display_string'])) $lines[] = $st['display']['display_string'];
-    foreach ($it['spells'] ?? [] as $sp) if (!empty($sp['description'])) $lines[] = $sp['description'];
+  foreach ($rows['gear'] as $it) {
+    $itemId = (int)$it['item_id'];
     $icon = $icons[$itemId] ?? $icons[(string)$itemId] ?? null;
-    $gear[] = ['slot' => $it['slot']['name'] ?? '', 'id' => $itemId, 'name' => $it['name'] ?? "Item $itemId",
-      'quality' => $quality[$it['quality']['type'] ?? ''] ?? 1, 'ilvl' => isset($it['level']['value']) ? (int)$it['level']['value'] : null,
-      'type' => trim(($it['inventory_type']['name'] ?? '') . (!empty($it['item_subclass']['name']) ? ' · ' . $it['item_subclass']['name'] : '')),
-      'lines' => $lines, 'iconUrl' => $icon ? '/assets/images/wow/icons/large/' . $icon . '.jpg' : null,
-      'enchants' => array_values(array_filter(array_map(fn($e) => $e['display_string'] ?? null, $it['enchantments'] ?? []))),
+    $gear[] = ['slot' => $it['slot_name'] ?? '', 'id' => $itemId, 'name' => $it['name'] ?? "Item $itemId",
+      'quality' => $quality[$it['quality'] ?? ''] ?? 1, 'ilvl' => $it['ilvl'] !== null ? (int)$it['ilvl'] : null,
+      'type' => trim(($it['inventory_type'] ?? '') . (!empty($it['subclass']) ? ' · ' . $it['subclass'] : '')),
+      'lines' => array_values(array_filter(json_decode($it['lines'] ?? '[]', true) ?: [], fn($l) => !empty($l))),
+      'iconUrl' => $icon ? '/assets/images/wow/icons/large/' . $icon . '.jpg' : null,
+      'enchants' => array_values(array_filter(json_decode($it['enchants'] ?? '[]', true) ?: [])),
       'url' => armory_item_path($source, $itemId)];
   }
 
@@ -396,12 +405,9 @@ function armory_character_model(string $source, string $id): ?array {
   $mainTree = $trees ? array_reduce($trees, fn($a, $b) => $a === null || $b['points'] > $a['points'] ? $b : $a) : null;
 
   $profs = [];
-  $prof = $j($s['professions_json']);
-  foreach (['primaries' => 'Primary', 'secondaries' => 'Secondary'] as $key => $kind) foreach ($prof[$key] ?? [] as $pr) {
-    $tier = $pr['tiers'][0] ?? [];
-    $profs[] = ['name' => $pr['profession']['name'] ?? ($tier['tier']['name'] ?? ''), 'kind' => $kind,
-      'skill' => (int)($tier['skill_points'] ?? 0), 'max' => (int)($tier['max_skill_points'] ?? 0), 'recipes' => count($tier['known_recipes'] ?? [])];
-  }
+  foreach ($rows['professions'] as $pr)
+    $profs[] = ['name' => $pr['profession'] ?? ($pr['tier'] ?? ''), 'kind' => $pr['kind'] === 'primary' ? 'Primary' : 'Secondary',
+      'skill' => (int)($pr['skill'] ?? 0), 'max' => (int)($pr['max_skill'] ?? 0), 'recipes' => (int)$pr['recipes']];
   $rawPvp = $j($s['pvp_summary_json']);
   $pvp = ['rank' => (int)($rawPvp['pvp_rank'] ?? 0), 'hks' => (int)($rawPvp['honorable_kills'] ?? 0), 'maps' => []];
   foreach ($rawPvp['pvp_map_statistics'] ?? [] as $m) $pvp['maps'][] = ['name' => $m['world_map']['name'] ?? '',
@@ -423,7 +429,6 @@ function armory_character_model(string $source, string $id): ?array {
   usort($reps, fn($a, $b) => $b['raw'] <=> $a['raw']);
   $media = [];
   foreach ($j($s['character_media_json'])['assets'] ?? [] as $a) $media[$a['key']] = $a['value'];
-  $profile = $j($s['profile_json']);
 
   return ['source' => $source, 'edition' => $edition['label'], 'id' => $id, 'region' => $p['region'], 'realm' => $p['realm_name'],
     'slug' => $p['name_slug'], 'name' => $p['name'], 'first' => $p['name'], 'level' => (int)$p['level'], 'race' => $p['race_name'],
@@ -431,10 +436,10 @@ function armory_character_model(string $source, string $id): ?array {
     'guild' => $p['guild_name'], 'guildUrl' => null, 'ruleset' => $p['realm_name'], 'ilvl' => $p['equipped_item_level'] !== null ? (int)$p['equipped_item_level'] : null,
     'achievementPoints' => (int)($p['achievement_points'] ?? 0), 'achievements' => (int)(($a = $j($s['achievements_json']))['total_quantity'] ?? count($a['achievements'] ?? [])),
     'lastLogin' => $p['last_login_at'] ? strtotime($p['last_login_at']) : null, 'fetched' => strtotime($s['snapshot_at']),
-    'title' => $profile['active_title']['display_string'] ?? null, 'render' => $media['main-raw'] ?? null, 'avatar' => $media['avatar'] ?? null,
+    'title' => $rows['title'], 'render' => $media['main-raw'] ?? null, 'avatar' => $media['avatar'] ?? null,
     'gear' => $gear, 'trees' => $trees, 'build' => implode(' / ', array_column($trees, 'points')),
     'mainTree' => $mainTree['name'] ?? null, 'activeSpec' => $activeSpec,
-    'professions' => $profs, 'professionsAvailable' => $s['professions_json'] !== null, 'pvp' => $pvp, 'stats' => $stats, 'reputations' => $reps, 'mounts' => [], 'titles' => [], 'pets' => [],
+    'professions' => $profs, 'professionsAvailable' => $rows['hasProfessions'], 'pvp' => $pvp, 'stats' => $stats, 'reputations' => $reps, 'mounts' => [], 'titles' => [], 'pets' => [],
     'raiderioDiscovery' => $raiderio];
 }
 
