@@ -52,7 +52,7 @@ function realm_match_slug(string $name): string {
 
 /** Short public label and realm type for Forever's collector names. */
 function forever_realm_display(string $name): array {
-  if (!preg_match('/^CAMWOW\s+(US|EU|KR)(\d*)\s+(?:Realm|서버)\s+(\d+)\s+(RP PvP|PvP|PvE|RP)$/iu', $name, $m))
+  if (!preg_match('/^CAMWOW\s+(US|EU|KR|AU)(\d*)\s+(?:Realm|서버)\s+(\d+)\s+(RP PvP|PvP|PvE|RP)$/iu', $name, $m))
     return ['displayName' => $name, 'realmType' => 'Other', 'cluster' => ''];
   $types = ['rp pvp' => 'RP-PvP', 'pvp' => 'PvP', 'pve' => 'PvE', 'rp' => 'RP'];
   return ['displayName' => 'Realm ' . $m[3], 'realmType' => $types[strtolower($m[4])],
@@ -72,6 +72,8 @@ function forever_realm_groups(array $realms): array {
   foreach ($realms as $realm) {
     $meta = forever_realm_display($realm['name']);
     $region = $realm['region'];
+    // Oceanic collector realms are stored under the US region but form their own groups ("AU PvE").
+    if (preg_match('/^CAMWOW\s+AU\d*\s/i', $realm['name'])) $region = 'au';
     if (!$region && preg_match('/^CAMWOW\s+(US|EU|KR)\d*\s/i', $realm['name'], $m)) $region = strtolower($m[1]);
     $type = $meta['realmType'];
     $key = ($region ?? 'unknown') . ':' . $type;
@@ -98,7 +100,7 @@ function forever_realm_groups(array $realms): array {
   }
   unset($group);
   $list = array_values($groups);
-  $regions = ['us' => 0, 'eu' => 1, 'kr' => 2]; $types = ['PvE' => 0, 'PvP' => 1, 'RP' => 2, 'RP-PvP' => 3];
+  $regions = ['us' => 0, 'au' => 1, 'eu' => 2, 'kr' => 3]; $types = ['PvE' => 0, 'PvP' => 1, 'RP' => 2, 'RP-PvP' => 3];
   usort($list, fn($a, $b) => (($regions[$a['region'] ?? ''] ?? 9) <=> ($regions[$b['region'] ?? ''] ?? 9))
     ?: (($types[$a['realmType']] ?? 9) <=> ($types[$b['realmType']] ?? 9)));
   return $list;

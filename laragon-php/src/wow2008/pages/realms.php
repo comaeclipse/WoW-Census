@@ -128,7 +128,7 @@ const ALLIANCE_RACES = <?= js($allianceRaces) ?>;
 const REALMS = <?= js($data) ?>;
 const GROUP_FOREVER = <?= $groupForever ? 'true' : 'false' ?>;
 const ONLY = <?= js($only) ?>;
-const REGION_ORDER = {US: 0, EU: 1};
+const REGION_ORDER = {US: 0, AU: 1, EU: 2, KR: 3};
 const TYPE_ORDER = {'PvE': 0, 'PvP': 1, 'RP': 2, 'RP-PvP': 3};
 
 const shortLabel = r => GROUP_FOREVER ? r.displayName : r.name + (r.pvp ? ' (PVP)' : '');

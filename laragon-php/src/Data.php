@@ -661,7 +661,7 @@ function forever_talent_identity(array $r): ?string {
   if ($rawName !== '' && $surname !== '' && js_lower($rawName) === js_lower($name . '-' . $surname))
     $name .= ' ' . $surname;
   $region = js_lower((string)($r['region'] ?? ''));
-  if ($region === '' && preg_match('/^CAMWOW\s+(US|EU|KR|TW)/i', (string)($r['realm'] ?? ''), $m)) $region = js_lower($m[1]);
+  if ($region === '' && preg_match('/^CAMWOW\s+(US|EU|KR|TW|AU)/i', (string)($r['realm'] ?? ''), $m)) $region = js_lower($m[1]) === 'au' ? 'us' : js_lower($m[1]);
   if ($region === '' && preg_match('/^realm:(us|eu|kr|tw):/i', (string)($r['game'] ?? ''), $m)) $region = js_lower($m[1]);
   return $region !== '' ? $region . '|' . js_lower($name) : null;
 }

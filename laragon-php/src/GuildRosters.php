@@ -29,6 +29,8 @@ function guild_scope(string $source, string $game): string {
   if ($source !== 'forever') return $game;
   ['name' => $realm, 'fac' => $faction] = split_realm(str_starts_with($game, 'realm:') ? substr($game, 6) : $game);
   $group = forever_realm_group($realm);
+  // Oceanic guilds keep their per-realm scope so their ids (and URLs) stay as they were.
+  if ($group && str_starts_with($group['key'], 'au:')) $group = null;
   return $group ? "forever:{$group['key']}:$faction" : $game;
 }
 
@@ -175,8 +177,8 @@ function guild_member_character_urls(string $source, array $g): array {
   if ($g['officialRoster'] ?? false) return array_values(array_filter(array_column($g['members'], 6)));
   $names = array_column($g['members'], 0);
   if ($source === 'forever') {
-    if (!preg_match('/CAMWOW\s+(US|EU|KR)/i', (string)$g['game'], $match)) return [];
-    $region = strtolower($match[1]);
+    if (!preg_match('/CAMWOW\s+(US|EU|KR|AU)/i', (string)$g['game'], $match)) return [];
+    $region = strtolower($match[1]) === 'au' ? 'us' : strtolower($match[1]);
     return array_map(fn($id) => forever_character_path($id), forever_character_ids($region, $names));
   }
   $region = preg_match('/^(us|eu|kr|tw):/i', (string)$g['realm'], $match) ? strtolower($match[1]) : null;
