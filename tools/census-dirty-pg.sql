@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS census_dirty (
   character_key text NOT NULL
 );
 ALTER TABLE census_dirty OWNER TO wowcensus;
+-- Older duplicates are dropped every 10 minutes by laragon-php/wowcensus-census-dirty-compact.
+CREATE INDEX IF NOT EXISTS census_dirty_key ON census_dirty (game, source_game, character_key, id);
 ALTER SEQUENCE census_dirty_id_seq OWNER TO wowcensus;
 
 CREATE OR REPLACE FUNCTION census_dirty_new() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER

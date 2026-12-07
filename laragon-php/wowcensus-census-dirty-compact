@@ -1,0 +1,14 @@
+#!/bin/bash
+# Drops older duplicate rows from census_dirty (a newer row for the same character stays, so the
+# character is still marked). Runs only while no census build holds or could read the table:
+# under the data-refresh lock, and never while build-census-cache.php is running.
+# Live: /usr/local/bin/wowcensus-census-dirty-compact, cron /etc/cron.d/wowcensus-census-dirty-compact
+#   */10 * * * * root /usr/local/bin/wowcensus-census-dirty-compact
+# Needs index census_dirty_key ON census_dirty (game, source_game, character_key, id) (tools/census-dirty-pg.sql).
+exec 9>/run/wowcensus-data-refresh.lock
+flock -n 9 || exit 0
+pgrep -f '^(/usr/bin/)?php[0-9.]* .*build-census-cache\.php' >/dev/null && exit 0
+out=$(sudo -u postgres psql -d marketlens -v ON_ERROR_STOP=1 -Atc "SET lock_timeout='30s'; SET statement_timeout='20min';
+DELETE FROM marketlens_import.census_dirty d WHERE EXISTS (SELECT 1 FROM marketlens_import.census_dirty n
+  WHERE n.game = d.game AND n.source_game = d.source_game AND n.character_key = d.character_key AND n.id > d.id);" 2>&1)
+echo "$(date -u +%FT%TZ) census_dirty compact: $out" >> /var/log/wowcensus-census-dirty-compact.log
