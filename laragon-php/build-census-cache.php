@@ -373,17 +373,29 @@ $proc = proc_open([PHP_BINARY, '-d', 'memory_limit=' . ini_get('memory_limit'), 
   [STDIN, STDOUT, STDERR], $pipes, null, $env);
 if (!is_resource($proc) || proc_close($proc) !== 0) fwrite(STDERR, "warning: build-guild-views.php failed; the guilds page builds live\n");
 
-// Item pages' wearers per edition (census_item_wearers), from the same published tables.
-$proc = proc_open([PHP_BINARY, '-d', 'memory_limit=' . ini_get('memory_limit'), __DIR__ . '/build-item-wearers.php'],
-  [STDIN, STDOUT, STDERR], $pipes, null, $env);
-if (!is_resource($proc) || proc_close($proc) !== 0) fwrite(STDERR, "warning: build-item-wearers.php failed; item pages build their wearers live\n");
+// The slower extras below keep their last build between runs, so they run after every full build
+// and otherwise at most once every CENSUS_EXTRAS_HOURS (default 6; 0 = every pass): with hourly
+// passes for Armory changes they would keep the box busy ~35 minutes of every hour.
+$extrasHours = (float)(getenv('CENSUS_EXTRAS_HOURS') === false ? 6 : getenv('CENSUS_EXTRAS_HOURS'));
+$extrasStamp = getenv('CENSUS_EXTRAS_STAMP') ?: '/var/lib/wowcensus/census-extras';
+$extrasDue = !$incremental || $extrasHours <= 0 || !is_file($extrasStamp) || time() - filemtime($extrasStamp) >= $extrasHours * 3600;
+if (!$extrasDue) {
+  printf("item wearers, Forever race profiles and talents/gear: built %.1f h ago, next after %g h\n", (time() - filemtime($extrasStamp)) / 3600, $extrasHours);
+} else {
+  // Item pages' wearers per edition (census_item_wearers), from the same published tables.
+  $proc = proc_open([PHP_BINARY, '-d', 'memory_limit=' . ini_get('memory_limit'), __DIR__ . '/build-item-wearers.php'],
+    [STDIN, STDOUT, STDERR], $pipes, null, $env);
+  if (!is_resource($proc) || proc_close($proc) !== 0) fwrite(STDERR, "warning: build-item-wearers.php failed; item pages build their wearers live\n");
 
-// Forever race pages from every inspected and Armory build (forever_race_profile_*).
-$proc = proc_open([PHP_BINARY, '-d', 'memory_limit=' . ini_get('memory_limit'), __DIR__ . '/build-forever-race-profiles.php'],
-  [STDIN, STDOUT, STDERR], $pipes, null, $env);
-if (!is_resource($proc) || proc_close($proc) !== 0) fwrite(STDERR, "warning: build-forever-race-profiles.php failed; Forever race pages keep their last build\n");
+  // Forever race pages from every inspected and Armory build (forever_race_profile_*).
+  $proc = proc_open([PHP_BINARY, '-d', 'memory_limit=' . ini_get('memory_limit'), __DIR__ . '/build-forever-race-profiles.php'],
+    [STDIN, STDOUT, STDERR], $pipes, null, $env);
+  if (!is_resource($proc) || proc_close($proc) !== 0) fwrite(STDERR, "warning: build-forever-race-profiles.php failed; Forever race pages keep their last build\n");
 
-// The Forever talents and gear pages, packed (forever_talent_page_*, forever_gear_page_*).
-$proc = proc_open([PHP_BINARY, '-d', 'memory_limit=' . ini_get('memory_limit'), __DIR__ . '/build-forever-talent-gear.php'],
-  [STDIN, STDOUT, STDERR], $pipes, null, $env);
-if (!is_resource($proc) || proc_close($proc) !== 0) fwrite(STDERR, "warning: build-forever-talent-gear.php failed; Forever talents and gear pages keep their last build\n");
+  // The Forever talents and gear pages, packed (forever_talent_page_*, forever_gear_page_*).
+  $proc = proc_open([PHP_BINARY, '-d', 'memory_limit=' . ini_get('memory_limit'), __DIR__ . '/build-forever-talent-gear.php'],
+    [STDIN, STDOUT, STDERR], $pipes, null, $env);
+  if (!is_resource($proc) || proc_close($proc) !== 0) fwrite(STDERR, "warning: build-forever-talent-gear.php failed; Forever talents and gear pages keep their last build\n");
+
+  if (!@touch($extrasStamp)) fwrite(STDERR, "warning: cannot write $extrasStamp; these extras run on every pass\n");
+}
