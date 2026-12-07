@@ -470,7 +470,7 @@ def character_region(cur, edition, char, realm, cache):
     return cache[key]
 
 
-FOREVER_REALM = re.compile(r"^CAMWOW\s+(US|EU|KR|TW)\d*\s+(?:Realm|서버)\s+\d+\s+(RP PvP|PvP|PvE|RP)$", re.I)
+FOREVER_REALM = re.compile(r"^CAMWOW\s+(US|EU|KR|TW|AU)\d*\s+(?:Realm|서버)\s+\d+\s+(RP PvP|PvP|PvE|RP)$", re.I)
 
 
 def forever_character_realm(cur, char, faction, cache, ruleset=None):
@@ -562,6 +562,78 @@ def source_servers(cur, sha, cache):
     return cache[key]
 
 
+def blank_bucket_names(path, region, faction):
+    """Lowercase names of the characters a save's blank-realm census buckets ("us:forever:-Horde") saw."""
+    js = ("const {readSavedVariables}=require(process.argv[1]);"
+          "const v=readSavedVariables(process.argv[2]);const out={};"
+          "for(const [k,b] of Object.entries(v.realms||{})){if(!/^[a-z]+:forever:-/.test(k))continue;"
+          "out[k]=Object.values((b&&b.population&&b.population.characters)||{}).map(c=>c&&c.name).filter(Boolean);}"
+          "process.stdout.write(JSON.stringify(out));")
+    out = subprocess.run(["node", "-e", js, str(REPO / "tools" / "savedvariables.js"), str(path)],
+                         capture_output=True, check=True, timeout=600)
+    names = set()
+    for key, found in json.loads(out.stdout).items():
+        bucket_region, _, bucket_faction = key.partition(":forever:-")
+        if bucket_region == region and (faction not in ("Alliance", "Horde") or bucket_faction == faction):
+            names.update(n.lower() for n in found)
+    return names
+
+
+SAVE_RULESET_MIN_VOTES = 20
+SAVE_RULESET_MIN_SHARE = 0.75
+
+
+def save_ruleset(cur, sha, region, faction, cache):
+    """Last resort for a Forever client that never reports its realm (GetRealmName is blank and the
+    census knows no realm for its server ID): the ruleset most of the characters its census saw
+    belong to, as a ruleset-only realm ("RP"), which the site already shows as a market ("US RP").
+    Characters are counted on their known realms; Oceanic realms count as their own region, so an
+    Oceanic majority names nothing. Needs SAVE_RULESET_MIN_VOTES named characters and one ruleset
+    holding SAVE_RULESET_MIN_SHARE of them."""
+    key = ("save-ruleset", sha, region, faction)
+    if key in cache:
+        return cache[key]
+    cache[key] = None
+    cur.execute("SELECT path FROM marketlens_import.addon_ledger_sources WHERE sha256=%s", (sha,))
+    found = cur.fetchone()
+    if not found or not Path(found[0]).exists():
+        return None
+    try:
+        names = blank_bucket_names(found[0], region, faction)
+    except (subprocess.CalledProcessError, ValueError):
+        return None
+    if not names:
+        return None
+    cur.execute("""SELECT realm, count(*) FROM marketlens_import.characters
+        WHERE source_game='forever' AND lower(name) = ANY(%s) GROUP BY 1""", (sorted(names),))
+    votes = defaultdict(int)
+    for realm, n in cur.fetchall():
+        m = FOREVER_REALM.match(realm or "")
+        if m:
+            votes[(m.group(1).lower(), FOREVER_RULESETS[m.group(2).lower()])] += n
+    total = sum(votes.values())
+    if total < SAVE_RULESET_MIN_VOTES:
+        return None
+    (vote_region, ruleset), n = max(votes.items(), key=lambda kv: kv[1])
+    if vote_region == region and n >= SAVE_RULESET_MIN_SHARE * total:
+        cache[key] = ruleset
+    return cache[key]
+
+
+def character_save_ruleset(cur, region, char, faction, cache):
+    """save_ruleset() for a save too small to decide (a session upload): the ruleset every other
+    deciding save holding this character's blank-realm add-on rows names, if they all agree."""
+    key = ("character-save-ruleset", region, char, faction)
+    if key not in cache:
+        cur.execute("""SELECT DISTINCT source_sha256 FROM marketlens_import.addon_ledger_events
+            WHERE edition='forever' AND region=%s AND character=%s AND faction IS NOT DISTINCT FROM %s
+              AND coalesce(realm,'')='' AND section LIKE 'WoWCensus:%%' AND source_sha256 IS NOT NULL""",
+                    (region, char, faction))
+        found = {save_ruleset(cur, sha, region, faction, cache) for (sha,) in cur.fetchall()} - {None}
+        cache[key] = found.pop() if len(found) == 1 else None
+    return cache[key]
+
+
 def fill_forever_realms(cur, groups, cache):
     """Name the realm of stored Forever rows recorded with a blank one or with only a ruleset (TSM
     files Forever under "Normal", "PvP", "Roleplay PvP"; some Journalator rows say "PvE"), and the
@@ -589,6 +661,15 @@ def fill_forever_realms(cur, groups, cache):
         if not realm and place:
             realm = place[0]
         side = faction if faction in ("Alliance", "Horde") else (place[1] if place else None)
+        if not realm and not ruleset and section.startswith("WoWCensus:") and sha:
+            realm = (save_ruleset(cur, sha, region, faction, cache)
+                     or character_save_ruleset(cur, region, char, faction, cache))
+            if realm:
+                cur.execute("""UPDATE marketlens_import.addon_ledger_events SET realm=%s WHERE event_key=%s""", (realm, key))
+                for name in (None, "", recorded, realm):
+                    groups.add(("forever", region, name, char))
+                filled += 1
+            continue
         if not realm or region_for(cur, "forever", realm, cache) != region:
             continue
         if realm == recorded and side == faction:
