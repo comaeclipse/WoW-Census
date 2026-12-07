@@ -193,7 +193,8 @@ function census_rollup(string $sql, string $sourceGame, callable $live): array {
 function census_characters_live_sql(string $sourceGame): string {
   $cg = canonical_game_sql('c0.game');
   $partition = $sourceGame === 'mop-classic' ? 'c0.character_key' : "$cg, c0.character_key";
-  return "(SELECT c0.*, $cg cgame, ROW_NUMBER() OVER (PARTITION BY $partition ORDER BY c0.last_seen DESC) rn
+  // c0.game breaks last_seen ties, so build-census-cache.php's incremental pass ranks exactly as a full build.
+  return "(SELECT c0.*, $cg cgame, ROW_NUMBER() OVER (PARTITION BY $partition ORDER BY c0.last_seen DESC, c0.game COLLATE \"C\") rn
      FROM characters c0 WHERE c0.source_game = '" . str_replace("'", "''", $sourceGame) . "')";
 }
 const INSPECT_WINDOW_DAYS = 14;
@@ -486,12 +487,17 @@ function seen_sightings_live_sql(): string {
      UNION SELECT $cg, c.character_key, c.last_seen / 86400 FROM characters c JOIN datasets d ON d.game = c.game WHERE d.source_game = ?";
 }
 
-/** Census-sweep sightings of one edition, ranked per character (one ? = the edition). */
+/**
+ * Census-sweep sightings of one edition, ranked per character (one ? = the edition), with the
+ * character key (k) the census build's incremental pass replaces them by. Game and sweep break
+ * observed_at ties, so an incremental pass ranks exactly as a full build.
+ */
 function census_sightings_live_sql(string $sourceGame): string {
   $og = canonical_game_sql('o.game');
   $partition = $sourceGame === 'mop-classic' ? 'o.character_key' : "$og, o.character_key";
   return "SELECT $og game, o.race race, o.class_file cf, o.observed_at t,
-         ROW_NUMBER() OVER (PARTITION BY $partition ORDER BY o.observed_at DESC) rn
+         ROW_NUMBER() OVER (PARTITION BY $partition ORDER BY o.observed_at DESC, o.game COLLATE \"C\", o.sweep_id COLLATE \"C\") rn,
+         o.character_key k
        FROM character_location_observations o
        JOIN population_sweeps s
          ON s.game = o.game AND s.source_game = o.source_game AND s.sweep_id = o.sweep_id
