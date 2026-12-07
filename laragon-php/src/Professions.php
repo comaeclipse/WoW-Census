@@ -737,7 +737,7 @@ function auction_sale_market(string $source, array $sale): array {
     'rp pvp' => 'RP PvP', 'roleplay pvp' => 'RP PvP', 'rppvp' => 'RP PvP'][strtolower(trim($realm))] ?? null;
   if ($source === PROFESSION_SOURCE && !$group && $ruleset && in_array(strtolower((string)$sale['region']), ['us', 'eu', 'kr'], true))
     $group = forever_realm_group('CAMWOW ' . strtoupper($sale['region']) . '1 Realm 1 ' . $ruleset);
-  $label = $group['label'] ?? trim(strtoupper((string)$sale['region']) . ' ' . $realm);
+  $label = $group['label'] ?? trim(strtoupper((string)$sale['region']) . ' ' . ($realm === '' ? '(realm unknown)' : $realm));
   if ($faction !== 'Neutral') $label .= ' · ' . $faction;
   return [$label, $faction];
 }

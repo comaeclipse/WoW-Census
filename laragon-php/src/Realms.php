@@ -61,8 +61,8 @@ function forever_realm_display(string $name): array {
 
 /** A Forever realm key's region/type group, as the realms page names it ("us:PvE", "US PvE"); null for other names. */
 function forever_realm_group(string $realm): ?array {
-  if (!preg_match('/CAMWOW\s+(US|EU|KR)\d*\s+(?:Realm|서버)\s+\d+\s+(RP PvP|PvP|PvE|RP)(?:-(?:Alliance|Horde))?$/iu', $realm, $m)) return null;
-  $type = forever_realm_display('CAMWOW ' . $m[1] . '1 Realm 1 ' . $m[2])['realmType'];
+  if (!preg_match('/CAMWOW\s+(US|EU|KR|AU)\d*\s+(?:Realm|서버)\s+\d+\s+(RP PvP|PvP|PvE|RP)(?:-(?:Alliance|Horde))?$/iu', $realm, $m)) return null;
+  $type = forever_realm_display('CAMWOW US1 Realm 1 ' . $m[2])['realmType'];
   return ['key' => strtolower($m[1]) . ':' . $type, 'label' => strtoupper($m[1]) . ' ' . $type];
 }
 
