@@ -15,6 +15,9 @@
 # after a code release; safe to run by hand.
 #   ROLLOUT_PAUSE_SECONDS (1)  pause between pages
 #   ROLLOUT_MAX_LOAD (1.5)     wait while the load average is above this
+#   ROLLOUT_MAX_SECONDS (0)    stop (exit 2) once this long has passed; 0 = no limit.
+#                              wowcensus-data-refresh passes 1800 so a busy box never holds the
+#                              data-refresh lock (and the next census build) for hours
 #   ROLLOUT_SOURCES="a b"      only these editions' pages plus the home page (wowcensus-data-refresh
 #                              passes the editions whose data changed); empty = every page
 #   ROLLOUT_MAIN=1             only the main pages (every skin and Accept variant of them)
@@ -32,6 +35,7 @@ CACHE=/var/cache/nginx/wowcensus
 HOST=wowcensus.io
 PAUSE=${ROLLOUT_PAUSE_SECONDS:-1}
 MAX_LOAD=${ROLLOUT_MAX_LOAD:-1.5}
+MAX_SECONDS=${ROLLOUT_MAX_SECONDS:-0}
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 log() { echo "$(date -u +%FT%TZ) $*"; }
 
@@ -117,8 +121,11 @@ purge() {
 n=0; ok=0; failed=0; streak=0; started=$(date +%s)
 while IFS='|' read -r uri skin accept; do
   n=$((n+1))
+  if [ "$MAX_SECONDS" -gt 0 ] && [ $(( $(date +%s) - started )) -ge "$MAX_SECONDS" ]; then
+    purge; log "stopping: ${MAX_SECONDS}s budget used ($ok ok, $failed failed of $total)"; exit 2
+  fi
   waited=0
-  while awk -v m="$MAX_LOAD" '{exit !($1>m)}' /proc/loadavg && [ $waited -lt 600 ]; do sleep 10; waited=$((waited+10)); done
+  while awk -v m="$MAX_LOAD" '{exit !($1>m)}' /proc/loadavg && [ $waited -lt 600 ]         && { [ "$MAX_SECONDS" -eq 0 ] || [ $(( $(date +%s) - started )) -lt "$MAX_SECONDS" ]; }; do sleep 10; waited=$((waited+10)); done
   hdr=(); [ "$accept" = md ] && hdr=(-H 'Accept: text/markdown')
   cookie=(); [ "$skin" != wow2008 ] && cookie=(-H "Cookie: wowcensus_skin=$skin")
   r=$(curl -sk -o /dev/null -m 300 -H "Host: $HOST" -H 'X-WoWCensus-Refresh: 1' "${hdr[@]}" "${cookie[@]}" \

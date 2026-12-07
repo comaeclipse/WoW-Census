@@ -253,14 +253,17 @@ if ($verify) {
   // snapshot, edition by edition, then roll everything back.
   if (!$incremental) { echo "verify: no incremental pass ran ($why)
 "; $pdo->rollBack(); exit(1); }
-  $pdo->exec("SET LOCAL work_mem = '64MB'");
   $bad = 0;
   $diff = function (string $label, string $a, string $b) use ($pdo, &$bad): void {
     $t = microtime(true);
-    [$n, $m] = array_map('intval', $pdo->query("SELECT (SELECT count(*) FROM ($a EXCEPT ALL $b) x), (SELECT count(*) FROM ($b EXCEPT ALL $a) y)")->fetch(PDO::FETCH_NUM));
-    printf("verify %-28s %8d only incremental %8d only full %6.1fs
-", $label, $n, $m, microtime(true) - $t);
-    $bad += $n + $m;
+    // Row count plus the sum of a 64-bit hash of every row: compares the two multisets in one
+    // streaming pass each, with no sort or hash table (EXCEPT ALL spilled ~16 GB on Retail).
+    $fp = fn (string $q): array => $pdo->query("SELECT count(*), coalesce(sum(hashtextextended(x::text, 0)::numeric), 0) FROM ($q) x")->fetch(PDO::FETCH_NUM);
+    [$n, $hn] = $fp($a); [$m, $hm] = $fp($b);
+    $same = (int) $n === (int) $m && (string) $hn === (string) $hm;
+    printf("verify %-28s %10d incremental %10d full %s %6.1fs
+", $label, $n, $m, $same ? 'same' : 'DIFFERENT', microtime(true) - $t);
+    if (!$same) $bad += max(1, abs((int) $n - (int) $m));
   };
   foreach ($sources as $s) {
     $diff("characters $s", "SELECT * FROM census_characters WHERE source_game = {$quote($s)}", 'SELECT * FROM ' . census_characters_live_sql($s) . ' x');
