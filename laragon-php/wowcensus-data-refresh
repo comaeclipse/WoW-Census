@@ -27,6 +27,7 @@ STATE=/var/lib/wowcensus/data-version
 CODE_STATE=/var/lib/wowcensus/code-rollout
 FAILED=/var/lib/wowcensus/data-refresh.failed
 INTERVAL=${PUBLISH_INTERVAL_MINUTES:-15}
+DIRTY_INTERVAL=${DIRTY_PUBLISH_INTERVAL_MINUTES:-60}
 RETRY=${FAILED_RETRY_MINUTES:-30}
 SITE=/srv/wowcensus/current
 mkdir -p "$(dirname "$STATE")"
@@ -37,12 +38,20 @@ log() { echo "$(date -u +%FT%TZ) $*"; }
 V=$(q "select max(imported_at_utc) from marketlens_import.local_imports")
 valid "$V" || { echo "unexpected data version: '$V'" >&2; exit 1; }
 CUR=$(cat "$STATE" 2>/dev/null || true)
-if [ -n "${RELEASE:-}" ] && [ "$V" = "$CUR" ] && [ "$(cat "$CODE_STATE" 2>/dev/null || true)" = "$RELEASE" ]; then
+# A published version is '<newest import>' or, for a pass without a new upload, '<newest import>+<time>'.
+CUR_BASE=${CUR%%+*}
+# Characters changed by anything but an upload (Armory reconciles, refreshes) wait in census_dirty.
+DIRTY=$(q "select exists (select 1 from marketlens_import.census_dirty)" 2>/dev/null || echo f)
+if [ -n "${RELEASE:-}" ] && [ "$V" = "$CUR_BASE" ] && [ "$(cat "$CODE_STATE" 2>/dev/null || true)" = "$RELEASE" ]; then
   log "release $RELEASE: already rolled out by an earlier pass; nothing to do"
   exit 0
 fi
 if [ "${FORCE:-0}" != 1 ]; then
-  [ "$V" = "$CUR" ] && exit 0
+  if [ "$V" = "$CUR_BASE" ]; then
+    # No new upload: publish the other writers' changes at most once per DIRTY_INTERVAL.
+    [ "$DIRTY" = t ] || exit 0
+    [ -f "$STATE" ] && [ -n "$(find "$STATE" -mmin -"$DIRTY_INTERVAL")" ] && exit 0
+  fi
   # Space publishes out: uploads arriving in a burst go live together.
   [ -f "$STATE" ] && [ -n "$(find "$STATE" -mmin -"$INTERVAL")" ] && exit 0
   # After a failure, wait before trying again instead of retrying every 5 minutes.
@@ -52,8 +61,12 @@ fi
 fail() { log "$*" >&2; touch "$FAILED"; exit 1; }
 
 P=$(q "select version from marketlens_import.census_cache_meta limit 1" 2>/dev/null || true)
-if [ "$P" != "$V" ]; then
-  log "new data $V (census tables are for '${P:-none}'): rebuilding census tables"
+# Editions with changed characters, read before the build consumes census_dirty ('*' = every edition).
+DIRTY_SOURCES=
+[ "$DIRTY" = t ] && DIRTY_SOURCES=$(q "select string_agg(distinct source_game, ' ') from marketlens_import.census_dirty")
+if [ "${P%%+*}" != "$V" ] || [ "$DIRTY" = t ]; then
+  if [ "${P%%+*}" != "$V" ]; then log "new data $V (census tables are for '${P:-none}'): updating census tables"
+  else log "characters changed outside uploads (${DIRTY_SOURCES:-?}): updating census tables"; fi
   started=$(date +%s)
   ( cd "$SITE" && ML_DB_HOST=127.0.0.1 ML_DB_PORT=5432 ML_DB_NAME=marketlens ML_DB_USER=wowcensus \
       ML_DB_SCHEMA=marketlens_import ML_DB_PASSWORD="$(cat /etc/wowcensus/pg-password)" \
@@ -64,12 +77,14 @@ if [ "$P" != "$V" ]; then
 fi
 valid "$P" || fail "unexpected census version: '$P'"
 
-# Which editions changed since the last publish. Everything when there is no previous
-# publish, for code releases, or for a forced pass without new data.
+# Which editions changed since the last publish: uploads since then plus census_dirty. Everything
+# when there is no previous publish, for code releases, for a forced pass without new data, or
+# when census_dirty asked for a full build.
 SOURCES=
-if [ "${REFRESH_FULL:-0}" != 1 ] && valid "$CUR" && [ "$CUR" != "$P" ]; then
-  SOURCES=$(q "select coalesce(string_agg(distinct source_game, ' '), '-')
-               from marketlens_import.local_imports where imported_at_utc > '$CUR'")
+if [ "${REFRESH_FULL:-0}" != 1 ] && valid "$CUR" && [ "$CUR" != "$P" ] && [ "${DIRTY_SOURCES#*\*}" = "$DIRTY_SOURCES" ]; then
+  SOURCES=$(q "select coalesce(string_agg(distinct s, ' '), '-') from (
+                 select source_game s from marketlens_import.local_imports where imported_at_utc > '$CUR_BASE'
+                 union select unnest(string_to_array('$DIRTY_SOURCES', ' '))) x where s <> ''")
 fi
 RELEASE_NOW=$(readlink -f "$SITE")
 

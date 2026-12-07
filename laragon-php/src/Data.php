@@ -107,7 +107,7 @@ function census_cache_fresh(): bool {
   if (getenv('ML_NO_CENSUS_CACHE') === '1') return $fresh = false;
   if (getenv('ML_CENSUS_PUBLISHED') === '1') return $fresh = Db::publishedVersion() !== null;
   try {
-    $row = Db::uncached("SELECT (SELECT version FROM census_cache_meta) = (SELECT max(imported_at_utc) FROM local_imports) fresh")[0] ?? [];
+    $row = Db::uncached("SELECT (SELECT split_part(version, '+', 1) FROM census_cache_meta) = (SELECT max(imported_at_utc) FROM local_imports) fresh")[0] ?? [];
     return $fresh = !empty($row['fresh']);
   } catch (Throwable $e) {
     return $fresh = false;  // No tables yet.

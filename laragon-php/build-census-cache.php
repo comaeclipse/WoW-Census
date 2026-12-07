@@ -62,6 +62,10 @@ $pdo->exec("SELECT pg_advisory_xact_lock(hashtext('marketlens-census-cache'))");
 $version = $pdo->query('SELECT max(imported_at_utc) FROM local_imports')->fetchColumn();
 if ($importLock) $pdo->query("SELECT pg_advisory_unlock(hashtext('marketlens-import'))");
 if ($version === false || $version === null) { fwrite(STDERR, "No imports recorded\n"); exit(2); }
+// A pass with no new upload (only Armory reconciles and other writers changed characters) gets a
+// version of its own, '<newest import>+<time>', so caches keyed on the version turn over.
+$previous = $pdo->query("SELECT CASE WHEN to_regclass('census_cache_meta') IS NOT NULL THEN (SELECT version FROM census_cache_meta LIMIT 1) END")->fetchColumn();
+if (is_string($previous) && explode('+', $previous)[0] === $version) $version .= '+' . gmdate('Y-m-d\TH:i:s\Z');
 
 $quote = fn(string $s): string => "'" . str_replace("'", "''", $s) . "'";
 $sources = array_keys(GAMES);
@@ -89,8 +93,12 @@ $step = function (string $label, string $sql) use ($pdo): int {
 // the tables it updates, and every change since they were built in census_dirty.
 $aliases = collection_aliases();
 $fingerprint = md5(json_encode([CENSUS_BUILD_SCHEMA, $sources, $aliases], JSON_THROW_ON_ERROR));
-$pdo->exec('CREATE TABLE IF NOT EXISTS census_cache_meta (version text NOT NULL, built_at timestamptz NOT NULL)');
-$pdo->exec('ALTER TABLE census_cache_meta ADD COLUMN IF NOT EXISTS fingerprint text');
+// DDL only when something is missing: even ADD COLUMN IF NOT EXISTS takes an ACCESS EXCLUSIVE lock,
+// held until this transaction commits, and every page reads census_cache_meta.
+if (!$tableExists('census_cache_meta'))
+  $pdo->exec('CREATE TABLE census_cache_meta (version text NOT NULL, built_at timestamptz NOT NULL, fingerprint text)');
+elseif (!in_array('fingerprint', $columns('census_cache_meta'), true))
+  $pdo->exec('ALTER TABLE census_cache_meta ADD COLUMN fingerprint text');
 $tracking = $tableExists('census_dirty');
 $why = null;
 if (getenv('CENSUS_FULL') === '1') $why = 'CENSUS_FULL=1';
