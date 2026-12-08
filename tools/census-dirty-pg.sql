@@ -32,7 +32,9 @@ CREATE TABLE IF NOT EXISTS census_dirty (
   character_key text NOT NULL
 );
 ALTER TABLE census_dirty OWNER TO wowcensus;
--- Older duplicates are dropped every 10 minutes by laragon-php/wowcensus-census-dirty-compact.
+-- Older duplicates are dropped every 10 minutes by laragon-php/wowcensus-census-dirty-compact, which also
+-- rewrites the table once its dead tuples (each build's DELETE) pass 256 MB. Vacuum it as soon as dead rows pile up.
+ALTER TABLE census_dirty SET (autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 200000);
 CREATE INDEX IF NOT EXISTS census_dirty_key ON census_dirty (game, source_game, character_key, id);
 ALTER SEQUENCE census_dirty_id_seq OWNER TO wowcensus;
 
@@ -89,13 +91,53 @@ BEGIN
   RETURN NULL;
 END $$;
 
+-- Only sweeps whose row really changed: every import re-upserts each sweep its saves have ever
+-- recorded, one statement per sweep, and marking every observation of each unchanged sweep wrote
+-- ~158M census_dirty rows in one import and filled the disk (2026-12-08).
 CREATE OR REPLACE FUNCTION census_dirty_sweep_both() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = marketlens_import AS $$
 BEGIN
   INSERT INTO census_dirty (game, source_game, character_key)
   SELECT DISTINCT o.game, o.source_game, o.character_key
-  FROM (SELECT game, source_game, sweep_id FROM new_rows UNION SELECT game, source_game, sweep_id FROM old_rows) s
+  FROM (SELECT DISTINCT game, source_game, sweep_id FROM (
+          (SELECT * FROM new_rows EXCEPT SELECT * FROM old_rows)
+          UNION ALL (SELECT * FROM old_rows EXCEPT SELECT * FROM new_rows)) c) s
   JOIN character_location_observations o USING (game, source_game, sweep_id);
+  RETURN NULL;
+END $$;
+
+-- A query's filter decides only its own observations (same query_index). Marking the whole sweep for
+-- every query row was quadratic: imports add a sweep's queries one statement at a time (~1,900 for a
+-- large sweep), which wrote millions of census_dirty rows a minute (2026-12-08).
+CREATE OR REPLACE FUNCTION census_dirty_query_new() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = marketlens_import AS $$
+BEGIN
+  INSERT INTO census_dirty (game, source_game, character_key)
+  SELECT DISTINCT o.game, o.source_game, o.character_key
+  FROM (SELECT DISTINCT game, source_game, sweep_id, query_index FROM new_rows) q
+  JOIN character_location_observations o USING (game, source_game, sweep_id, query_index);
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE FUNCTION census_dirty_query_old() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = marketlens_import AS $$
+BEGIN
+  INSERT INTO census_dirty (game, source_game, character_key)
+  SELECT DISTINCT o.game, o.source_game, o.character_key
+  FROM (SELECT DISTINCT game, source_game, sweep_id, query_index FROM old_rows) q
+  JOIN character_location_observations o USING (game, source_game, sweep_id, query_index);
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE FUNCTION census_dirty_query_both() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = marketlens_import AS $$
+BEGIN
+  INSERT INTO census_dirty (game, source_game, character_key)
+  SELECT DISTINCT o.game, o.source_game, o.character_key
+  FROM (SELECT DISTINCT game, source_game, sweep_id, query_index FROM (
+          (SELECT * FROM new_rows EXCEPT SELECT * FROM old_rows)
+          UNION ALL (SELECT * FROM old_rows EXCEPT SELECT * FROM new_rows)) c) q
+  JOIN character_location_observations o USING (game, source_game, sweep_id, query_index);
   RETURN NULL;
 END $$;
 
@@ -104,7 +146,8 @@ DECLARE t text; kind text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['characters', 'character_location_observations', 'character_observations',
                            'population_sweeps', 'population_sweep_queries'] LOOP
-    kind := CASE WHEN t LIKE 'population_sweep%' THEN 'census_dirty_sweep_' ELSE 'census_dirty_' END;
+    kind := CASE WHEN t = 'population_sweeps' THEN 'census_dirty_sweep_'
+                 WHEN t = 'population_sweep_queries' THEN 'census_dirty_query_' ELSE 'census_dirty_' END;
     -- CREATE OR REPLACE TRIGGER takes SHARE ROW EXCLUSIVE (waits for writers, never blocks page reads); DROP TRIGGER would take ACCESS EXCLUSIVE.
     EXECUTE format('CREATE OR REPLACE TRIGGER census_dirty_ins AFTER INSERT ON %I REFERENCING NEW TABLE AS new_rows
       FOR EACH STATEMENT EXECUTE FUNCTION %Inew()', t, kind);
@@ -121,6 +164,9 @@ ALTER FUNCTION census_dirty_new() OWNER TO wowcensus;
 ALTER FUNCTION census_dirty_old() OWNER TO wowcensus;
 ALTER FUNCTION census_dirty_both() OWNER TO wowcensus;
 ALTER FUNCTION census_dirty_all() OWNER TO wowcensus;
+ALTER FUNCTION census_dirty_query_new() OWNER TO wowcensus;
+ALTER FUNCTION census_dirty_query_old() OWNER TO wowcensus;
+ALTER FUNCTION census_dirty_query_both() OWNER TO wowcensus;
 ALTER FUNCTION census_dirty_sweep_new() OWNER TO wowcensus;
 ALTER FUNCTION census_dirty_sweep_old() OWNER TO wowcensus;
 ALTER FUNCTION census_dirty_sweep_both() OWNER TO wowcensus;

@@ -1,14 +1,41 @@
 #!/bin/bash
-# Drops older duplicate rows from census_dirty (a newer row for the same character stays, so the
-# character is still marked). Runs only while no census build holds or could read the table:
+# Keeps census_dirty small. Runs only while no census build holds or could read the table:
 # under the data-refresh lock, and never while build-census-cache.php is running.
 # Live: /usr/local/bin/wowcensus-census-dirty-compact, cron /etc/cron.d/wowcensus-census-dirty-compact
 #   */10 * * * * root /usr/local/bin/wowcensus-census-dirty-compact
 # Needs index census_dirty_key ON census_dirty (game, source_game, character_key, id) (tools/census-dirty-pg.sql).
+#
+# 1. Drops older duplicate rows (a newer row for the same character stays, so the character is still marked).
+# 2. Every build ends with DELETE FROM census_dirty, which leaves the whole table as dead tuples; DELETE and
+#    VACUUM never give that space back, and on 2026-12-07 and 2026-12-08 it filled the disk (12-14 GB, 0 live
+#    rows). When the table is over REWRITE_BYTES it is rewritten: under ACCESS EXCLUSIVE (no trigger can insert
+#    meanwhile) the live rows are copied aside, the table is truncated (new, empty file) and the rows go back
+#    with their ids, so no mark is lost.
+REWRITE_BYTES=${REWRITE_BYTES:-268435456}
 exec 9>/run/wowcensus-data-refresh.lock
 flock -n 9 || exit 0
 pgrep -f '^(/usr/bin/)?php[0-9.]* .*build-census-cache\.php' >/dev/null && exit 0
-out=$(sudo -u postgres psql -d marketlens -v ON_ERROR_STOP=1 -Atc "SET lock_timeout='30s'; SET statement_timeout='20min';
+out=$(sudo -u postgres psql -d marketlens -v ON_ERROR_STOP=1 -At <<SQL 2>&1
+SET lock_timeout='30s'; SET statement_timeout='20min';
 DELETE FROM marketlens_import.census_dirty d WHERE EXISTS (SELECT 1 FROM marketlens_import.census_dirty n
-  WHERE n.game = d.game AND n.source_game = d.source_game AND n.character_key = d.character_key AND n.id > d.id);" 2>&1)
-echo "$(date -u +%FT%TZ) census_dirty compact: $out" >> /var/log/wowcensus-census-dirty-compact.log
+  WHERE n.game = d.game AND n.source_game = d.source_game AND n.character_key = d.character_key AND n.id > d.id);
+SELECT 'size ' || pg_size_pretty(pg_total_relation_size('marketlens_import.census_dirty'));
+SET lock_timeout='10s';
+BEGIN;
+DO \$\$
+DECLARE kept bigint;
+BEGIN
+  IF pg_total_relation_size('marketlens_import.census_dirty') > ${REWRITE_BYTES} THEN
+    LOCK TABLE marketlens_import.census_dirty IN ACCESS EXCLUSIVE MODE;
+    CREATE TEMP TABLE census_dirty_keep ON COMMIT DROP AS SELECT * FROM marketlens_import.census_dirty;
+    TRUNCATE marketlens_import.census_dirty;
+    INSERT INTO marketlens_import.census_dirty SELECT * FROM census_dirty_keep;
+    GET DIAGNOSTICS kept = ROW_COUNT;
+    RAISE NOTICE 'rewritten, kept % rows', kept;
+  END IF;
+END \$\$;
+COMMIT;
+SELECT 'after ' || pg_size_pretty(pg_total_relation_size('marketlens_import.census_dirty'));
+SQL
+)
+echo "$(date -u +%FT%TZ) census_dirty compact: $(echo $out)" >> /var/log/wowcensus-census-dirty-compact.log
