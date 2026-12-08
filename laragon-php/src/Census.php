@@ -3,6 +3,7 @@
 
 declare(strict_types=1);
 
+// No edition uses it since 2026-12-08: every census counts all characters (CENSUS_ALL_OBSERVED).
 const CENSUS_WINDOW_DAYS = 14;
 
 const CLASS_META = [
@@ -216,7 +217,7 @@ function role_split_html(array $split): string {
   $tiles = ''; $stack = ''; $label = [];
   foreach ($roles as [$role, $key, $name]) {
     $pct = js_fixed($counts[$role] / $total * 100, 0);
-    $tiles .= '<div class="roletile ' . $key . '" title="' . js_locale($counts[$role]) . ' of ' . js_locale($total) . ' inspected characters' . $note . '">' .
+    $tiles .= '<div class="roletile ' . $key . '" title="' . js_locale($counts[$role]) . ' of ' . js_locale($total) . ' ' . ($split['label'] ?? 'inspected characters') . $note . '">' .
       '<i class="roleicon ' . $key . '" aria-hidden="true"></i><div><b>' . $pct . '%</b><span>' . $name . '</span></div></div>';
     $stack .= '<i class="' . $key . '" style="flex:' . $counts[$role] . '"></i>';
     $label[] = $pct . '% ' . strtolower($name);

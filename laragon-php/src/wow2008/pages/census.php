@@ -67,6 +67,17 @@ namespace Wow2008;
     <?php component_end() ?>
 
     <!-- Talents -->
+<?php if ($database ?? null): ?>
+    <?php component_start('section', ['title' => 'Talent Builds', 'sub' => 'Latest Armory fetch: ' . \utc_timestamp($database['fetchedT'])]) ?>
+        <div class="stats">
+          <?= component('stat', ['label' => 'Characters in database', 'value' => fmt($database['characters']), 'order' => 'value-first']) ?>
+          <?= component('stat', ['label' => 'With a known spec', 'value' => fmt($database['withSpec']), 'order' => 'value-first']) ?>
+          <?= component('stat', ['label' => 'With talents chosen', 'value' => fmt($database['withSelectedTalents']), 'order' => 'value-first']) ?>
+          <?= component('stat', ['label' => 'Players inspected', 'value' => fmt($coverage['inspected']), 'order' => 'value-first']) ?>
+        </div>
+        <p class="note">Specs, talents and the role split come from every character's Blizzard Armory profile in the database. In-game inspections are counted separately (latest: <?= e($inspectedAt) ?>).</p>
+    <?php component_end() ?>
+<?php else: ?>
     <?php component_start('section', ['title' => 'Inspected Talent Builds', 'sub' => 'Latest inspection: ' . $inspectedAt]) ?>
         <div class="stats">
           <?= component('stat', ['label' => 'Players inspected', 'value' => fmt($coverage['inspected']), 'order' => 'value-first']) ?>
@@ -76,9 +87,10 @@ namespace Wow2008;
         </div>
         <p class="note">Inspections come from players who happened to be nearby, so they cover a different sample than the census and don't measure specialization shares for the whole population.</p>
     <?php component_end() ?>
+<?php endif; ?>
 
     <div class="archived" style="margin-bottom:10px"><a class="btn-parch" href="<?= e(url('realms')) ?>">Open the Realm Viewer »</a> <a class="btn-parch" href="<?= e(url('combos')) ?>">Every Race &amp; Class »</a></div>
-    <div class="source">Counts describe characters seen in in-game /who samples, not unique players. Latest census observation: <?= e($observedAt) ?></div>
+    <div class="source">Counts describe characters seen in in-game /who samples or in Blizzard Armory profiles, each character once, not unique players. Latest census observation: <?= e($observedAt) ?></div>
   </main>
 
 <?php start_section('scripts') ?>

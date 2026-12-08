@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Hourly: Armory characters the census lacks become census characters (tools/armory-census-add-pg.sql,
+# 400k profiles a run so census builds stay incremental), then Armory specs and talents are recounted
+# (tools/armory-spec-counts-pg.sql). The next data refresh publishes and re-renders the pages.
+set -euo pipefail
+nice -n 19 ionice -c 3 runuser -u postgres -- psql -XqAt -v ON_ERROR_STOP=1 marketlens   -c "SET statement_timeout='30min'; SELECT * FROM marketlens_import.armory_census_add(400000);"
+nice -n 19 ionice -c 3 runuser -u postgres -- psql -XqAt -v ON_ERROR_STOP=1 marketlens \
+  -c "SET statement_timeout='20min'; SELECT marketlens_import.refresh_armory_spec_counts();" >/dev/null
+# Guild directories' active-member counts (tools/guild-roster-active-pg.sql); the cutoff is GUILD_ACTIVITY_START in GuildMembership.php.
+nice -n 19 ionice -c 3 runuser -u postgres -- psql -XqAt -v ON_ERROR_STOP=1 marketlens \
+  -c "SET statement_timeout='20min'; SELECT marketlens_import.refresh_guild_roster_active_counts('2026-09-23T05:00:00Z');" >/dev/null

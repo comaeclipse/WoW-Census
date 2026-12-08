@@ -45,7 +45,9 @@ function collection_aliases(): array {
     labelled AS (
       SELECT DISTINCT source_game, split_part(game, ':', 2) region, split_part(game, ':', 3) flavor,
         regexp_replace(regexp_replace(game, '^realm:[a-z]{2}:[^:]+:', ''), '-(Alliance|Horde|Neutral)$', '') realm
-      FROM datasets WHERE game ~ '^realm:(us|eu|kr|tw|cn):[^:]+:'),
+      FROM datasets d WHERE game ~ '^realm:(us|eu|kr|tw|cn):[^:]+:'
+        -- Buckets of Armory-only characters (tools/armory-census-add-pg.sql) never resolve an old bucket's region.
+        AND NOT EXISTS (SELECT 1 FROM armory_census_games a WHERE a.game = d.game)),
     flavors AS (SELECT source_game, MIN(flavor) flavor FROM labelled GROUP BY source_game HAVING COUNT(DISTINCT flavor) = 1),
     rows AS (SELECT o.game, o.source_game, o.realm, c.collection_region region
       FROM old o JOIN characters_with_region c ON c.game = o.game),
@@ -130,8 +132,14 @@ function census_latest_sql(): string {
   return '(SELECT ' . canonical_game_sql('game') . ' game, MAX(last_seen) latest FROM characters GROUP BY 1)';
 }
 
-/** Editions whose census counts every character ever seen, not only the last CENSUS_WINDOW_DAYS. */
-const CENSUS_ALL_OBSERVED = ['classic-beta', 'forever'];
+/**
+ * Editions whose census counts every character ever seen (/who and Armory), not only the last CENSUS_WINDOW_DAYS:
+ * every edition since 2026-12-08 (before, only the Forever ones).
+ */
+const CENSUS_ALL_OBSERVED = ['forever', 'classic-progression', 'classic', 'retail', 'classic-beta', 'mop-classic', 'sod', 'hardcore'];
+
+/** Count only census-sweep sightings for collections that have sweeps (before 2026-12-08); off: every character counts. */
+const CENSUS_SWEEPS_ONLY = false;
 
 /**
  * load_census()'s four aggregates over an edition's characters, for every edition
@@ -302,7 +310,11 @@ function load_census(string $sourceGame): array {
   // The census-sweep sightings, ranked per character (both queries below).
   $cached = census_cache_fresh();
   $sightings = "SELECT game, race, cf, t, rn FROM census_sightings WHERE source_game = ?";
-  $censusRows = $allObserved ? [] : Db::all(
+  // Every edition counts all its characters (census_combos/census_race_windows): /who sightings and Armory
+  // profiles (tools/armory-census-add-pg.sql) alike. Counting only census-sweep sightings for collections with
+  // sweeps (CENSUS_SWEEPS_ONLY) left the Armory characters of those collections out of every census page.
+  $sweepsOnly = CENSUS_SWEEPS_ONLY && !$allObserved;
+  $censusRows = !$sweepsOnly ? [] : Db::all(
     "WITH obs AS (" . ($cached ? $sightings : "
        SELECT $og game, o.race race, o.class_file cf, o.observed_at t,
          ROW_NUMBER() OVER (PARTITION BY $partition ORDER BY o.observed_at DESC) rn
@@ -335,7 +347,7 @@ function load_census(string $sourceGame): array {
      ORDER BY c.cgame COLLATE \"C\", c.race COLLATE \"C\" NULLS FIRST, c.class_file COLLATE \"C\" NULLS FIRST",
     $allObserved ? [$sourceGame] : [$sourceGame, $censusWindow])), fn($r) => !isset($censused[$r['game']])));
   $rows = array_merge($censusRows, $sightingRows);
-  $raceCensusRows = $allObserved ? [] : Db::all(
+  $raceCensusRows = !$sweepsOnly ? [] : Db::all(
     "WITH obs AS (" . ($cached ? $sightings : "
        SELECT $og game, o.race, o.observed_at t,
          ROW_NUMBER() OVER (PARTITION BY $partition ORDER BY o.observed_at DESC) rn

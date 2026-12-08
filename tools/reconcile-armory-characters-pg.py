@@ -20,7 +20,7 @@ than every census sighting of that character, the Armory is the newest source an
 
 A lower Armory level means the name now belongs to a new character; those characters are skipped.
 Race, class and faction are left alone: the census is composition by sighting. Characters the census has never
-seen are not added. After the first full pass a run is incremental (profiles fetched since the last run;
+seen are added afterwards by armory_census_add() (tools/armory-census-add-pg.sql). After the first full pass a run is incremental (profiles fetched since the last run;
 armory_reconcile_state); --full checks everyone. One transaction; --dry-run reports and rolls back.
 Afterwards the census cache needs rebuilding.
 """
@@ -159,6 +159,13 @@ def reconcile(conn, dry_run: bool = False, full: bool = False, sources: tuple[st
     newer = {s: n for s, n, _ in rows}; skipped = {s: k for s, _, k in rows}
     per = {s: {"profiles": profiles.get(s, 0), "armoryNewer": newer.get(s, 0), "skippedNewCharacter": skipped.get(s, 0), **applied.get(s, {"rows": 0, "guilds": 0, "levels": 0}),
                "blizzardSightings": seen.get(s, 0)} for s in sources if profiles.get(s)}
+    # Armory characters the census has never seen become census characters (tools/armory-census-add-pg.sql).
+    cur.execute("SELECT to_regproc('marketlens_import.armory_census_add')")
+    if cur.fetchone()[0] is not None:
+        cur.execute("SELECT * FROM armory_census_add(400000)")
+        for s, _checked, n in cur.fetchall():
+            if s in per:
+                per[s]["armoryAdded"] = n
     stats = {"mode": mode, "sources": per, "seconds": round(time.time() - started, 1)}
     if not dry_run:
         for s in sources:

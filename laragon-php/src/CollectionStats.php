@@ -23,7 +23,7 @@ function cs_h(mixed $value): string { return htmlspecialchars((string)$value, EN
 function cs_realm_name(string $game, string $edition = ''): string {
   $name = preg_replace('/^realm:(?:(?:eu|us|kr|tw|cn):[^:]+:)?/', '', $game);
   $name = preg_replace('/-(?:Alliance|Horde)$/', '', $name);
-  if ($edition === 'forever' && preg_match('/^CAMWOW\s+(?:US|EU|KR|AU)\d*\s+(?:Realm|서버)\s+\d+\s+(RP PvP|PvP|PvE|RP)$/iu', $name, $m)) {
+  if ($edition === 'forever' && preg_match('/^CAMWOW\s+(?:US|EU|KR|TW|AU)\d*\s+(?:Realm|서버)\s+\d+\s+(RP PvP|PvP|PvE|RP)$/iu', $name, $m)) {
     return strcasecmp($m[1], 'RP PvP') === 0 ? 'RP-PvP' : (strcasecmp($m[1], 'PvE') === 0 ? 'PvE' : (strcasecmp($m[1], 'PvP') === 0 ? 'PvP' : 'RP'));
   }
   return in_array($edition, ['forever', 'classic-beta'], true)

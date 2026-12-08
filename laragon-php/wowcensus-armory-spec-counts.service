@@ -1,0 +1,9 @@
+[Unit]
+Description=Recount Armory specs and talents for the census pages
+After=postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/wowcensus-armory-spec-counts
+TimeoutStartSec=25min

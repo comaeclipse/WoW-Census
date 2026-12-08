@@ -188,6 +188,21 @@ function guild_apply_membership(string $source, array $guild): array {
   return $guild;
 }
 
+/**
+ * Active members of every stored Blizzard roster of an edition, counted hourly by tools/guild-roster-active-pg.sql
+ * (checking Retail's ~7M members per render took minutes). Null when they were not counted for this cutoff.
+ */
+function guild_roster_active_counts(string $source): ?array {
+  try {
+    $meta = Db::first('SELECT cutoff FROM guild_roster_active_meta WHERE source_game=?', [$source]);
+    if (!$meta || strtotime($meta['cutoff']) !== strtotime(GUILD_ACTIVITY_START)) return null;
+    return Db::uncached('SELECT region, realm_key, name_key, faction, fetched_at, members FROM guild_roster_active_counts WHERE source_game=?', [$source]);
+  } catch (PDOException $e) {
+    if ($e->getCode() !== '42P01') throw $e;
+    return null;
+  }
+}
+
 /** Count active roster members in bulk for the directory. */
 function guild_directory_membership(string $source, array $guilds): array {
   $byId = [];
@@ -227,6 +242,17 @@ function guild_directory_membership(string $source, array $guilds): array {
       $key = implode("\t", [$row['region'], guild_realm_key($row['realm_slug']), mb_strtolower($row['guild_name']), $row['faction']]);
       if (!isset($byIdentity[$key]) || strtotime($row['fetched_at']) > strtotime($byIdentity[$key]['fetched_at'])) $byIdentity[$key] = $row;
     }
+  }
+  $precounted = guild_roster_active_counts($source);
+  if ($precounted !== null) {
+    foreach ($precounted as $row) {
+      $key = implode("\t", [$row['region'], $row['realm_key'], $row['name_key'], $row['faction']]);
+      if (!isset($wanted[$key])) continue;
+      if (isset($byIdentity[$key]) && strtotime($row['fetched_at']) <= strtotime($byIdentity[$key]['fetched_at'])) continue;
+      $row['members'] = (int)$row['members'];
+      $byIdentity[$key] = $row;
+    }
+    $wanted = [];
   }
   try {
     foreach (array_chunk(array_values($wanted), 64) as $chunk) {

@@ -380,7 +380,8 @@ function framed_page(?string $source, string $html, ?string $page, string $art =
 }
 
 function census_page(string $source, string $html): string {
-  // The Realm Viewer's characters, summed over every realm, so the totals here match the realms list.
+  // The Realm Viewer's characters (/who sightings and Armory profiles), summed over every realm,
+  // so the totals here match the realms list.
   $byFaction = [];
   foreach (\realm_explorer_data($source)['realms'] as $realm)
     foreach ($realm['factions'] as $fac => $f) {
@@ -417,11 +418,11 @@ function census_page(string $source, string $html): string {
     $total = array_sum($split['counts']);
     $data['roles'] = [['Tank', round(100 * $split['counts']['TANK'] / $total), '#4a7ac8'],
       ['Healer', round(100 * $split['counts']['HEALER'] / $total), '#3aa020'], ['Damage', round(100 * $split['counts']['DAMAGER'] / $total), '#b02a1a']];
-    $data['roleNote'] = \js_locale($total) . ' inspected characters' . ($split['feral'] ? ' · ' . \js_locale($split['feral']) . ' Feral druids not counted' : '');
+    $data['roleNote'] = \js_locale($total) . ' ' . ($split['label'] ?? 'inspected characters') . ($split['feral'] ? ' · ' . \js_locale($split['feral']) . ' Feral druids not counted' : '');
   }
   $census = \load_census($source);
   return page('census', [
-    'data' => $data, 'coverage' => $summary['coverage'], 'inspectedAt' => \inspect_time($summary['lastT']),
+    'data' => $data, 'coverage' => $summary['coverage'], 'database' => $summary['database'] ?? null, 'inspectedAt' => \inspect_time($summary['lastT']),
     'stamp' => 'Page generated: ' . \utc_timestamp(\generated_at()), 'observedAt' => \utc_timestamp($census['lastT']),
     'subtitle' => edition_subtitle($source) . ' · POPULATION SURVEY', 'seen' => \seen_activity($source),
   ], $html, 'census');

@@ -368,7 +368,9 @@ function build_guilds_geography(string $source, string $page, ?array $only): arr
         $views[] = ['realm' => $r['key'], 'faction' => $f['key'], 'snapshot' => [
           'guilds' => $guilds,
           'guildedCharacters' => array_sum(array_map(fn($g) => $g['members'], $guilds)),
-          'surveyedCharacters' => array_sum(array_map(fn($u) => $u['characters'] ?: 0, $from)),
+          // Every character ever seen, like the guild member counts (the units' 'characters' only count the
+          // census window, which made "in a guild" read over 100%).
+          'surveyedCharacters' => array_sum(array_map(fn($u) => array_sum($u['raceWindows']['all'] ?? []) ?: ($u['characters'] ?: 0), $from)),
           'realms' => $realms,
           'lastT' => $census['lastT'] ?: 0,
         ]];
@@ -441,9 +443,35 @@ function published_page_model(string $key, callable $build): array {
 function inspect_summary(string $source): array {
   return published_page_model('inspect-summary:' . $source, function () use ($source) {
     $inspects = load_inspects($source);
+    $database = $source === 'retail' ? retail_database_specs() : null;
     return ['lastT' => $inspects['lastT'], 'windowDays' => $inspects['windowDays'], 'truncated' => $inspects['truncated'],
-      'coverage' => $inspects['coverage'], 'roleSplit' => role_split($inspects)];
+      'coverage' => $inspects['coverage'], 'roleSplit' => $database['roleSplit'] ?? role_split($inspects), 'database' => $database];
   });
+}
+
+/** Role of every Retail specialization id that is not a damage spec. */
+const RETAIL_SPEC_ROLES = [
+  250 => 'TANK', 581 => 'TANK', 104 => 'TANK', 268 => 'TANK', 66 => 'TANK', 73 => 'TANK',
+  105 => 'HEALER', 1468 => 'HEALER', 270 => 'HEALER', 65 => 'HEALER', 256 => 'HEALER', 257 => 'HEALER', 264 => 'HEALER',
+];
+
+/**
+ * Specs and talents of every Retail character in the database: each Armory profile's active spec and newest
+ * talent loadout, counted hourly by tools/armory-spec-counts-pg.sql. Null before that has run.
+ */
+function retail_database_specs(): ?array {
+  try {
+    $meta = Db::first("SELECT characters, with_spec, with_talents, fetched_at FROM armory_spec_meta WHERE source_game='retail'");
+    $specs = Db::all("SELECT spec_id, characters FROM armory_spec_counts WHERE source_game='retail'");
+  } catch (RuntimeException $e) {
+    return null;
+  }
+  if (!$meta || !$specs) return null;
+  $counts = ['TANK' => 0, 'HEALER' => 0, 'DAMAGER' => 0];
+  foreach ($specs as $s) $counts[RETAIL_SPEC_ROLES[$s['spec_id']] ?? 'DAMAGER'] += $s['characters'];
+  return ['roleSplit' => ['counts' => $counts, 'feral' => 0, 'label' => 'characters with a known spec'],
+    'characters' => (int)$meta['characters'], 'withSpec' => (int)$meta['with_spec'], 'withSelectedTalents' => (int)$meta['with_talents'],
+    'fetchedT' => strtotime((string)$meta['fetched_at']) ?: 0];
 }
 
 // Forever reads the talents and gear pages from build-forever-talent-gear.php's tables once they exist.
