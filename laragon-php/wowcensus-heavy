@@ -1,0 +1,49 @@
+#!/bin/sh
+# Runs one heavy job under the site's shared rules:
+#   --min-free GIB  skip the run (exit 0) when the PostgreSQL volume has less free space
+#   --lock SECONDS  wait up to SECONDS for /run/wowcensus-data-refresh.lock, the lock the census
+#                   rebuild, rollout and compaction hold, so two database-heavy jobs never run at
+#                   once; skip the run (exit 0) when it is still held
+# Usage: wowcensus-heavy NAME [--min-free GIB] [--lock SECONDS] -- COMMAND [ARGS...]
+set -eu
+NAME=$1; shift
+MIN_FREE=0; LOCK_WAIT=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --min-free) MIN_FREE=$2; shift 2 ;;
+    --lock) LOCK_WAIT=$2; shift 2 ;;
+    --) shift; break ;;
+    *) echo "wowcensus-heavy: unknown option $1" >&2; exit 2 ;;
+  esac
+done
+LOG=/var/log/wowcensus-heavy.log
+log() { echo "$(date -u +%FT%TZ) $NAME: $*" | tee -a "$LOG" 2>/dev/null || true; }
+free_gib() { df --output=avail -B1G /var/lib/postgresql | tail -1 | tr -d ' '; }
+
+check_free() {
+  F=$(free_gib)
+  if [ "$F" -lt "$MIN_FREE" ]; then
+    log "skipped: ${F} GiB free, needs ${MIN_FREE} GiB"
+    exit 0
+  fi
+}
+check_free
+
+if [ -n "$LOCK_WAIT" ]; then
+  exec 9>>/run/wowcensus-data-refresh.lock
+  if ! flock -w "$LOCK_WAIT" 9; then
+    log "skipped: shared lock still held after ${LOCK_WAIT}s"
+    exit 0
+  fi
+  # Free space may have changed while waiting for the lock.
+  check_free
+fi
+
+START=$(date +%s)
+log "start (${F} GiB free)"
+set +e
+"$@"
+RC=$?
+set -e
+log "exit $RC after $(( $(date +%s) - START ))s, $(free_gib) GiB free"
+exit $RC

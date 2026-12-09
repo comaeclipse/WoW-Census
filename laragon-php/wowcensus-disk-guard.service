@@ -1,0 +1,6 @@
+[Unit]
+Description=Cancel the largest temp-file query before the PostgreSQL disk fills
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/wowcensus-disk-guard

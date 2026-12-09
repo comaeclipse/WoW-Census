@@ -390,6 +390,38 @@ def write_key_region_function(db):
       collection_game text, observed_at bigint) RETURNS text LANGUAGE sql IMMUTABLE AS $fn$ {body} $fn$""")
 
 
+def apply_region_provenance(conn, db):
+    """Re-applies collection-region-provenance.sql only when the file changed, in a short transaction
+    of its own. CREATE OR REPLACE VIEW holds an exclusive lock on each *_with_region view until
+    commit; inside the import's transaction that blocked every page reading those views for the
+    whole import. The file resets collection_key_region() to a placeholder, so the function is
+    regenerated before the commit."""
+    sql = (REPO / "tools" / "collection-region-provenance.sql").read_text(encoding="utf-8")
+    digest = hashlib.sha256(sql.encode("utf-8")).hexdigest()
+    cur = conn.cursor()
+    cur.execute("""CREATE TABLE IF NOT EXISTS marketlens_import.collection_region_provenance_applied (
+      id boolean PRIMARY KEY DEFAULT true CHECK (id), sha256 text NOT NULL,
+      applied_at timestamptz NOT NULL DEFAULT now())""")
+    cur.execute("SELECT sha256 FROM marketlens_import.collection_region_provenance_applied")
+    row = cur.fetchone()
+    conn.commit()
+    if row and row[0] == digest:
+        return False
+    cur.execute("SET LOCAL lock_timeout = '30s'")
+    try:
+        cur.execute(sql)
+    except psycopg2.errors.LockNotAvailable:
+        conn.rollback()
+        print("collection-region-provenance.sql changed but its views are busy; re-applied on a later import", flush=True)
+        return False
+    write_key_region_function(db)
+    cur.execute("""INSERT INTO marketlens_import.collection_region_provenance_applied (id, sha256) VALUES (true, %s)
+      ON CONFLICT (id) DO UPDATE SET sha256 = excluded.sha256, applied_at = now()""", (digest,))
+    conn.commit()
+    print("collection-region-provenance.sql changed: views and region functions re-applied", flush=True)
+    return True
+
+
 def main():
     started = time.perf_counter()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -413,9 +445,9 @@ def main():
     conn.commit()
     db.execute(f'SET search_path TO "{args.schema}"')
     if args.schema == "marketlens_import":
-        # Applied every run so edits to the region rules take effect without a
-        # separate step; collection_key_region() is regenerated after the import.
-        conn.cursor().execute((REPO / "tools" / "collection-region-provenance.sql").read_text(encoding="utf-8"))
+        # Edits to the region rules take effect on the next import; collection_key_region()
+        # is regenerated again after the import.
+        apply_region_provenance(conn, db)
     db.execute("""CREATE TABLE IF NOT EXISTS census_collection_realms (
       game TEXT PRIMARY KEY, source_game TEXT NOT NULL, region TEXT NOT NULL,
       region_id INTEGER, realm_id INTEGER, realm_name TEXT NOT NULL,

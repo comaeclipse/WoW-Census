@@ -76,12 +76,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--limit", type=int, default=1000)
     parser.add_argument("--storage-path", type=Path)
+    parser.add_argument("--min-free-gib", type=int, default=12)
     parser.add_argument("--cache-only", action="store_true", help="Rebuild the pages without pulling profiles")
     args = parser.parse_args()
     if not 1 <= args.limit <= 1000:
         parser.error("--limit must be between 1 and 1000")
-    if args.storage_path and shutil.disk_usage(args.storage_path).free < 12 * 1024**3:
-        raise SystemExit("Professions refresh deferred: less than 12 GiB free")
+    if args.storage_path and shutil.disk_usage(args.storage_path).free < args.min_free_gib * 1024**3:
+        raise SystemExit(f"Professions refresh deferred: less than {args.min_free_gib} GiB free")
     pages = profession_pages()
     conn = psycopg2.connect(ARMORY["STANDARD"]["DSN"], application_name="wowcensus-daily-professions")
     with conn, conn.cursor() as cur:

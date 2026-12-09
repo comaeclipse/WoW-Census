@@ -153,13 +153,14 @@ def main():
     parser.add_argument("--publish", action="store_true", help="Rebuild and purge auction pages on this origin")
     parser.add_argument("--cache-only", action="store_true", help="Rebuild pages without fetching auctions")
     parser.add_argument("--storage-path", type=Path)
+    parser.add_argument("--min-free-gib", type=int, default=12)
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be positive")
     if args.market and (len(args.source or []) != 1 or len(args.region or []) != 1):
         parser.error("--market requires one --source and one --region")
-    if args.storage_path and shutil.disk_usage(args.storage_path).free < 12 * 1024**3:
-        raise SystemExit("Auction refresh deferred: PostgreSQL volume has less than 12 GiB free")
+    if args.storage_path and shutil.disk_usage(args.storage_path).free < args.min_free_gib * 1024**3:
+        raise SystemExit(f"Auction refresh deferred: PostgreSQL volume has less than {args.min_free_gib} GiB free")
     sources = args.source or PAGES
     publish = args.publish or args.cache_only
     conn = psycopg2.connect(args.dsn, application_name="wowcensus-daily-auctions")
