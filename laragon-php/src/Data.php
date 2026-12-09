@@ -225,7 +225,14 @@ function api_items(string $game): array {
 function api_games(): array {
   static $games = null;
   if ($games !== null) return $games;
-  $itemRows = Db::all('SELECT game, COUNT(*) c, MAX(updated_at) u FROM items GROUP BY game ORDER BY game COLLATE "C"');
+  // Each auction collection and its newest scan, by index probes (items_game_updated, tools/items-game-updated-index-pg.sql):
+  // grouping every item row here took ~2.7 s on live. Row counts are left out ('count' => null);
+  // api_item_counts() counts the few collections a page needs them for.
+  $itemRows = Db::all('WITH RECURSIVE g(game) AS (
+      SELECT MIN(game) FROM items
+      UNION ALL SELECT (SELECT MIN(i.game) FROM items i WHERE i.game > g.game) FROM g WHERE g.game IS NOT NULL)
+    SELECT g.game, NULL c, (SELECT MAX(i.updated_at) FROM items i WHERE i.game = g.game) u
+    FROM g WHERE g.game IS NOT NULL ORDER BY g.game COLLATE "C"');
   $popRows = Db::all('SELECT game, COUNT(*) c FROM pop_samples GROUP BY game ORDER BY game COLLATE "C"');
   $source = [];
   foreach (Db::all('SELECT game, source_game FROM datasets') as $r) $source[$r['game']] = $r['source_game'];
@@ -244,6 +251,16 @@ function api_games(): array {
       'label' => $realm ? realm_name($e['game']) : (GAMES[$e['game']] ?? $e['game'])];
   }
   return $games;
+}
+
+/** Item rows of each of $games (auction collections): game => count. */
+function api_item_counts(array $games): array {
+  if (!$games) return [];
+  $counts = array_fill_keys($games, 0);
+  foreach (Db::all('SELECT game, COUNT(*) c FROM items WHERE game = ANY(CAST(? AS text[])) GROUP BY game',
+      ['{' . implode(',', array_map(fn($g) => '"' . addcslashes($g, '"\\') . '"', $games)) . '}']) as $r)
+    $counts[$r['game']] = (int)$r['c'];
+  return $counts;
 }
 
 function split_realm(string $label): array {

@@ -290,8 +290,11 @@ function retail_market_view_list(): array {
     if ($g['sourceGame'] !== 'retail' || !$g['realm'] || !$g['hasItems']) continue;
     $realm = retail_auction_group_label(preg_replace('/^realm:/', '', canonical_game($g['game'])));
     if (isset($markets[$realm]) && strcmp((string)$markets[$realm]['updatedAt'], (string)$g['updatedAt']) >= 0) continue;
-    $markets[$realm] = ['realm' => $realm, 'game' => $g['game'], 'updatedAt' => $g['updatedAt'], 'count' => (int)$g['count']];
+    $markets[$realm] = ['realm' => $realm, 'game' => $g['game'], 'updatedAt' => $g['updatedAt']];
   }
+  $counts = api_item_counts(array_column($markets, 'game'));
+  foreach ($markets as &$market) $market['count'] = $counts[$market['game']] ?? 0;
+  unset($market);
   $markets = array_values($markets);
   $realms = array_values(array_unique(array_map(fn($m) => $m['realm'], $markets)));
   sort($realms, SORT_STRING);
