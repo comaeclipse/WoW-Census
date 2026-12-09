@@ -1,0 +1,8 @@
+[Unit]
+Description=Record server health every 5 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/5:15
+
+[Install]
+WantedBy=timers.target

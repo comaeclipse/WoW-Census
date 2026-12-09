@@ -1,0 +1,6 @@
+[Unit]
+Description=Record free disk and PostgreSQL load counters
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/wowcensus-health-sample
