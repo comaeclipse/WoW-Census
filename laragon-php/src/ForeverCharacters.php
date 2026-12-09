@@ -77,7 +77,60 @@ function forever_character_rows(string $id): ?array {
     foreach (array_slice($snapshots, 1) as $older)
       if ($older[$column] !== null) { $s[$column] = $older[$column]; break; }
   }
+  // Raw equipment and talents are dropped on write (tools/forever-armory-typed-pg.sql): rebuild their shapes.
+  if ($s['equipment_json'] === null) $s['equipment_json'] = forever_typed_equipment_json($p['region'], (int)$p['character_id']);
+  if ($s['specializations_json'] === null) $s['specializations_json'] = forever_typed_specializations_json($p['region'], (int)$p['character_id']);
   return ['profile' => $p, 'snapshot' => $s];
+}
+
+/** A character's newest equipment from forever_armory_gear, in the response shape forever_character_model() reads, or null. */
+function forever_typed_equipment_json(string $region, int $characterId): ?string {
+  try {
+    $rows = Db::all('SELECT g.slot_type, g.slot_name, g.item_id, g.ilvl, array_to_json(g.enchants) enchants, v.name, v.quality, v.inventory_type, v.subclass,
+        array_to_json(v.lines) lines
+      FROM forever_armory_gear g JOIN forever_armory_item_variants v USING (variant_id)
+      WHERE g.region=? AND g.character_id=? ORDER BY g.ord', [$region, $characterId]);
+  } catch (PDOException $e) {
+    if (in_array($e->getCode(), ['42P01', '42703'], true)) return null;
+    throw $e;
+  }
+  if (!$rows) return null;
+  $items = [];
+  foreach ($rows as $r) {
+    $it = ['slot' => ['type' => $r['slot_type'], 'name' => $r['slot_name']], 'item' => ['id' => (int)$r['item_id']], 'name' => $r['name'],
+      'quality' => ['type' => $r['quality']], 'inventory_type' => ['name' => $r['inventory_type']],
+      'stats' => array_map(fn($l) => ['display' => ['display_string' => $l]], forever_json($r['lines'])),
+      'enchantments' => array_map(fn($e) => ['display_string' => $e], forever_json($r['enchants']))];
+    if ($r['subclass'] !== null) $it['item_subclass'] = ['name' => $r['subclass']];
+    if ($r['ilvl'] !== null) $it['level'] = ['value' => (int)$r['ilvl']];
+    $items[] = $it;
+  }
+  return json_encode(['equipped_items' => $items]);
+}
+
+/** A character's newest talents from forever_armory_talents, in the specializations response shape, or null. */
+function forever_typed_specializations_json(string $region, int $characterId): ?string {
+  try {
+    $rows = Db::all('SELECT group_index, specialization_index, is_active, specialization_name, spent_points, talent_json
+      FROM forever_armory_talents WHERE region=? AND character_id=?
+        AND snapshot_at=(SELECT max(snapshot_at) FROM forever_armory_talents WHERE region=? AND character_id=?)
+      ORDER BY group_index, specialization_index, talent_index', [$region, $characterId, $region, $characterId]);
+  } catch (PDOException $e) {
+    if (in_array($e->getCode(), ['42P01', '42703'], true)) return null;
+    throw $e;
+  }
+  if (!$rows) return null;
+  $groups = [];
+  foreach ($rows as $r) {
+    $g = (int)$r['group_index']; $sp = (int)$r['specialization_index'];
+    $groups[$g]['is_active'] = $r['is_active'] === true || $r['is_active'] === 't';
+    $groups[$g]['specializations'][$sp] ??= ['specialization_name' => $r['specialization_name'],
+      'spent_points' => $r['spent_points'] === null ? null : (int)$r['spent_points'], 'talents' => []];
+    if ($talent = forever_json($r['talent_json'])) $groups[$g]['specializations'][$sp]['talents'][] = $talent;
+  }
+  foreach ($groups as &$group) $group['specializations'] = array_values($group['specializations']);
+  unset($group);
+  return json_encode(['specialization_groups' => array_values($groups)]);
 }
 
 /** The page id of an old /forever/characters/<region>/<slug>/ link, for its redirect. */

@@ -38,8 +38,7 @@ def main() -> None:
     media = json.loads(OUT.read_text(encoding="utf-8")) if OUT.exists() else {}
 
     with psycopg2.connect(armory.DEFAULT_DSN) as conn, conn.cursor() as cur:
-        cur.execute("""SELECT DISTINCT (i->'item'->>'id')::int FROM marketlens_import.forever_armory_snapshots s,
-          jsonb_array_elements(s.equipment_json->'equipped_items') i WHERE i->'item'->>'id' IS NOT NULL""")
+        cur.execute("SELECT DISTINCT item_id FROM marketlens_import.forever_armory_equipped")
         ids = sorted(r[0] for r in cur.fetchall())
     todo = [i for i in ids if str(i) not in known and str(i) not in media]
     print(f"{len(ids)} items worn, {len(todo)} without an icon", flush=True)
