@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en" data-skin="wow2008">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>{{with .Description}}<meta name="description" content="{{.}}">{{end}}
+
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 96x96">
+<link rel="icon" href="/favicon-96.png" type="image/png" sizes="96x96">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&family=Cinzel+Decorative:wght@700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{asset "style.css"}}">
+<link rel="stylesheet" href="{{asset "site.css"}}">
+</head>
+<body>
+
+{{template "backdrop"}}
+<!-- ======= Top utility bar ======= -->
+<div class="topbar">
+  <div class="inner">
+    <a class="w8-fund" href="/donate.php" title="Monthly server upkeep: ${{supportRaised}} of ${{supportGoal}}">
+      <span class="cap">Server fund</span>
+      <span class="w8-gbar{{if le supportRaised 0}} empty{{end}}" style="--p:{{fundShare}}" role="progressbar" aria-label="Monthly server upkeep funded" aria-valuemin="0" aria-valuemax="{{supportGoal}}" aria-valuenow="{{supportRaised}}"><span class="track"><span class="fill"></span></span></span>
+      <span class="amt">${{supportRaised}} / ${{supportGoal}}</span>
+    </a>
+    <a href="/">WoWCensus.io</a>
+    <a href="{{.RealmsURL}}">Realms</a>
+    <a href="https://discord.gg/kSUGgYDd8V" target="_blank" rel="noopener">Discord</a>
+  </div>
+</div>
+<!-- ======= Header band ======= -->
+<div class="header">
+  <div class="inner">
+    <a class="logo" href="/" aria-label="WoWCensus home">
+      <img src="{{asset "logo-wowcensus.png"}}" alt="" width="480" height="191">
+    </a>
+    <div class="header-ad">
+      <!-- top -->
+      <ins class="adsbygoogle"
+           style="display:inline-block;width:600px;height:50px"></ins>
+    </div>
+    <form class="search" action="/" onsubmit="if(this.edition.value)location.href=this.edition.value;return false">
+      <label class="w8-pick" for="w8-edition">Edition</label>
+      <select id="w8-edition" name="edition" aria-label="Edition" onchange="if(this.value)location.href=this.value">
+{{- if not .Ed}}
+        <option value="" selected disabled>Choose edition…</option>
+{{- end}}
+{{- range .Listed}}
+        <option value="{{edURL . "census"}}"{{if $.IsEd .Key}} selected{{end}}>{{.Nav}}</option>
+{{- end}}
+      </select>
+      <button class="btn-red" type="submit">Go</button>
+    </form>
+  </div>
+</div>
+<!-- ======= Page ======= -->
+<div class="page{{if .Wide}} wide{{end}}">
+
+  <nav class="nav">
+    <h3>Site <button class="nav-toggle" type="button" aria-label="Collapse Site" aria-controls="nav-site" aria-expanded="true"></button></h3>
+    <ul class="cur" id="nav-site">
+{{- range siteLinks}}
+      <li><a href="{{index . 1}}"{{if eq $.Path (index . 1)}} style="color:#fff" aria-current="page"{{end}}>{{if eq $.Path (index . 1)}}» {{end}}{{index . 0}}</a></li>
+{{- end}}
+    </ul>
+{{- range .Listed}}{{$ed := .}}{{$open := $.IsEd .Key}}
+    <h3>{{.Nav}} <button class="nav-toggle" type="button" aria-label="{{if $open}}Collapse{{else}}Expand{{end}} {{.Nav}}" aria-controls="nav-{{.Key}}" aria-expanded="{{$open}}"></button></h3>
+    <ul id="nav-{{.Key}}"{{if $open}} class="cur"{{end}}{{if not $open}} hidden{{end}}>
+{{- range edLinks $ed}}{{$on := and $open (eq .Key $.PageKey)}}
+      <li{{if .Sub}} class="sub"{{end}}><a href="{{.Href}}"{{if $on}} style="color:#fff" aria-current="page"{{end}}>{{if $on}}» {{end}}{{.Label}}</a></li>
+{{- end}}
+    </ul>
+{{- if eq .Key "retail"}}
+    <div class="nav-ad">
+      <!-- sidebar -->
+      <ins class="adsbygoogle"
+           style="display:block"></ins>
+    </div>
+    <div class="lamp-badges{{if $.IsEd "retail"}} is-retail{{end}}" aria-label="Retro web badges">
+      <img src="{{asset "lamp-linux.png"}}" width="88" height="31" alt="GNU/Linux badge">
+      <img src="{{asset "lamp-apache.png"}}" width="88" height="31" alt="Apache badge">
+      <img src="{{asset "lamp-mysql.png"}}" width="88" height="31" alt="MySQL badge">
+      <img src="{{asset "lamp-php.png"}}" width="88" height="31" alt="PHP badge">
+      <img src="{{asset "badge-amd-k6.png"}}" width="88" height="31" alt="AMD K6 Upgrade Now badge">
+      <img src="{{asset "badge-take-back-the-web.png"}}" width="88" height="31" alt="Take back the web badge">
+    </div>
+{{- end}}
+{{end}}
+  </nav>
+<div class="mobile-ad">
+  <div class="mobile-ad-label">Advertisement</div>
+  <!-- top_mobile -->
+  <ins class="adsbygoogle"
+       style="display:block"></ins>
+  <script>
+    (function () {
+      var unit = document.currentScript.previousElementSibling;
+      if (matchMedia('(max-width:900px)').matches) {
+        document.querySelectorAll('.header-ad ins, .nav-ad ins').forEach(function (el) { el.remove(); });
+      } else {
+        unit.remove();
+      }
+    })();
+  </script>
+</div>
+
+{{template "main" .}}
+
+<footer class="footer">
+  <div style="flex:1">
+    <div class="links"><a href="/">WoWCensus</a><a href="/realms">Realms</a><a href="/faq.php">FAQ</a><a href="https://discord.gg/kSUGgYDd8V" target="_blank" rel="noopener">Discord</a><span style="color:#8a7a5a">Page generated in {{.Elapsed}} seconds</span></div>
+{{- if eq .Path "/"}}
+    <div class="footer-b88">{{template "supportButtons"}}</div>
+{{- end}}
+    <p>WoWCensus samples characters seen in-game; counts describe observed characters, not unique players or a live online population. Not affiliated with or endorsed by Blizzard Entertainment.</p>
+  </div>
+</footer>
+<img class="page-statue" src="{{asset "page-statue.webp"}}" width="219" height="401" alt="" aria-hidden="true">
+</div>
+
+<div id="tip"></div>
+
+<script src="{{asset "common.js"}}"></script>
+<script src="{{asset "site.js"}}"></script>
+<script>window.ROUTE ={{.Route}};</script>
+{{.Script}}
+</body>
+</html>
+{{define "supportButtons"}}
+<a class="b88 kofi" href="https://ko-fi.com/wowcensus" target="_blank" rel="noopener noreferrer" title="Support WoWCensus on Ko-fi">
+  <span class="b88-ico"><svg viewBox="0 0 32 24" shape-rendering="crispEdges" aria-hidden="true"><path fill="#fff" d="M2 3h23v3H2zM0 6h28v12H0zM3 18h22v3H3zM7 21h15v2H7z"/><path fill="#f4f5f7" d="M4 5h19v12H4zM7 18h14v2H7z"/><path fill="#fff" d="M28 8h3v8h-3zM25 16h5v3h-5z"/><path fill="#ee5a73" d="M10 8h3v2h-3zM16 8h3v2h-3zM9 10h11v3H9zM11 13h7v2h-7zM13 15h3v2h-3z"/></svg></span>
+  <span class="b88-txt"><small>SUPPORT ON</small>KO-FI</span>
+</a>
+<a class="b88 bmc" href="https://buymeacoffee.com/wowcensus" target="_blank" rel="noopener noreferrer" title="Buy WoWCensus a coffee">
+  <span class="b88-ico"><svg viewBox="0 0 32 24" shape-rendering="crispEdges" aria-hidden="true"><path fill="#151414" d="M8 5h3v4H8zM14 4h3v5h-3zM5 10h20v3H5zM5 13h3v6H5zM20 13h3v6h-3zM8 19h15v2H8zM25 13h4v3h-4zM23 16h4v3h-4z"/><path fill="#fff" d="M8 13h12v5H8z"/></svg></span>
+  <span class="b88-txt"><small>BUY ME A</small>COFFEE</span>
+</a>
+{{end}}

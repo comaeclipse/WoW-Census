@@ -1,0 +1,68 @@
+{{define "main"}}{{$d := .Body}}
+  <main class="main">
+    {{crumb .Ed "Realm Census" ""}}
+
+    {{banner (dict "art" "census" "title" "Realm Census" "subtitle" $d.Subtitle "stamp" $d.Stamp "seen" $d.Seen)}}
+
+    <!-- Faction balance -->
+    {{section (dict "title" "Faction Balance" "icon" "g" "sub_id" "totalNote")}}
+        <div class="balance">
+          <div class="crest ally">
+            <span class="faction-emblem"><img src="{{asset "faction-alliance.png"}}" alt=""></span>
+            <b class="ally-c">Alliance</b><span id="aTot"></span>
+          </div>
+          <div>
+            <div class="tug"><div class="a" id="tugA"></div><div class="h" id="tugH"></div></div>
+            <div class="tug-note" id="tugNote"></div>
+          </div>
+          <div class="crest horde">
+            <span class="faction-emblem"><img src="{{asset "faction-horde.png"}}" alt=""></span>
+            <b class="horde-c">Horde</b><span id="hTot"></span>
+          </div>
+        </div>
+    {{endSection}}
+
+    <!-- Top combos -->
+    {{section (dict "title" "Most Popular Race & Class" "sub" "Top three combinations per faction" "body_class" "cols2")}}
+        <div class="panel ally"><h5 class="ally-c">Alliance</h5><ul class="rank" id="topA"></ul></div>
+        <div class="panel horde"><h5 class="horde-c">Horde</h5><ul class="rank" id="topH"></ul></div>
+    {{endSection}}
+
+    <!-- Race population -->
+    {{section (dict "title" "Population by Race" "icon" "r" "sub" "All time" "body_class" "cols2")}}
+        <div class="panel ally"><h5 class="ally-c">Alliance <small id="raceAT"></small></h5><div class="bars" id="raceA"></div></div>
+        <div class="panel horde"><h5 class="horde-c">Horde <small id="raceHT"></small></h5><div class="bars" id="raceH"></div></div>
+    {{endSection}}
+
+    <!-- Class distribution -->
+    {{section (dict "title" "Class Distribution" "icon" "g" "sub" "Hover a bar for details")}}
+        <div class="tabs" id="classTabs">
+          <button data-k="A" class="on">Alliance</button>
+          <button data-k="H">Horde</button>
+          <button data-k="C">Combined</button>
+        </div>
+        <div class="panel">
+          <h5 id="classTitle"></h5>
+          <div class="bars" id="classBars"></div>
+          <div class="legend" id="classLegend" hidden>
+            <span><i style="background:#3a6ad0"></i>Alliance</span>
+            <span><i style="background:#c0281a"></i>Horde</span>
+          </div>
+        </div>
+    {{endSection}}
+
+    <!-- Talents -->
+    {{section (dict "title" "Inspected Talent Builds" "sub" "Latest inspection: —")}}
+        <div class="stats">
+          {{statV "Players inspected" "—"}}
+          {{statV "With talents chosen" "—"}}
+          {{statV "Linked to census" "—"}}
+          {{statV "Unlinked" "—"}}
+        </div>
+        <p class="note">Inspections come from players who happened to be nearby, so they cover a different sample than the census and don't measure specialization shares for the whole population. The demo database has no inspections.</p>
+    {{endSection}}
+
+    <div class="archived" style="margin-bottom:10px"><a class="btn-parch" href="{{edURL .Ed "realms"}}">Open the Realm Viewer »</a> <a class="btn-parch" href="{{edURL .Ed "combos"}}">Every Race &amp; Class »</a></div>
+    <div class="source">Counts describe characters seen in in-game /who samples or in Blizzard Armory profiles, each character once, not unique players. Latest census observation: {{$d.ObservedAt}}</div>
+  </main>
+{{end}}

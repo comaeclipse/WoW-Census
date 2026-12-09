@@ -1,0 +1,33 @@
+{{define "main"}}{{$d := .Body}}
+  <main class="main">
+    {{crumb .Ed "Realm Census" (edURL .Ed "census") "Auction House" ""}}
+
+    {{banner (dict "art" "auction-house" "title" "Auction House" "subtitle" (print $d.Subtitle " · MARKET WATCH") "subtitle_color" "#ffe8a0" "stamp_id" "ahstamp")}}
+
+    <div class="ahfilters">
+      <span class="lbl">Realm</span>
+      <div class="seg" id="ahRealm"></div>
+      <span class="lbl" style="margin-left:8px">Faction</span>
+      <div class="seg" id="ahFac"></div>
+    </div>
+
+    <style>
+      #ahMovers{margin-bottom:14px}
+      #ahMovers .mt{color:#b8a888;white-space:nowrap}
+      #ahMovers .fast{color:#7cff3a;font-weight:bold}
+      #ahMovers .slow{color:#ff7a5a;font-weight:bold}
+      #ahMovers .mv-empty{padding:14px 10px;font-size:11px;color:#b8a888}
+      @media (max-width:700px){#ahMovers{grid-template-columns:1fr}}
+    </style>
+    <div class="ahgrid" id="ahMovers"></div>
+    <div id="ahBody"></div>
+
+    <div class="source">Auction data from in-game scans · asking prices on listed auctions, not completed sales · click an item for its price history</div>
+{{- if $d.Sales}}
+    {{section (dict "title" "Recent Sales" "icon" "g" "sub" "Completed auctions across the edition from Journalator and TSM logs")}}
+      {{template "salesTable" $d.Sales}}
+    {{endSection}}
+{{- end}}
+  </main>
+{{end}}
+{{define "salesTable"}}<div style="overflow-x:auto"><table class="ahtable mkttable"><thead><tr><th>Item</th><th>Sold (UTC)</th><th>Market</th><th class="num r">Qty</th><th class="num r">Price each</th><th class="num r">Sold after</th></tr></thead><tbody>{{range .}}<tr><td>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td><td>{{.Sold}}</td><td>{{.Market}}</td><td class="num r">{{commas .Qty}}</td><td class="num r">{{.Each}}</td><td class="num r">{{.After}}</td></tr>{{end}}</tbody></table></div>{{end}}

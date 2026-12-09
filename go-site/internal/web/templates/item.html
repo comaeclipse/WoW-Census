@@ -1,0 +1,85 @@
+{{define "main"}}{{$d := .Body}}
+  <style>
+    .it-hero{display:grid;grid-template-columns:auto 1fr auto;gap:16px;align-items:center;margin-bottom:14px;padding:14px 16px;
+      background:radial-gradient(ellipse at 20% 0%,rgba(255,190,80,.22),transparent 60%),linear-gradient(#2c1c0c,#0e0904);
+      border:2px solid #3a2608;outline:1px solid #b08a40}
+    .it-hero .emb{width:64px;height:64px;border:3px ridge #b08a40;box-shadow:0 3px 12px #000;background:#000}
+    .it-hero .emb img{display:block;width:100%;height:100%}
+    .it-hero h1{margin:0;font:900 26px/1.1 'Cinzel',serif;color:#fff;text-shadow:0 0 8px rgba(255,170,0,.35),0 3px 3px #000}
+    .it-hero .kick{font:700 11px Tahoma,Arial,sans-serif;letter-spacing:2px;color:#e8c070;text-transform:uppercase;text-shadow:0 1px 2px #000}
+    .it-hero .meta{margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;font-size:11px;color:#eee}
+    .it-hero .meta a{color:#ffd75a}
+    .it-market-report{grid-template-columns:32px minmax(0,1fr)}
+    .it-market-report .rpt-ico{width:32px;height:32px}
+    .it-market-report p{margin:0}
+    .it-chart{background:linear-gradient(#1c1810,#0e0c08);border:2px solid #000;outline:1px solid #8a7040;border-radius:4px;padding:8px 8px 4px}
+    .it-chart svg{display:block;width:100%;height:auto}
+    .it-chart text{font:10px Tahoma,Arial,sans-serif;fill:#b8a888}
+    .it-chart .grid{stroke:#2e2818;stroke-width:1}
+    .it-chart .ttl{font:700 11px Tahoma,Arial,sans-serif;fill:#ffd75a}
+    .it-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:8px 2px 2px;font:10px Tahoma,Arial,sans-serif;color:#d8c8a8}
+    .it-legend i{display:inline-block;width:14px;height:3px;margin-right:5px;vertical-align:3px}
+    .it-legend .lo{display:inline-block;width:14px;border-top:2px dashed #b8a888;margin-right:5px;vertical-align:3px}
+    .it-pick{display:flex;align-items:center;gap:6px;font:700 10px Tahoma,Arial,sans-serif;color:#6a4a20}
+    .it-pick select{height:20px;padding:0 2px;font:12px Arial,sans-serif;color:#ffac04;background:#040d1a;border:1px solid #7f7f7f}
+    .it-charts{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+    .it-one{padding:14px;color:#c8b898;font-size:11px;text-align:center}
+    .report .money,.tiles .money{color:#3a1a00;text-shadow:none}
+    .it-nomkt{padding:10px 12px;background:linear-gradient(#fbe9b6,#e8d098);border:1px solid #9c7c42;font-size:12px;color:#3a1a00}
+  </style>
+  <main class="main">
+    {{crumb .Ed "Auction House" $d.AHURL $d.Name ""}}
+    <div class="it-hero">
+      <div class="emb"><img src="/assets/images/wow/icons/large/inv_misc_questionmark.jpg" alt="" width="64" height="64"></div>
+      <div>
+        <div class="kick">{{$d.Category}} · {{$d.Subtitle}}</div>
+        <h1 style="color:#ffffff">{{$d.Name}}</h1>
+        <div class="meta">
+          <span>Item ID {{$d.ID}}</span>
+        </div>
+      </div>
+    </div>
+{{- if not $d.Listed}}
+    {{section (dict "title" "Auction House" "icon" "g")}}
+        <div class="it-nomkt">No auction scan has seen <b>{{$d.Name}}</b> listed yet. It may bind when picked up, or nobody has put one up for sale. Price history appears here once it's listed.</div>
+    {{endSection}}
+{{- else}}
+    <section class="section">
+      <div class="post-hd"><span class="ico g"></span><h2>Market Report</h2><div class="sub">All observed markets</div></div>
+      <div class="section-bd">
+        <div class="report it-market-report">
+          <img class="rpt-ico" src="/wow2008/report-help.png" alt="" width="32" height="32">
+          <p>
+            {{$d.Report}}
+          </p>
+        </div>
+      </div>
+    </section>
+    <section class="section">
+      <div class="post-hd"><span class="ico"></span><h2>Price &amp; Supply History</h2><label class="sub it-pick">Market <select id="itPick"><option value="">All markets</option></select></label></div>
+      <div class="section-bd">
+        <div class="it-charts">
+          <div class="it-chart" id="itPrice"></div>
+          <div class="it-chart" id="itQty"></div>
+        </div>
+      </div>
+    </section>
+    <div class="ahgrid">
+      <div class="wide" id="itNow"></div>
+    </div>
+{{- end}}
+{{- if $d.Sales}}
+    {{section (dict "title" "Recent Sales" "icon" "g" "sub" "completed auctions from players' Journalator and TSM logs" "style" "margin-top:16px")}}
+        <table class="ahtable it-sales">
+          <thead><tr><th>Sold</th><th>Market</th><th class="num">Qty</th><th class="num">Price each</th><th class="num">Sold within</th></tr></thead>
+          <tbody>
+{{- range $d.Sales}}
+            <tr><td title="{{.Stamp}} UTC">{{.Ago}}</td><td class="fac-{{.FacClass}}">{{.Market}}</td><td class="num">{{commas .Qty}}</td><td class="num">{{.EachHTML}}</td><td class="num">{{.After}}</td></tr>
+{{- end}}
+          </tbody>
+        </table>
+        <p class="tfoot">Real sales, not asking prices: each row is an auction a player's Journalator or TradeSkillMaster recorded as sold. "Sold within" is how long the listing took to sell; a "&le;" time is an upper bound, from the listing to when the seller collected the gold, because most sales are only known from the auction mail. Sellers and buyers aren't named.</p>
+    {{endSection}}
+{{- end}}
+  </main>
+{{end}}

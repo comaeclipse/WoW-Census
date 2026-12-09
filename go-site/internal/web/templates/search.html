@@ -1,0 +1,24 @@
+{{define "main"}}{{$d := .Body}}
+  <main class="main">
+    {{crumb .Ed $d.Title ""}}
+
+    {{banner (dict "art" "census" "title" $d.Title "subtitle" $d.Subtitle)}}
+
+    {{section (dict "title" $d.Title "icon" "g" "sub" $d.Sub)}}
+        <form class="gtools" action="">
+          <input name="q" type="text" value="{{$d.Q}}" placeholder="{{$d.Placeholder}}" aria-label="{{$d.Placeholder}}">
+          <button class="btn-red" type="submit">Search</button>
+        </form>
+        <table class="rtable">
+          <thead><tr>{{range $d.Cols}}<th style="cursor:default"{{if index . 1}} class="num"{{end}}>{{index . 0}}</th>{{end}}</tr></thead>
+          <tbody>
+{{- range $d.Rows}}
+            <tr>{{range .}}<td{{if .Num}} class="num"{{end}}>{{if .Href}}<a class="rn" href="{{.Href}}"{{if .Color}} style="color:{{.Color}}"{{end}}>{{.Text}}</a>{{else if .Color}}<span class="tc" style="color:{{.Color}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}</td>{{end}}</tr>
+{{- else}}
+            <tr class="empty"><td colspan="{{len $d.Cols}}">{{if $d.Q}}Nothing matches “{{$d.Q}}”.{{else}}Type a name above.{{end}}</td></tr>
+{{- end}}
+          </tbody>
+        </table>
+    {{endSection}}
+  </main>
+{{end}}

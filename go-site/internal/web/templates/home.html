@@ -1,0 +1,115 @@
+{{define "main"}}{{$d := .Body}}
+  <main class="main home">
+    <div class="crumb">» Home</div>
+
+    <div class="hero" id="hero">
+{{- range $i, $s := $d.Slides}}
+      <div class="slide{{if not $i}} on{{end}}">
+        <img src="{{asset (print "banner-" $s.Art ".webp")}}" alt="" width="639" height="246">
+        <div class="cap"><b>{{$s.Title}}</b>{{$s.Text}} <a href="{{$s.Href}}"{{if $s.External}} target="_blank" rel="noopener"{{end}}>{{$s.More}}</a></div>
+      </div>
+{{- end}}
+      <div class="dots">{{range $i, $s := $d.Slides}}<button type="button"{{if not $i}} class="on"{{end}} aria-label="Story {{inc $i}}">{{inc $i}}</button>{{end}}</div>
+    </div>
+
+    <div class="tiles">
+      <div class="stat"><b>{{commas $d.Tracked}}</b><span>Characters tracked</span><em>across {{len $d.Editions}} editions</em></div>
+      <div class="stat"><b>{{commas $d.Seen7}}</b><span>Seen last 7 days</span><em>across {{$d.Seen7Editions}} editions</em></div>
+      <div class="stat"><b>{{commas $d.Realms}}</b><span>Realms surveyed</span><em>in the census sample</em></div>
+      <div class="stat"><b data-ago="{{$d.NewestT}}" data-short id="home-last-scan">{{$d.NewestDay}}</b><span>Since last update</span><em id="home-last-scan-edition">{{$d.NewestName}}</em></div>
+    </div>
+
+    {{section (dict "title" "Pick Your Edition" "sub" "Sorted by characters seen this week" "body_class" "flush")}}
+        <table class="dir">
+          <thead><tr><th colspan="2">Edition</th><th>Seen 7d</th><th>14-day trend</th><th class="r">Tracked</th><th>Updated</th></tr></thead>
+          <tbody>
+{{- range $d.Listed}}
+            <tr>
+              <td class="ic"><img class="crest-img" src="{{asset (print "edition-" .Icon ".png")}}" alt="" width="28" height="28"></td>
+              <td class="nm"><a href="{{.Href}}">{{.Name}}</a></td>
+              <td><span class="n">{{commas .N7}}</span></td>
+              <td><svg viewBox="0 0 208 38" preserveAspectRatio="none" aria-hidden="true"><path d="M{{.Path}} L208,38 L0,38Z" fill="rgba(176,122,0,.22)"/><polyline points="{{.Points}}" fill="none" stroke="#7a2a00" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg></td>
+              <td class="r">{{commas .Total}}</td>
+              <td class="last" data-scan-source="{{.Key}}" data-ago="{{.LastT}}">{{.LastDay}}</td>
+            </tr>
+{{- end}}
+          </tbody>
+        </table>
+    {{endSection}}
+
+    {{section (dict "title" "Latest News" "icon" "r" "sub_html" (html `<a href="/blog.php">News archive »</a>`))}}
+{{- range $i, $p := $d.News}}
+        <article class="post">
+          <div class="post-hd"><span class="ico{{if not $i}} g{{end}}"></span><div><h2><a href="/blog.php?id={{$p.ID}}">{{$p.Title}}</a></h2><div class="by">Posted by <b>WoWCensus</b> on {{$p.Date}}</div></div></div>
+          <div class="post-bd">
+            <img class="thumb" src="{{asset $p.Thumb}}" alt="" width="96" height="64">
+            <p>{{$p.Excerpt}}</p>
+            <div class="more"><a href="/blog.php?id={{$p.ID}}">Read more »</a></div>
+          </div>
+        </article>
+{{- end}}
+    {{endSection}}
+
+    <div class="source">Counts describe characters seen in in-game census samples.</div>
+  </main>
+
+  <aside class="side home-side">
+    <div class="box support-box" id="support">
+      <h4><i></i>Support WoWCensus</h4>
+      <div class="sup-body">
+        <p class="sup-lead">WoWCensus is run by volunteers and paid for out of pocket. If the census helps you, consider chipping in for server upkeep!</p>
+        <div class="sup-goal">
+          <div class="sup-goal-hd"><b>Monthly Upkeep</b><span>${{supportRaised}} / ${{supportGoal}}</span></div>
+          <div class="sup-bar" role="progressbar" aria-label="Monthly upkeep funded" aria-valuemin="0" aria-valuemax="{{supportGoal}}" aria-valuenow="{{supportRaised}}"><span style="width:{{fundPct}}%"></span></div>
+          <div class="sup-goal-ft">Server hosting, ${{supportGoal}}/month</div>
+        </div>
+        <div class="sup-btns">
+{{template "supportButtons"}}
+        </div>
+      </div>
+    </div>
+
+    <div class="box">
+      <h4><i></i>Shoutbox</h4>
+      <div class="mini-sb">
+        <div class="sb-log" id="mini-sb" tabindex="0" aria-label="Recent shouts, newest last"><p class="sb-empty">Loading shouts…</p></div>
+        <form method="post" action="/shoutbox/"><input type="hidden" name="init" value="1"><button class="btn-red" type="submit">Post a shout »</button></form>
+        <div class="box-ft"><a href="/shoutbox/">Full shoutbox »</a> · Refreshes every 30s</div>
+      </div>
+    </div>
+
+    <div class="box">
+      <h4><i></i>Edition Status</h4>
+      <div class="realm">
+{{- range $d.Listed}}
+        <div class="row"><a href="{{.Href}}">{{.Name}}</a><b>{{commas .N7}}</b></div>
+{{- end}}
+      </div>
+      <div class="box-ft">Characters observed, last 7 days</div>
+    </div>
+
+    <div class="box">
+      <h4><i></i>Community Poll</h4>
+      <form class="poll" id="poll" method="post" action="/poll">
+        <div class="q">{{$d.Poll.Question}}</div>
+{{- range $d.Poll.Options}}
+        <label><input type="radio" name="option" value="{{index . 0}}"> {{index . 1}}</label>
+{{- end}}
+        <button class="btn-red" type="submit">Vote</button> <a class="pl" href="#" id="poll-show">View results</a>
+        <div class="poll-err" id="poll-err" role="alert" hidden></div>
+      </form>
+      <div class="poll poll-res" id="poll-res" hidden></div>
+    </div>
+
+    <div class="box">
+      <h4><i></i>Quick Links</h4>
+      <ul class="ql">
+        <li><span class="qi y"></span><a href="/realms">Realm Viewer</a></li>
+        <li><span class="qi"></span><a href="/combos">Every Race &amp; Class</a></li>
+        <li><span class="qi g"></span><a href="/auctionhouse">Auction House Prices</a></li>
+        <li><span class="qi y"></span><a href="/blog.php">News &amp; Updates</a></li>
+        <li><span class="qi"></span><a href="https://discord.gg/kSUGgYDd8V" target="_blank" rel="noopener">Join us on Discord</a></li>
+      </ul>
+    </div>
+  </aside>
+{{end}}

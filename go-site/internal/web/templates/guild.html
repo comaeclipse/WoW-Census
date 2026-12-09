@@ -1,0 +1,48 @@
+{{define "main"}}{{$d := .Body}}
+  <main class="main">
+    {{crumb .Ed "Realm Census" (edURL .Ed "census") "Guilds" (edURL .Ed "guilds") (print "<" $d.Name ">") ""}}
+
+    {{banner (dict "art" "guilds" "title" (print "<" $d.Name ">") "subtitle" $d.Subtitle "subtitle_color" "#ffd8a0" "stamp" $d.Stamp)}}
+
+    <div class="tiles">
+      {{stat "Active members" (commas $d.Members) "in the census sample"}}
+      {{stat "Average level" $d.AvgLevel (printf "highest seen %d" $d.MaxLevel)}}
+      {{stat "Inspected" "0" "members with a known spec"}}
+      {{statStyle "First seen" $d.FirstSeen "earliest member sighting" "font-size:15px;line-height:26px"}}
+    </div>
+
+    {{section (dict "title" "Guild Makeup" "icon" "g" "sub" $d.Faction "body_class" "cols2")}}
+        <div class="panel"><h5 style="color:#ffd75a">Classes <small>members</small></h5><div class="bars" id="gClass"></div></div>
+        <div class="panel"><h5 style="color:#ffd75a">Races <small>members</small></h5><div class="bars" id="gRace"></div></div>
+    {{endSection}}
+
+    {{section (dict "title" "Specs & Levels" "icon" "p" "body_class" "cols2")}}
+        <div class="panel"><h5 style="color:#ffd75a">Specs <small>0 inspected</small></h5><div class="bars wide" id="gSpec"></div></div>
+        <div class="panel"><h5 style="color:#ffd75a">Levels <small>members</small></h5><div class="bars" id="gLevel"></div></div>
+    {{endSection}}
+
+    {{section (dict "title" "Roster" "icon" "r")}}
+        <div class="gtools">
+          <input id="mq" type="text" placeholder="Find a member…" aria-label="Find a member">
+          <select class="realm-pick" id="mclass" aria-label="Class">
+            <option value="">All Classes</option>
+          </select>
+        </div>
+        <table class="rtable mtable">
+          <thead><tr>
+            <th data-s="0">Name</th>
+            <th data-s="1" class="num">Level</th>
+            <th data-s="2">Race</th>
+            <th data-s="3">Class</th>
+            <th data-s="4">Zone</th>
+            <th data-s="5">Last Seen</th>
+          </tr></thead>
+          <tbody id="mrows"></tbody>
+        </table>
+        <div class="pager" id="mpager"></div>
+        <p class="tfoot">Membership and activity use available census records. Specs come from in-game inspections.</p>
+    {{endSection}}
+
+    <div class="source">Guild data from in-game sightings and inspections · last member seen {{$d.LastSeen}}</div>
+  </main>
+{{end}}

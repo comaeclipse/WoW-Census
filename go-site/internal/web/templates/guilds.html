@@ -1,0 +1,48 @@
+{{define "main"}}{{$d := .Body}}
+  <main class="main">
+    {{crumb .Ed "Realm Census" (edURL .Ed "census") "Guilds" ""}}
+
+    {{banner (dict "art" "guilds" "title" "Guilds" "subtitle" (print $d.Subtitle " · GUILDS BY REALM") "subtitle_color" "#ffd8a0" "stamp" $d.Stamp)}}
+
+    <div class="tiles">
+      {{stat "Guilds found" (commas $d.GuildCount) "distinct realm guilds"}}
+      {{stat "Guilded characters" (commas $d.Guilded) "by latest known guild"}}
+      {{stat "Surveyed" (commas $d.Surveyed) "unique characters"}}
+      {{stat "In a guild" (printf "%v%%" $d.InGuild) "of surveyed characters"}}
+    </div>
+
+    <!-- Top-100 breakdown -->
+    {{section (dict "title" "Top 100 at a Glance" "icon" "r" "sub" "Active members of the 100 largest guilds" "body_class" "gsplit")}}
+        <div class="panel"><h5 style="color:#ffd75a">By Realm</h5><div class="ring" id="ringRealm"></div></div>
+        <div class="panel"><h5 style="color:#ffd75a">By Faction</h5><div class="ring" id="ringFac"></div></div>
+    {{endSection}}
+
+    <!-- Guild list -->
+    {{section (dict "title" "Largest Guilds" "icon" "g" "sub" "Ranked by recorded activity in the census sample")}}
+        <div class="gtools">
+          <input id="gq" type="text" placeholder="Find a guild…" aria-label="Find a guild">
+          <select class="realm-pick" id="grealm" aria-label="Realm">
+            <option value="">All Realms</option>
+          </select>
+          <div class="seg" id="gfac">
+            <button data-f="" class="on">Both</button>
+            <button data-f="A">Alliance</button>
+            <button data-f="H">Horde</button>
+          </div>
+        </div>
+        <table class="rtable gtable">
+          <thead><tr>
+            <th style="cursor:default;text-align:center">#</th>
+            <th style="cursor:default">Guild</th>
+            <th style="cursor:default">Faction</th>
+            <th style="cursor:default" class="num">Active members</th>
+          </tr></thead>
+          <tbody id="grows"></tbody>
+        </table>
+        <div class="pager" id="pager"></div>
+        <p class="tfoot">All Realms shows the overall top 100. Choosing a realm shows that realm's top 25 guilds for each faction, ranked overall.</p>
+    {{endSection}}
+
+    <div class="source">Guild data from census sightings · updated {{$d.Updated}}</div>
+  </main>
+{{end}}

@@ -1,0 +1,93 @@
+{{define "main"}}{{$d := .Body}}
+  <main class="main">
+{{- if $d.One}}
+    {{crumb .Ed "Realm Census" (edURL .Ed "census") "Realm Viewer" (edURL .Ed "realms") $d.OneName ""}}
+
+    {{banner (dict "art" "realms" "title" $d.OneName "subtitle" $d.OneSubtitle "subtitle_color" "#e0c0ff" "stamp" $d.Stamp)}}
+{{- else}}
+    {{crumb .Ed "Realm Census" (edURL .Ed "census") "Realm Viewer" ""}}
+
+    {{banner (dict "art" "realms" "title" "Realm Viewer" "subtitle" $d.ListSubtitle "subtitle_color" "#e0c0ff" "stamp" $d.Stamp)}}
+
+{{- end}}
+{{- if $d.PvPNotice}}
+    {{notice "PvP data may be inaccurate" $d.PvPNotice}}
+{{- end}}
+
+{{- if not $d.One}}
+    <div class="tiles">
+      {{stat $d.CountLabel (commas $d.Count) (printf "%s with enough data" (commas $d.Enough))}}
+      {{stat "Characters seen" (commas $d.Seen) (printf "%s in the last 7 days" (commas $d.Week))}}
+      {{statStyle $d.BusiestLabel $d.Busiest (printf "%v%% of characters seen" $d.BusiestPct) "font-size:15px;line-height:26px"}}
+      {{statStyle "Last scan" $d.Scanned "latest census observation" "font-size:17px;line-height:26px"}}
+    </div>
+
+    <!-- Realm list -->
+    {{section (dict "title" $d.ListTitle "icon" "g" "sub" $d.ListSub)}}
+        <div class="toolbar">
+          <input id="q" type="text" placeholder="Find a realm…" aria-label="Find a realm">
+          <div class="seg" id="fac">
+            <button data-f="all" class="on">Both Factions</button>
+            <button data-f="A">Alliance</button>
+            <button data-f="H">Horde</button>
+          </div>
+        </div>
+        <table class="rtable">
+          <thead><tr>
+            <th data-s="name">{{$d.Unit}}</th>
+            <th data-s="chars" class="num">Characters</th>
+            <th data-s="bal">Balance</th>
+            <th data-s="d7" class="num">7 Days</th>
+            <th data-s="top">Top Class</th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <p class="tfoot">
+          {{$d.Footnote}}
+        </p>
+    {{endSection}}
+{{- end}}
+
+    <!-- Realm detail -->
+    {{section (dict "title" $d.DetailTitle "icon" "p" "sub_html" $d.Picker "id" "detail")}}
+        <div class="detail-hd">
+          <h3 id="dName"></h3><span id="dBadges"></span>
+          <span class="sw">Both factions</span>
+        </div>
+{{- if $d.Connected}}
+        <p class="members" id="dMembers"></p>
+{{- end}}
+
+        <div class="tiles3">
+          {{statID "Seen" "dSeen"}}
+          {{statID "Last 7 days" "d7"}}
+          {{statID "Last 24 hours" "d24"}}
+        </div>
+
+        <div class="balance-row">
+          <div class="lbls"><span class="ally-c" id="dAl"></span><span class="horde-c" id="dHl"></span></div>
+          <div class="tug"><div class="a" id="dA"></div><div class="h" id="dH"></div></div>
+        </div>
+
+        <div class="cols2" style="margin-bottom:14px">
+          <div class="panel ally"><h5 class="ally-c">Alliance <small>Top race &amp; class</small></h5><ul class="rank" id="dTopA"></ul></div>
+          <div class="panel horde"><h5 class="horde-c">Horde <small>Top race &amp; class</small></h5><ul class="rank" id="dTopH"></ul></div>
+        </div>
+
+        <div class="cols2" aria-label="Classes by faction">
+          <div class="panel ally"><h5 class="ally-c">Alliance Classes <small id="dClassACount"></small></h5><div class="bars" id="dClassA"></div></div>
+          <div class="panel horde"><h5 class="horde-c">Horde Classes <small id="dClassHCount"></small></h5><div class="bars" id="dClassH"></div></div>
+        </div>
+{{- if $d.One}}
+        <div class="panel" style="margin-bottom:14px"><h5 style="color:#ffd75a">Class Mix <small>% of characters seen, both factions</small></h5><div class="bars wide" id="dClass"></div></div>
+{{- end}}
+        <p class="source">Class percentages are within each faction on this realm. Counts are observed characters, not players online.</p>
+        <div class="panel"><h5 style="color:#ffd75a">Race Mix <small>% of characters seen</small></h5><div class="bars wide" id="dRace"></div></div>
+{{- if $d.One}}
+        <p class="source"><a href="{{edURL .Ed "realms"}}">← All realms</a></p>
+{{- end}}
+    {{endSection}}
+
+    <div class="source">Realm data from in-game /who samples · scanned {{$d.Scanned}}</div>
+  </main>
+{{end}}
