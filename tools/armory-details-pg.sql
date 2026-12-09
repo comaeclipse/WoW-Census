@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS marketlens_import.character_armory_details (
   has_media boolean NOT NULL DEFAULT false, avatar_url text, main_raw_url text,
   achievements_total numeric,
   PRIMARY KEY (source_game, region, character_id, snapshot_at));
+-- Cleared in drop mode below; it was the one NOT NULL of the six.
+ALTER TABLE marketlens_import.character_armory_snapshots ALTER COLUMN endpoint_status_json DROP NOT NULL;
 ALTER TABLE marketlens_import.armory_factions OWNER TO wowcensus;
 ALTER TABLE marketlens_import.armory_standings OWNER TO wowcensus;
 ALTER TABLE marketlens_import.character_armory_details OWNER TO wowcensus;
