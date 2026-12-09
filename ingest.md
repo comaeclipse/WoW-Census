@@ -1,5 +1,7 @@
 # Ingest collected saves into local PostgreSQL
 
+For character discovery and Blizzard refreshes, use the separate [lean character workspace](tools/character-workspace.md). The full local PostgreSQL database below is retained for compatibility and existing ingestion archives; it is no longer intended to mirror all production data.
+
 This runbook covers deduplication, validation, and **local** ingestion. The target is `marketlens_local` on `127.0.0.1:5433`, schema `marketlens_import`. Publishing to wowcensus.io is a separate step that needs the user's go-ahead: `python -B tools/import-live.py saves --game-root "$stage\game"` runs the step 4 import locally and then against the live database over one SSH tunnel (see [upload.md](upload.md) step 5). Use it instead of step 4 when the import should also go live. Run commands from the repository root. Do not execute Lua files as code: the exporters parse their SavedVariables tables as data.
 
 ## 1. Identify and deduplicate files

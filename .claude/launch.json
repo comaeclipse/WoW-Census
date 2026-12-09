@@ -169,6 +169,12 @@
         "C:/Users/skarz/AppData/Local/Temp/claude/ccdd2afad77166d5/1edff6af-65ea-4ecf-8ecb-7996a5c1764a/scratchpad/blog-router.php"
       ],
       "port": 8805
+    },
+    {
+      "name": "go-site",
+      "runtimeExecutable": "C:/Users/skarz/Documents/Projects/MarketLens/go-site/bin/wowcensus.exe",
+      "runtimeArgs": [],
+      "port": 8090
     }
   ]
 }

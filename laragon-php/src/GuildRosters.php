@@ -451,7 +451,7 @@ function guild_page_html(string $source, array $g): string {
   }
   return localize_content('<!doctype html><html lang="en"><head><meta charset="utf-8">' .
     '<meta name="viewport" content="width=device-width,initial-scale=1">' .
-    seo_head($title . ' – WoWCensus', "Characters seen in the $edition guild <" . $guild . '> and their class, race and spec mix.', null) .
+    seo_head($title . ' – WoWCensus', "Characters seen in the $edition guild <" . $guild . '> and their class, race and spec mix.', SITE_ORIGIN . guild_path($source, $g['id'])) .
     '<link rel="stylesheet" href="/' . stylesheet()['name'] . '"></head><body><main class="wrap">' .
     '<h1 class="iname">&lt;' . esc($guild) . '&gt;</h1><p><a href="' . esc(page_path($source, 'guilds')) . '">' . esc($edition) . ' guilds</a></p><p>Active members since ' . esc(GUILD_ACTIVITY_LABEL) . ' · ' . count($g['members']) . '</p>' .
     '<table><thead><tr><th>Name</th><th>Level</th><th>Race</th><th>Class</th><th>Zone</th><th>Last seen</th></tr></thead><tbody>' . $rows .

@@ -1256,6 +1256,7 @@ def main():
     ap.add_argument("--dsn", default=pg.DEFAULT_DSN)
     ap.add_argument("--archive", help="ignored (accepted so tools/import-live.py can run this)")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--sales-out", help="write the sales this run adds or retimes to this JSON file")
     ap.add_argument("--rebuild-all-sales", action="store_true",
                     help="rebuild addon_auction_sales for every character, not only the ones this run touched")
     args = ap.parse_args()
@@ -1342,6 +1343,9 @@ def main():
                     (digest, kind, str(path), edition, region or args.region, len(rows), new))
         entry.update(result="imported", newRows=new, newBySection=dict(sorted(per.items())))
 
+    SALE_COLS = "event_key, edition, region, realm, faction, item_id, item_name, quantity, total, unit_price, sold_at, posted_at, seconds_to_sell, origin"
+    cur.execute(f"SELECT {SALE_COLS} FROM marketlens_import.addon_auction_sales")
+    sales_before = {r[0]: r for r in cur.fetchall()}
     report["itemIdsFilled"] = fill_item_ids(cur)
     report["itemNamesFilled"] = fill_item_names(cur, "addon_ledger_events")
     report["nativeRowsRekeyed"] = rekey_native_rows(cur, groups)
@@ -1358,6 +1362,16 @@ def main():
     report["saleNamesFilled"] = fill_item_names(cur, "addon_auction_sales")
     changed = changed or bool(report["duplicateSalesDropped"])
     report["lootSources"], report["lootItems"] = rebuild_loot(cur)
+    if args.sales_out:
+        cur.execute(f"SELECT {SALE_COLS} FROM marketlens_import.addon_auction_sales")
+        names = SALE_COLS.split(", ")
+        after = {r[0]: r for r in cur.fetchall()}
+        changed_sales = [dict(zip(names, r), status="new" if k not in sales_before else "retimed")
+                         for k, r in after.items() if sales_before.get(k) != r]
+        dropped = [dict(zip(names, r)) for k, r in sales_before.items() if k not in after]
+        Path(args.sales_out).write_text(json.dumps({"changed": changed_sales, "removed": dropped}, indent=1,
+                                                   ensure_ascii=False), encoding="utf-8")
+        report["salesOut"] = {"changed": len(changed_sales), "removed": len(dropped), "file": args.sales_out}
     cur.execute("""SELECT count(*), count(seconds_to_sell) FROM marketlens_import.addon_auction_sales""")
     total, timed = cur.fetchone()
     report["salesTotal"], report["salesWithTimeToSell"] = total, timed

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run an importer against local PostgreSQL and then the live wowcensus.io database.
+"""Run an importer against production, or explicitly choose the local/both compatibility modes.
 
     python -B tools/import-live.py csv FILE.csv [FILE.csv ...] --map "us:111=CAMWOW US2 Realm 5 PvE-Alliance" [--dry-run]
     python -B tools/import-live.py saves --game-root <stage>\\game [--allow-beta-import]
@@ -14,12 +14,12 @@ tools/build-forever-dungeons.py (the dungeon/boss/loot/quest tables from the Dun
 runs tools/import-dungeon-guides-pg.py (Forever Journal overviews and artwork), `combatlog` runs
 tools/import-combatlog-pg.py (Forever bestiary from advanced combat logs), `armory-push` runs
 tools/push-armory-pg.py (one edition's recent local Armory rows to live, then reconcile; use --target live); every argument after the kind is passed to
-that importer unchanged. The importer runs locally first (local PostgreSQL stays
-the full copy and the source of truth). Only if that succeeds does it run again,
-on this PC, against the live database through an SSH tunnel: the Lua/CSV
+that importer unchanged. The default target is production. With --target both,
+the importer runs against local PostgreSQL first and then production only if
+that succeeds. In either case the importer runs on this PC; the Lua/CSV
 parsing stays here and only SQL crosses the wire. No dump, upload or restore.
 
-Both importers skip any file whose SHA-256 is already in local_source_files and
+The save/CSV importers skip any file whose SHA-256 is already in local_source_files and
 write in one transaction, so a run is safe to repeat and a failure writes
 nothing. Files already imported locally are still imported live if live lacks
 them.
@@ -40,7 +40,7 @@ New data goes live on the site through the hourly wowcensus-data-refresh cron
 FORCE=1 over the same connection when the live import changed something.
 
 Options for this wrapper (everything else goes to the importer):
-  --target both|local|live   default both
+  --target both|local|live   default live; local/both are compatibility modes
   --host root@162.243.9.180  the production server
   --publish-now              start FORCE=1 wowcensus-data-refresh after a live change
   --skip-icons               don't fill and ship item icons after the live import
@@ -62,7 +62,9 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-IMPORTERS = {"csv": REPO / "tools" / "import-forever-ah-csv-pg.py",
+IMPORTERS = {"character-workspace": REPO / "tools" / "character-workspace.py",
+             "forever-armory-batch": REPO / "tools" / "forever-armory-batch.py",
+             "csv": REPO / "tools" / "import-forever-ah-csv-pg.py",
              "classicplus": REPO / "tools" / "import-classicplus-pg.py",
              "classicplus-merge": REPO / "tools" / "merge-classicplus-pg.py",
              "saves": REPO / "tools" / "import-savedvariables-pg.py",
@@ -210,11 +212,11 @@ class DaemonLive:
         pass
 
 
-def import_lock():
+def import_lock(name="live-import.lock"):
     """One live import at a time from this PC, whichever agent or task starts it. The OS drops the lock
     when the process exits, so a crashed import never leaves it held."""
     import time
-    path = Path.home() / ".wowcensus-mcp" / "live-import.lock"
+    path = Path.home() / ".wowcensus-mcp" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     f = open(path, "a+")
     waited = 0
@@ -233,8 +235,10 @@ def import_lock():
                 print("live: another live import is running; waiting for it", flush=True)
             if waited >= 3 * 3600:
                 raise SystemExit("live: still locked by another import after 3 h; giving up")
-            time.sleep(5)
-            waited += 5
+            # Sequential imports can hand off faster than five seconds and starve
+            # an already-waiting character push. Poll promptly while retaining the lock.
+            time.sleep(0.1)
+            waited += 0.1
 
 
 def fill_icons(dsn, password, live_hashes):
@@ -289,6 +293,7 @@ def run_importer(kind, args, env=None):
     last = ""
     for line in proc.stdout:
         sys.stdout.write(line)
+        sys.stdout.flush()
         if line.strip():
             last = line.strip()
     return proc.wait(), last
@@ -303,7 +308,7 @@ def free_port():
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, add_help=True)
     parser.add_argument("kind", choices=sorted(IMPORTERS))
-    parser.add_argument("--target", choices=("both", "local", "live"), default="both")
+    parser.add_argument("--target", choices=("both", "local", "live"), default="live")
     parser.add_argument("--host", default="root@162.243.9.180")
     parser.add_argument("--publish-now", action="store_true")
     parser.add_argument("--skip-icons", action="store_true")
@@ -323,7 +328,10 @@ def main():
     if args.target == "local":
         return
 
-    lock = import_lock()
+    # The character workspace does no DDL or database swaps and coordinates its
+    # short writes/reconciliation with PostgreSQL locks. Market/icon post-processing
+    # must not starve these independent, acknowledged character pushes.
+    lock = import_lock("character-workspace-import.lock" if args.kind == "character-workspace" else "live-import.lock")
     print(f"=== live PostgreSQL via {args.host if args.ssh else 'the wowcensus-mcp daemon'}", flush=True)
     live = SshLive(args.host) if args.ssh else DaemonLive()
     # Kept, not deleted: the live run's import report (with timings) and a copy of
@@ -356,7 +364,7 @@ def main():
         if tail:
             print(tail)
         if code:
-            raise SystemExit(f"live import failed (exit {code}); nothing was written there")
+            raise SystemExit(f"live import failed (exit {code}); inspect the output before retrying, since completed batches may already be committed")
         if changed and not publish:
             print("live: the hourly wowcensus-data-refresh publishes this (census rebuild, then page rollout)")
     finally:

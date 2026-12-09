@@ -233,10 +233,13 @@ def save(cur, candidate, result, forever_run, queue_cache):
     source, region, realm, name, realm_key, name_key = candidate
     status = result["status"]
     if status == 200 and source == "forever":
-        FOREVER["store_result"](cur, forever_run, result, 7)
-        cur.execute("""SELECT public_id FROM marketlens_import.forever_armory_profiles
-            WHERE region=%s AND character_id=%s""", (region, result["profile"]["id"]))
-        edition, page = source, cur.fetchone()[0]
+        state, _ = FOREVER["store_result"](cur, forever_run, result, 7)
+        if state == "superseded":
+            status = result["status"] = 409
+        else:
+            cur.execute("""SELECT public_id FROM marketlens_import.forever_armory_profiles
+                WHERE region=%s AND character_id=%s""", (region, result["profile"]["id"]))
+            edition, page = source, cur.fetchone()[0]
     elif status == 200:
         STANDARD["save"](cur, result, preserve_missing=True)
         edition = STANDARD["SOURCES"][source][0]
@@ -259,7 +262,7 @@ def refresh_cache(conn, only_paths=None, page_timeout=10):
     context = ssl._create_unverified_context()
     with conn, conn.cursor() as cur:
         cur.execute("""SELECT path, queued_at FROM marketlens_import.hourly_armory_cache
-            WHERE CASE WHEN %s::text[] IS NULL THEN path LIKE '%%/character/%%'
+            WHERE CASE WHEN %s::text[] IS NULL THEN true
                        ELSE path = ANY(%s::text[]) END
             ORDER BY queued_at LIMIT 1200""", (only_paths, only_paths))
         paths = dict(cur.fetchall())
@@ -374,19 +377,21 @@ def main():
             for offset in range(0, len(candidates), 25):
                 batch = candidates[offset:offset + 25]
                 results = list(pool.map(lambda row: fetch(api, row), batch))
-                with conn, conn.cursor() as cur:
+                def save_batch(cur):
                     for candidate, result in zip(batch, results):
                         save(cur, candidate, result, forever_run, args.refresh_cache)
-                        status = result["status"]
-                        counts[status] += 1
-                        ruleset = ((result.get("profile") or {}).get("ruleset") or {}).get("name")
-                        report.append({"edition": candidate[0], "region": candidate[1],
-                                       "realm": candidate[2], "ruleset": ruleset, "name": candidate[3],
-                                       "status": status, "endpoints": result.get("endpoint_status", {}),
-                                       "discovery": discoveries.get(candidate)})
-                        if candidate[0] == "forever":
-                            forever_counts[status] += 1
-                            endpoint_failures += sum(v["status"] != 200 for v in result["endpoint_status"].values())
+                conn, _ = FOREVER["transaction_retry"](conn, args.dsn, save_batch)
+                for candidate, result in zip(batch, results):
+                    status = result["status"]
+                    counts[status] += 1
+                    ruleset = ((result.get("profile") or {}).get("ruleset") or {}).get("name")
+                    report.append({"edition": candidate[0], "region": candidate[1],
+                                   "realm": candidate[2], "ruleset": ruleset, "name": candidate[3],
+                                   "status": status, "endpoints": result.get("endpoint_status", {}),
+                                   "discovery": discoveries.get(candidate)})
+                    if candidate[0] == "forever":
+                        forever_counts[status] += 1
+                        endpoint_failures += sum(v["status"] != 200 for v in result["endpoint_status"].values())
                 if sum(counts.values()) % 250 == 0:
                     print(f"Progress: {dict(counts)}", flush=True)
         if forever_run:

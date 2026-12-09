@@ -6,10 +6,10 @@ Examples:
   python -B tools/ingest-saves.py save*.lua --target local
   python -B tools/ingest-saves.py save*.lua --validate-only
 
-The local source ledger is checked before staging. Files are copied into an
-isolated WoW-style tree and then passed to import-live.py, which imports local
-PostgreSQL first and live PostgreSQL second. The original files are never
-modified or executed.
+The destination source ledger is checked before staging. The default destination
+is production; --target local/both retains the legacy full-database workflow.
+Files are copied into an isolated WoW-style tree and passed to import-live.py.
+The original files are never modified or executed.
 """
 
 import argparse
@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -82,11 +83,37 @@ def list_realms(path):
     return realms
 
 
+def read_ledger(conn,hashes):
+    try:
+        conn.set_session(readonly=True)
+        with conn.cursor() as cur:
+            cur.execute("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='30s'")
+            cur.execute("SELECT sha256,relative_path FROM marketlens_import.local_source_files WHERE sha256=ANY(%s)",
+                        (hashes,))
+            return dict(cur.fetchall())
+    finally:
+        conn.close()
+
+
+def known_sources(target,dsn,hashes):
+    local = None
+    if target in ('local','both'):
+        local = read_ledger(psycopg2.connect(dsn),hashes)
+    if target=='local':
+        return local
+    helper = runpy.run_path(str(REPO / 'tools/import-live.py'))
+    live = helper['DaemonLive']()
+    remote = read_ledger(psycopg2.connect(
+        f'host=127.0.0.1 port={live.port} dbname=marketlens user=wowcensus',password=live.password),hashes)
+    # A two-target import may skip a source only when BOTH targets already have it.
+    return remote if target=='live' else {key:value for key,value in local.items() if key in remote}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("files", nargs="+", type=Path)
-    parser.add_argument("--dsn", default=DEFAULT_DSN, help="local ledger DSN")
-    parser.add_argument("--target", choices=("both", "local", "live"), default="both")
+    parser.add_argument("--dsn", default=DEFAULT_DSN, help="ledger DSN for explicit local/both targets")
+    parser.add_argument("--target", choices=("both", "local", "live"), default="live")
     parser.add_argument("--publish-now", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--validate-only", action="store_true")
     parser.add_argument("--stage-root", type=Path)
@@ -136,12 +163,7 @@ def main():
     if failures:
         raise SystemExit("validation failed:\n  " + "\n  ".join(failures))
 
-    with psycopg2.connect(args.dsn) as conn, conn.cursor() as cur:
-        cur.execute(
-            "SELECT sha256, relative_path FROM marketlens_import.local_source_files "
-            "WHERE sha256 = ANY(%s)", ([row["sha256"] for row in rows],),
-        )
-        known = dict(cur.fetchall())
+    known = known_sources(args.target,args.dsn,[row['sha256'] for row in rows])
     new_rows = [row for row in rows if row["sha256"] not in known]
 
     for row in rows:
@@ -153,8 +175,6 @@ def main():
 
     if args.validate_only or not new_rows:
         return
-    if args.target == "live" and new_rows:
-        print("NOTE target=live: local ledger was used for preflight; live importer dedupes independently")
 
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     stage = (args.stage_root or DEFAULT_DATA_ROOT / f"session-import-{timestamp}").resolve()

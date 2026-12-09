@@ -336,7 +336,8 @@ def fetch_character(api: Blizzard, candidate: tuple, include: set[str]) -> dict:
     region, name, slug = candidate
     status, profile, error = api.get(api_url(region, slug))
     result = {"region": region, "name": name, "slug": slug, "status": status,
-              "profile": profile, "error": error, "endpoints": {}, "endpoint_status": {}}
+              "profile": profile, "error": error, "endpoints": {}, "endpoint_status": {},
+              "fetched_at": datetime.now(timezone.utc).isoformat()}
     if status != 200:
         return result
     for endpoint in ENDPOINTS:
@@ -356,18 +357,32 @@ def dt_ms(value):
     return datetime.fromtimestamp(value / 1000, timezone.utc) if value else None
 
 
-def store_result(cur, run_id: int, result: dict, miss_age: int) -> tuple[str, int]:
-    now = datetime.now(timezone.utc); region, name, slug = result["region"], result["name"], result["slug"]
+def store_result(cur, run_id: int, result: dict, miss_age: int, *, profile_only: bool = False) -> tuple[str, int]:
+    now = datetime.fromisoformat(result["fetched_at"]) if result.get("fetched_at") else datetime.now(timezone.utc)
+    region, name, slug = result["region"], result["name"], result["slug"]
+    # All Forever writers share this transaction lock, including the hourly worker.
+    cur.execute("SELECT pg_advisory_xact_lock(hashtext('forever-armory-write'))")
     if result["status"] != 200:
         state = "not_found" if result["status"] == 404 else "failed"
         cur.execute("""UPDATE marketlens_import.forever_armory_candidates SET
-          status=%s,attempts=attempts+1,last_attempt_at=now(),next_attempt_at=now()+%s::interval,
-          last_http_status=%s,last_error=%s WHERE region=%s AND name=%s""",
-                    (state, f"{miss_age if state == 'not_found' else 1} days", result["status"],
-                     result["error"], region, name))
+          status=%s,attempts=attempts+1,last_attempt_at=%s,next_attempt_at=%s::timestamptz+%s::interval,
+          last_http_status=%s,last_error=%s WHERE region=%s AND name=%s
+          AND (last_attempt_at IS NULL OR last_attempt_at<=%s)""",
+                    (state, now, now, f"{miss_age if state == 'not_found' else 1} days", result["status"],
+                     result["error"], region, name, now))
         return state, 0
     p, endpoints = result["profile"], result["endpoints"]
     character_id = int(p["id"]); full = " ".join(str(p.get("name_search") or f"{p.get('name','')} {p.get('surname','')}").split())
+    # Names may be reassigned to a new Blizzard identity. Preserve historical snapshots,
+    # but only the newest identity can own the unique current name.
+    cur.execute("""SELECT character_id,fetched_at FROM marketlens_import.forever_armory_profiles
+      WHERE region=%s AND lower(full_name)=lower(%s) AND character_id<>%s""", (region,full,character_id))
+    previous = cur.fetchone()
+    if previous:
+        if previous[1] >= now:
+            return "superseded", 0
+        cur.execute("DELETE FROM marketlens_import.forever_armory_profiles WHERE region=%s AND character_id=%s",
+                    (region,previous[0]))
     ruleset, cls, race, guild = p.get("ruleset") or {}, p.get("character_class") or {}, p.get("race") or {}, p.get("guild") or {}
     last_login = dt_ms(p.get("last_login_timestamp")); snapshot_at = now
     cur.execute("""INSERT INTO marketlens_import.forever_armory_profiles
@@ -382,7 +397,8 @@ def store_result(cur, run_id: int, result: dict, miss_age: int) -> tuple[str, in
        guild_name=excluded.guild_name,guild_slug=excluded.guild_slug,average_item_level=excluded.average_item_level,
        equipped_item_level=excluded.equipped_item_level,achievement_points=excluded.achievement_points,
        last_login_at=excluded.last_login_at,fetched_at=excluded.fetched_at,run_id=excluded.run_id,
-       profile_json=excluded.profile_json""",
+       profile_json=excluded.profile_json
+       WHERE excluded.fetched_at > forever_armory_profiles.fetched_at""",
       (region, character_id, p.get("name"), p.get("surname"), full, p.get("slug") or slug,
        ruleset.get("id"), ruleset.get("name"), p.get("level"), cls.get("id"), cls.get("name"),
        race.get("id"), race.get("name"), (p.get("faction") or {}).get("name"), (p.get("gender") or {}).get("name"),
@@ -390,34 +406,41 @@ def store_result(cur, run_id: int, result: dict, miss_age: int) -> tuple[str, in
        p.get("equipped_item_level"), p.get("achievement_points"), last_login, now, run_id, Json(p)))
     cur.execute(f"""UPDATE marketlens_import.forever_armory_profiles SET public_id={PUBLIC_ID_SQL.replace('%', '%%')}
       WHERE region=%s AND character_id=%s AND public_id IS DISTINCT FROM {PUBLIC_ID_SQL.replace('%', '%%')}""", (region, character_id))
-    values = {key: Json(endpoints[key]) if key in endpoints else None for key in
-              ("specializations", "equipment", "statistics", "professions", "achievements", "reputations",
-               "pvp_summary", "appearance", "character_media", "titles", "mounts", "hunter_pets")}
-    cur.execute("""INSERT INTO marketlens_import.forever_armory_snapshots
-      (region,character_id,snapshot_at,last_login_at,run_id,profile_json,specializations_json,equipment_json,
-       statistics_json,professions_json,achievements_json,reputations_json,pvp_summary_json,appearance_json,
-       character_media_json,titles_json,mounts_json,hunter_pets_json,endpoint_status_json) VALUES
-      (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-      (region, character_id, snapshot_at, last_login, run_id, Json(p), values["specializations"], values["equipment"],
-       values["statistics"], values["professions"], values["achievements"], values["reputations"],
-       values["pvp_summary"], values["appearance"], values["character_media"], values["titles"], values["mounts"],
-       values["hunter_pets"], Json(result["endpoint_status"])))
-    items = {int(it["item"]["id"]): it for it in (endpoints.get("equipment") or {}).get("equipped_items", [])
-             if str((it.get("item") or {}).get("id", "")).isdigit()}
-    if items:
-        execute_values(cur, """INSERT INTO marketlens_import.forever_armory_items(item_id,seen_at,item_json) VALUES %s
-          ON CONFLICT(item_id) DO UPDATE SET seen_at=excluded.seen_at,item_json=excluded.item_json
-          WHERE excluded.seen_at >= forever_armory_items.seen_at""",
-          [(item_id, snapshot_at, Json(it)) for item_id, it in items.items()])
-    talents = specialization_rows(endpoints.get("specializations"))
-    if talents:
-        execute_values(cur, """INSERT INTO marketlens_import.forever_armory_talents
-          (region,character_id,snapshot_at,group_index,specialization_index,is_active,specialization_id,
-           specialization_name,spent_points,talent_index,talent_id,talent_name,talent_rank,spell_id,talent_json) VALUES %s""",
-          [(region, character_id, snapshot_at, *row[:-1], Json(row[-1])) for row in talents])
+    has_snapshot = False
+    if profile_only:
+        cur.execute("SELECT EXISTS(SELECT 1 FROM marketlens_import.forever_armory_snapshots WHERE region=%s AND character_id=%s)",
+                    (region,character_id))
+        has_snapshot = cur.fetchone()[0]
+    if not profile_only or not has_snapshot:
+        values = {key: Json(endpoints[key]) if key in endpoints else None for key in
+                  ("specializations", "equipment", "statistics", "professions", "achievements", "reputations",
+                   "pvp_summary", "appearance", "character_media", "titles", "mounts", "hunter_pets")}
+        cur.execute("""INSERT INTO marketlens_import.forever_armory_snapshots
+          (region,character_id,snapshot_at,last_login_at,run_id,profile_json,specializations_json,equipment_json,
+           statistics_json,professions_json,achievements_json,reputations_json,pvp_summary_json,appearance_json,
+           character_media_json,titles_json,mounts_json,hunter_pets_json,endpoint_status_json) VALUES
+          (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+          (region, character_id, snapshot_at, last_login, run_id, Json(p), values["specializations"], values["equipment"],
+           values["statistics"], values["professions"], values["achievements"], values["reputations"],
+           values["pvp_summary"], values["appearance"], values["character_media"], values["titles"], values["mounts"],
+           values["hunter_pets"], Json(result["endpoint_status"])))
+        items = {int(it["item"]["id"]): it for it in (endpoints.get("equipment") or {}).get("equipped_items", [])
+                 if str((it.get("item") or {}).get("id", "")).isdigit()}
+        if items:
+            execute_values(cur, """INSERT INTO marketlens_import.forever_armory_items(item_id,seen_at,item_json) VALUES %s
+              ON CONFLICT(item_id) DO UPDATE SET seen_at=excluded.seen_at,item_json=excluded.item_json
+              WHERE excluded.seen_at >= forever_armory_items.seen_at""",
+              [(item_id, snapshot_at, Json(it)) for item_id, it in sorted(items.items())])
+        talents = specialization_rows(endpoints.get("specializations"))
+        if talents:
+            execute_values(cur, """INSERT INTO marketlens_import.forever_armory_talents
+              (region,character_id,snapshot_at,group_index,specialization_index,is_active,specialization_id,
+               specialization_name,spent_points,talent_index,talent_id,talent_name,talent_rank,spell_id,talent_json) VALUES %s ON CONFLICT DO NOTHING""",
+              [(region, character_id, snapshot_at, *row[:-1], Json(row[-1])) for row in talents])
     cur.execute("""UPDATE marketlens_import.forever_armory_candidates SET status='ok',attempts=attempts+1,
-      last_attempt_at=now(),next_attempt_at=NULL,last_http_status=200,last_error=NULL,slug=%s
-      WHERE region=%s AND name=%s""", (p.get("slug") or slug, region, name))
+      last_attempt_at=%s,next_attempt_at=NULL,last_http_status=200,last_error=NULL,slug=%s
+      WHERE region=%s AND name=%s AND (last_attempt_at IS NULL OR last_attempt_at<=%s)""",
+                (now, p.get("slug") or slug, region, name, now))
     failures = sum(1 for x in result["endpoint_status"].values() if x["status"] != 200)
     return "ok", failures
 
@@ -445,16 +468,39 @@ def store_guild(cur, api: Blizzard, run_id: int, region: str, guild_id: int, slu
     return True, len(members)
 
 
+def transaction_retry(conn, dsn, operation, attempts=5, on_reconnect=None):
+    """Retry a complete short transaction, reconnecting after server restarts."""
+    for attempt in range(attempts):
+        try:
+            if conn.closed:
+                conn = psycopg2.connect(dsn)
+                if on_reconnect:
+                    on_reconnect(conn)
+            with conn, conn.cursor() as cur:
+                cur.execute("SET LOCAL lock_timeout='10s'")
+                return conn, operation(cur)
+        except (psycopg2.OperationalError, psycopg2.InterfaceError) as error:
+            if error.pgcode is None:
+                conn.close()
+            elif not conn.closed:
+                conn.rollback()
+            if error.pgcode not in (None, '40P01', '40001', '55P03') or attempt == attempts - 1:
+                raise
+            time.sleep(min(2 ** attempt, 10))
+    raise RuntimeError("transaction retry exhausted")
+
+
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser()
     parser.add_argument("--dsn", default=DEFAULT_DSN)
+    parser.add_argument("--init-schema", action="store_true", help="run schema maintenance and exit; use before starting writers")
     parser.add_argument("--limit", type=int, default=100)
     parser.add_argument("--region", choices=REGIONS)
     parser.add_argument("--name", help="exact two-part name; requires --region")
     parser.add_argument("--include", nargs="+", default=["all"], choices=("all", "guilds", *ENDPOINTS))
-    parser.add_argument("--rate", type=float, default=5.0, help="all HTTP requests per second")
+    parser.add_argument("--rate", type=float, default=5.0, help="HTTP requests per second per Blizzard key")
     parser.add_argument("--min-level", type=int, default=0, help="only characters at or above this level")
     parser.add_argument("--guilded", action="store_true", help="only guild members, biggest guilds first")
     parser.add_argument("--no-reconcile", action="store_true", help="skip updating census rows afterwards")
@@ -467,9 +513,14 @@ def main() -> None:
     if args.name and not args.region:
         parser.error("--name requires --region")
     conn = psycopg2.connect(args.dsn)
+    if args.init_schema:
+        with conn, conn.cursor() as cur:
+            cur.execute("SET LOCAL lock_timeout='5s'")
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext('marketlens-forever-armory-schema'))")
+            schema(cur)
+        conn.close()
+        return
     with conn, conn.cursor() as cur:
-        cur.execute("SELECT pg_advisory_xact_lock(hashtext('marketlens-forever-armory-schema'))")
-        schema(cur)
         if args.name:
             cur.execute("""INSERT INTO marketlens_import.forever_armory_candidates
               (region,name,slug,discovery_source) VALUES (%s,%s,%s,'explicit')
@@ -489,7 +540,7 @@ def main() -> None:
                     (len(candidates), Json(vars(args))))
         run_id = cur.fetchone()[0]
     conn.commit()
-    api = Blizzard(args.rate); stats = {"ok": 0, "not_found": 0, "failed": 0, "endpoint_failures": 0}
+    api = Blizzard(args.rate); stats = {"ok": 0, "not_found": 0, "failed": 0, "superseded": 0, "endpoint_failures": 0}
     include = set(args.include)
     guilds = set()
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
@@ -497,15 +548,16 @@ def main() -> None:
         for future in concurrent.futures.as_completed(futures):
             result = future.result()
             try:
-                with conn, conn.cursor() as cur:
-                    state, endpoint_failures = store_result(cur, run_id, result, args.miss_age)
+                conn, (state, endpoint_failures) = transaction_retry(
+                    conn, args.dsn, lambda cur: store_result(cur, run_id, result, args.miss_age))
                 stats[state] += 1; stats["endpoint_failures"] += endpoint_failures
                 profile = result.get("profile") or {}; guild = profile.get("guild") or {}
                 if state == "ok" and guild.get("id") and guild.get("slug"):
                     guilds.add((result["region"], int(guild["id"]), guild["slug"]))
                 print(f"{result['region']} {result['name']}: {state}", flush=True)
             except Exception:
-                conn.rollback()
+                if not conn.closed:
+                    conn.rollback()
                 raise
     if "guilds" in include:
         for region, guild_id, slug in sorted(guilds):

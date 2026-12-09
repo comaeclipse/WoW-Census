@@ -134,10 +134,15 @@ def parse_guild_url(url: str) -> tuple[str, str, str, str]:
     """Parse a Raider.IO guild URL into (source, region, realm, guild)."""
     parsed = urllib.parse.urlsplit(url.strip())
     host = parsed.netloc.lower()
+    parts = [urllib.parse.unquote(p) for p in parsed.path.strip("/").split("/") if p]
+    if host in ("aotc.gg", "www.aotc.gg"):
+        if len(parts) != 5 or parts[1] != "guild" or parts[2].lower() not in REGIONS:
+            raise ValueError("Expected /<edition>/guild/<region>/<realm>/<guild> in AOTC URL")
+        source = normalize_source(parts[0])
+        return source, parts[2].lower(), "" if source == "forever" else parts[3], parts[4]
     source = RAIDERIO_HOST_EDITIONS.get(host)
     if not source:
         raise ValueError(f"Unsupported guild URL host: {parsed.netloc!r}")
-    parts = [urllib.parse.unquote(p) for p in parsed.path.strip("/").split("/") if p]
     if len(parts) < 4 or parts[0] != "guilds":
         raise ValueError(f"Expected /guilds/<region>/<realm>/<guild> in URL: {url!r}")
     region = parts[1].lower()
@@ -174,6 +179,10 @@ def load_helper(filename: str):
     return mod
 
 
+class OAuthTemporaryError(RuntimeError):
+    """Transient OAuth failure after bounded retries; callers may cool down the client."""
+
+
 class KeepAliveBlizzard:
     """Thread-safe Blizzard OAuth client with multi-key rotation and keep-alive HTTPS."""
 
@@ -208,9 +217,11 @@ class KeepAliveBlizzard:
 
     @staticmethod
     def _fetch_token(basic: str) -> str:
-        conn = http.client.HTTPSConnection("us.battle.net", timeout=20)
-        try:
-            conn.request(
+        last_status=None
+        for attempt in range(5):
+            conn = http.client.HTTPSConnection("us.battle.net", timeout=20)
+            try:
+                conn.request(
                 "POST",
                 "/oauth/token",
                 body=b"grant_type=client_credentials",
@@ -219,13 +230,21 @@ class KeepAliveBlizzard:
                     "Content-Type": "application/x-www-form-urlencoded",
                 },
             )
-            resp = conn.getresponse()
-            raw = resp.read()
-            if resp.status != 200:
-                raise RuntimeError(f"Blizzard OAuth token failed: HTTP {resp.status}")
-            return json.loads(raw)["access_token"]
-        finally:
-            conn.close()
+                resp = conn.getresponse()
+                raw = resp.read()
+                last_status=resp.status
+                if resp.status==200:
+                    return json.loads(raw)["access_token"]
+                if resp.status!=429 and resp.status<500:
+                    raise RuntimeError(f"Blizzard OAuth token failed: HTTP {resp.status}")
+                retry=resp.getheader('Retry-After')
+                delay=min(float(retry),30) if retry and retry.replace('.','',1).isdigit() else min(12,2**attempt)
+            except (OSError,http.client.HTTPException,TimeoutError,ValueError,KeyError):
+                delay=min(12,2**attempt)
+            finally:
+                conn.close()
+            if attempt<4:time.sleep(delay)
+        raise OAuthTemporaryError(f"Blizzard OAuth temporarily unavailable (HTTP {last_status})")
 
     def refresh(self, stale: str | None = None) -> None:
         self.pool.slots[0].refresh(stale)
@@ -256,7 +275,10 @@ class KeepAliveBlizzard:
                 continue
 
             if status == 401:
-                slot.refresh(token)
+                try:
+                    slot.refresh(token)
+                except OAuthTemporaryError:
+                    self.pool.backoff(slot,30)
                 continue
             if status == 429:
                 wait = float(retry_after) if (retry_after and retry_after.replace(".", "", 1).isdigit()) else min(16.0, 2 ** attempt)
@@ -668,6 +690,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--region", choices=REGIONS)
     ap.add_argument("--realm", default="", help="Realm name (required for non-Forever single-guild queries)")
     ap.add_argument("--guild", help="Guild name")
+    ap.add_argument("--guilds-file", help="JSON file of guild entries ({source, region, realm, guild} or [source, region, realm, guild])")
     ap.add_argument("--guilds-per-edition", type=int, default=0, help="Pick top N guilds per edition from census_guild_counts")
     ap.add_argument("--min-level", type=int, default=10, help="Skip roster members below this level (default 10)")
     ap.add_argument("--workers", type=int, default=20, help="Concurrent keep-alive HTTP workers (default 20)")
@@ -704,6 +727,25 @@ def main() -> None:
             raise SystemExit(f"--source {src} requires --realm with --guild")
         jobs.append((src, args.region, args.realm, args.guild))
 
+    if args.guilds_file:
+        entries = json.loads(Path(args.guilds_file).read_text(encoding="utf-8"))
+        for entry in entries:
+            if isinstance(entry, dict):
+                src = normalize_source(entry["source"])
+                reg = entry["region"].lower()
+                realm = entry.get("realm") or ""
+                guild = entry["guild"]
+            else:
+                src = normalize_source(entry[0])
+                reg = entry[1].lower()
+                realm = entry[2] or ""
+                guild = entry[3]
+            if reg not in REGIONS:
+                raise SystemExit(f"Unsupported region {reg!r} in --guilds-file")
+            if EDITIONS[src]["has_realm"] and not realm:
+                raise SystemExit(f"--source {src} requires realm for {guild!r}")
+            jobs.append((src, reg, realm, guild))
+
     if args.guilds_per_edition > 0:
         if not sources:
             sources = list(EDITIONS.keys())
@@ -711,7 +753,7 @@ def main() -> None:
             jobs.extend(select_guilds_from_db(conn, sources, args.region, args.guilds_per_edition))
 
     if not jobs:
-        raise SystemExit("Supply --url, (--source --region [--realm] --guild), or --guilds-per-edition")
+        raise SystemExit("Supply --url, --guilds-file, (--source --region [--realm] --guild), or --guilds-per-edition")
 
     api = KeepAliveBlizzard(args.rate)
     results = []

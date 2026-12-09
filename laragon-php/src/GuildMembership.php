@@ -243,6 +243,11 @@ function guild_profile_active_counts(string $source): ?array {
 
 /** Count active roster members in bulk for the directory. */
 function guild_directory_membership(string $source, array $guilds): array {
+  $known = [];
+  foreach ($guilds as $g) $known[guild_id($source, $g['game'], $g['name'])] = true;
+  foreach (armory_guild_catalog($source) as $id => $g) {
+    if (!isset($known[$id])) { $g['members'] = 0; $guilds[] = $g; }
+  }
   $byId = [];
   $byIdentity = [];
   $requested = [];

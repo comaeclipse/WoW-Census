@@ -1,0 +1,1923 @@
+[
+  {
+    "dungeon": "Hall of Thanes",
+    "bosses": [
+      {
+        "name": "Faldrim Anvilmar",
+        "source_page": "https://foreverjournal.pro/dungeon/hall-of-thanes#boss-0",
+        "file": "Hall of Thanes/Faldrim Anvilmar.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/142826.webp"
+      },
+      {
+        "name": "Magmatus",
+        "source_page": "https://foreverjournal.pro/dungeon/hall-of-thanes#boss-1",
+        "file": "Hall of Thanes/Magmatus.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/custom-magmatus.webp"
+      },
+      {
+        "name": "Plunder",
+        "source_page": "https://foreverjournal.pro/dungeon/hall-of-thanes#boss-2",
+        "file": "Hall of Thanes/Plunder.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/142840.webp"
+      },
+      {
+        "name": "Durgen Dirgehammer",
+        "source_page": "https://foreverjournal.pro/dungeon/hall-of-thanes#boss-3",
+        "file": "Hall of Thanes/Durgen Dirgehammer.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/142837.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Ragefire Chasm",
+    "bosses": [
+      {
+        "name": "Oggleflint",
+        "source_page": "https://foreverjournal.pro/dungeon/ragefire-chasm#boss-0",
+        "file": "Ragefire Chasm/Oggleflint.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11611.webp"
+      },
+      {
+        "name": "Taragaman the Hungerer",
+        "source_page": "https://foreverjournal.pro/dungeon/ragefire-chasm#boss-1",
+        "file": "Ragefire Chasm/Taragaman the Hungerer.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7970.webp"
+      },
+      {
+        "name": "Jergosh the Invoker",
+        "source_page": "https://foreverjournal.pro/dungeon/ragefire-chasm#boss-2",
+        "file": "Ragefire Chasm/Jergosh the Invoker.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11429.webp"
+      },
+      {
+        "name": "Bazzalan",
+        "source_page": "https://foreverjournal.pro/dungeon/ragefire-chasm#boss-3",
+        "file": "Ragefire Chasm/Bazzalan.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2007.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Ruins of Lordaeron",
+    "bosses": [
+      {
+        "name": "The Baron",
+        "source_page": "https://foreverjournal.pro/dungeon/ruins-of-lordaeron#boss-0",
+        "file": "Ruins of Lordaeron/The Baron.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/144188.webp"
+      },
+      {
+        "name": "Witherfang",
+        "source_page": "https://foreverjournal.pro/dungeon/ruins-of-lordaeron#boss-1",
+        "file": "Ruins of Lordaeron/Witherfang.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/144189.webp"
+      },
+      {
+        "name": "Viktor the Vile",
+        "source_page": "https://foreverjournal.pro/dungeon/ruins-of-lordaeron#boss-2",
+        "file": "Ruins of Lordaeron/Viktor the Vile.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/139455.webp"
+      },
+      {
+        "name": "The Abandoned",
+        "source_page": "https://foreverjournal.pro/dungeon/ruins-of-lordaeron#boss-3",
+        "file": "Ruins of Lordaeron/The Abandoned.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/138667.webp"
+      },
+      {
+        "name": "Bjork",
+        "source_page": "https://foreverjournal.pro/dungeon/ruins-of-lordaeron#boss-4",
+        "file": "Ruins of Lordaeron/Bjork.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/144170.webp"
+      },
+      {
+        "name": "Rath'mael",
+        "source_page": "https://foreverjournal.pro/dungeon/ruins-of-lordaeron#boss-5",
+        "file": "Ruins of Lordaeron/Rath'mael.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/144175.webp"
+      },
+      {
+        "name": "Lordaeron Captain",
+        "source_page": "https://foreverjournal.pro/dungeon/ruins-of-lordaeron#boss-6",
+        "file": "Ruins of Lordaeron/Lordaeron Captain.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/custom-lordaeron-captain.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "The Deadmines",
+    "bosses": [
+      {
+        "name": "Rhahk'Zor",
+        "source_page": "https://foreverjournal.pro/dungeon/the-deadmines#boss-0",
+        "file": "The Deadmines/Rhahk'Zor.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/14403.webp"
+      },
+      {
+        "name": "Miner Johnson",
+        "source_page": "https://foreverjournal.pro/dungeon/the-deadmines#boss-1",
+        "file": "The Deadmines/Miner Johnson.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/556.webp"
+      },
+      {
+        "name": "Sneed's Shredder",
+        "source_page": "https://foreverjournal.pro/dungeon/the-deadmines#boss-2",
+        "file": "The Deadmines/Sneed's Shredder.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/1269.webp"
+      },
+      {
+        "name": "Sneed",
+        "source_page": "https://foreverjournal.pro/dungeon/the-deadmines#boss-3",
+        "file": "The Deadmines/Sneed.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7125.webp"
+      },
+      {
+        "name": "Gilnid",
+        "source_page": "https://foreverjournal.pro/dungeon/the-deadmines#boss-4",
+        "file": "The Deadmines/Gilnid.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7124.webp"
+      },
+      {
+        "name": "Mr. Smite",
+        "source_page": "https://foreverjournal.pro/dungeon/the-deadmines#boss-5",
+        "file": "The Deadmines/Mr. Smite.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2026.webp"
+      },
+      {
+        "name": "Captain Greenskin",
+        "source_page": "https://foreverjournal.pro/dungeon/the-deadmines#boss-6",
+        "file": "The Deadmines/Captain Greenskin.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7113.webp"
+      },
+      {
+        "name": "Edwin VanCleef",
+        "source_page": "https://foreverjournal.pro/dungeon/the-deadmines#boss-7",
+        "file": "The Deadmines/Edwin VanCleef.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2029.webp"
+      },
+      {
+        "name": "Cookie",
+        "source_page": "https://foreverjournal.pro/dungeon/the-deadmines#boss-8",
+        "file": "The Deadmines/Cookie.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/1305.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Wailing Caverns",
+    "bosses": [
+      {
+        "name": "Lord Cobrahn",
+        "source_page": "https://foreverjournal.pro/dungeon/wailing-caverns#boss-0",
+        "file": "Wailing Caverns/Lord Cobrahn.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/4213.webp"
+      },
+      {
+        "name": "Lady Anacondra",
+        "source_page": "https://foreverjournal.pro/dungeon/wailing-caverns#boss-1",
+        "file": "Wailing Caverns/Lady Anacondra.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/4313.webp"
+      },
+      {
+        "name": "Kresh",
+        "source_page": "https://foreverjournal.pro/dungeon/wailing-caverns#boss-2",
+        "file": "Wailing Caverns/Kresh.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/5126.webp"
+      },
+      {
+        "name": "Lord Pythas",
+        "source_page": "https://foreverjournal.pro/dungeon/wailing-caverns#boss-3",
+        "file": "Wailing Caverns/Lord Pythas.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/4214.webp"
+      },
+      {
+        "name": "Skum",
+        "source_page": "https://foreverjournal.pro/dungeon/wailing-caverns#boss-4",
+        "file": "Wailing Caverns/Skum.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/4203.webp"
+      },
+      {
+        "name": "Lord Serpentis",
+        "source_page": "https://foreverjournal.pro/dungeon/wailing-caverns#boss-5",
+        "file": "Wailing Caverns/Lord Serpentis.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/4215.webp"
+      },
+      {
+        "name": "Verdan the Everliving",
+        "source_page": "https://foreverjournal.pro/dungeon/wailing-caverns#boss-6",
+        "file": "Wailing Caverns/Verdan the Everliving.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/4256.webp"
+      },
+      {
+        "name": "Mutanus the Devourer",
+        "source_page": "https://foreverjournal.pro/dungeon/wailing-caverns#boss-7",
+        "file": "Wailing Caverns/Mutanus the Devourer.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/4088.webp"
+      },
+      {
+        "name": "Deviate Faerie Dragon",
+        "source_page": "https://foreverjournal.pro/dungeon/wailing-caverns#boss-8",
+        "file": "Wailing Caverns/Deviate Faerie Dragon.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/1267.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Shadowfang Keep",
+    "bosses": [
+      {
+        "name": "Rethilgore",
+        "source_page": "https://foreverjournal.pro/dungeon/shadowfang-keep#boss-0",
+        "file": "Shadowfang Keep/Rethilgore.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/524.webp"
+      },
+      {
+        "name": "Fel Steed / Shadow Charger",
+        "source_page": "https://foreverjournal.pro/dungeon/shadowfang-keep#boss-1",
+        "file": "Shadowfang Keep/Fel Steed - Shadow Charger.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/1951.webp"
+      },
+      {
+        "name": "Razorclaw the Butcher",
+        "source_page": "https://foreverjournal.pro/dungeon/shadowfang-keep#boss-2",
+        "file": "Shadowfang Keep/Razorclaw the Butcher.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/524.webp"
+      },
+      {
+        "name": "Baron Silverlaine",
+        "source_page": "https://foreverjournal.pro/dungeon/shadowfang-keep#boss-3",
+        "file": "Shadowfang Keep/Baron Silverlaine.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/3222.webp"
+      },
+      {
+        "name": "Commander Springvale",
+        "source_page": "https://foreverjournal.pro/dungeon/shadowfang-keep#boss-4",
+        "file": "Shadowfang Keep/Commander Springvale.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/3223.webp"
+      },
+      {
+        "name": "Odo the Blindwatcher",
+        "source_page": "https://foreverjournal.pro/dungeon/shadowfang-keep#boss-5",
+        "file": "Shadowfang Keep/Odo the Blindwatcher.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/522.webp"
+      },
+      {
+        "name": "Deathsworn Captain",
+        "source_page": "https://foreverjournal.pro/dungeon/shadowfang-keep#boss-6",
+        "file": "Shadowfang Keep/Deathsworn Captain.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/3224.webp"
+      },
+      {
+        "name": "Arugal's Voidwalker",
+        "source_page": "https://foreverjournal.pro/dungeon/shadowfang-keep#boss-7",
+        "file": "Shadowfang Keep/Arugal's Voidwalker.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/1131.webp"
+      },
+      {
+        "name": "Fenrus the Devourer",
+        "source_page": "https://foreverjournal.pro/dungeon/shadowfang-keep#boss-8",
+        "file": "Shadowfang Keep/Fenrus the Devourer.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2352.webp"
+      },
+      {
+        "name": "Wolf Master Nandos",
+        "source_page": "https://foreverjournal.pro/dungeon/shadowfang-keep#boss-9",
+        "file": "Shadowfang Keep/Wolf Master Nandos.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11179.webp"
+      },
+      {
+        "name": "Archmage Arugal",
+        "source_page": "https://foreverjournal.pro/dungeon/shadowfang-keep#boss-10",
+        "file": "Shadowfang Keep/Archmage Arugal.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2353.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Blackfathom Deeps",
+    "bosses": [
+      {
+        "name": "Ghamoo-ra",
+        "source_page": "https://foreverjournal.pro/dungeon/blackfathom-deeps#boss-0",
+        "file": "Blackfathom Deeps/Ghamoo-ra.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/5027.webp"
+      },
+      {
+        "name": "Lady Sarevess",
+        "source_page": "https://foreverjournal.pro/dungeon/blackfathom-deeps#boss-1",
+        "file": "Blackfathom Deeps/Lady Sarevess.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/4979.webp"
+      },
+      {
+        "name": "Gelihast",
+        "source_page": "https://foreverjournal.pro/dungeon/blackfathom-deeps#boss-2",
+        "file": "Blackfathom Deeps/Gelihast.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/1773.webp"
+      },
+      {
+        "name": "Lorgus Jett",
+        "source_page": "https://foreverjournal.pro/dungeon/blackfathom-deeps#boss-3",
+        "file": "Blackfathom Deeps/Lorgus Jett.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/12822.webp"
+      },
+      {
+        "name": "Old Serra'kis",
+        "source_page": "https://foreverjournal.pro/dungeon/blackfathom-deeps#boss-4",
+        "file": "Blackfathom Deeps/Old Serra'kis.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/1816.webp"
+      },
+      {
+        "name": "Twilight Lord Kelris",
+        "source_page": "https://foreverjournal.pro/dungeon/blackfathom-deeps#boss-5",
+        "file": "Blackfathom Deeps/Twilight Lord Kelris.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/4939.webp"
+      },
+      {
+        "name": "Aku'mai",
+        "source_page": "https://foreverjournal.pro/dungeon/blackfathom-deeps#boss-6",
+        "file": "Blackfathom Deeps/Aku'mai.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2837.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "The Stockade",
+    "bosses": [
+      {
+        "name": "Targorr the Dread",
+        "source_page": "https://foreverjournal.pro/dungeon/the-stockade#boss-0",
+        "file": "The Stockade/Targorr the Dread.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/517.webp"
+      },
+      {
+        "name": "Kam Deepfury",
+        "source_page": "https://foreverjournal.pro/dungeon/the-stockade#boss-1",
+        "file": "The Stockade/Kam Deepfury.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/825.webp"
+      },
+      {
+        "name": "Hamhock",
+        "source_page": "https://foreverjournal.pro/dungeon/the-stockade#boss-2",
+        "file": "The Stockade/Hamhock.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/3250.webp"
+      },
+      {
+        "name": "Dextren Ward",
+        "source_page": "https://foreverjournal.pro/dungeon/the-stockade#boss-3",
+        "file": "The Stockade/Dextren Ward.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2149.webp"
+      },
+      {
+        "name": "Bazil Thredd",
+        "source_page": "https://foreverjournal.pro/dungeon/the-stockade#boss-4",
+        "file": "The Stockade/Bazil Thredd.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/1621.webp"
+      },
+      {
+        "name": "Bruegal Ironknuckle",
+        "source_page": "https://foreverjournal.pro/dungeon/the-stockade#boss-5",
+        "file": "The Stockade/Bruegal Ironknuckle.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2142.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Excavation Site: Wetlands",
+    "bosses": [
+      {
+        "name": "Saltspine",
+        "source_page": "https://foreverjournal.pro/dungeon/excavation-site-wetlands#boss-0",
+        "file": "Excavation Site - Wetlands/Saltspine.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/144209.webp"
+      },
+      {
+        "name": "Shadetooth",
+        "source_page": "https://foreverjournal.pro/dungeon/excavation-site-wetlands#boss-1",
+        "file": "Excavation Site - Wetlands/Shadetooth.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/144210.webp"
+      },
+      {
+        "name": "Relic Guardian",
+        "source_page": "https://foreverjournal.pro/dungeon/excavation-site-wetlands#boss-2",
+        "file": "Excavation Site - Wetlands/Relic Guardian.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/144224.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "City of Dalaran",
+    "bosses": [
+      {
+        "name": "Atrexis the Grave Knight",
+        "source_page": "https://foreverjournal.pro/dungeon/city-of-dalaran#boss-0",
+        "file": "City of Dalaran/Atrexis the Grave Knight.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/145787.webp"
+      },
+      {
+        "name": "Arcane Anomaly",
+        "source_page": "https://foreverjournal.pro/dungeon/city-of-dalaran#boss-1",
+        "file": "City of Dalaran/Arcane Anomaly.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/129891.webp"
+      },
+      {
+        "name": "Fel Ancient",
+        "source_page": "https://foreverjournal.pro/dungeon/city-of-dalaran#boss-2",
+        "file": "City of Dalaran/Fel Ancient.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/129894.webp"
+      },
+      {
+        "name": "Unstable Sentinel",
+        "source_page": "https://foreverjournal.pro/dungeon/city-of-dalaran#boss-3",
+        "file": "City of Dalaran/Unstable Sentinel.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/129954.webp"
+      },
+      {
+        "name": "Mana Devourer",
+        "source_page": "https://foreverjournal.pro/dungeon/city-of-dalaran#boss-4",
+        "file": "City of Dalaran/Mana Devourer.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/129895.webp"
+      },
+      {
+        "name": "Arcanic Enigma",
+        "source_page": "https://foreverjournal.pro/dungeon/city-of-dalaran#boss-5",
+        "file": "City of Dalaran/Arcanic Enigma.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/129900.webp"
+      },
+      {
+        "name": "Lyn the Ignored",
+        "source_page": "https://foreverjournal.pro/dungeon/city-of-dalaran#boss-6",
+        "file": "City of Dalaran/Lyn the Ignored.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/130235.webp"
+      },
+      {
+        "name": "Shade of the Archmage",
+        "source_page": "https://foreverjournal.pro/dungeon/city-of-dalaran#boss-7",
+        "file": "City of Dalaran/Shade of the Archmage.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/130061.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Gnomeregan",
+    "bosses": [
+      {
+        "name": "Grubbis",
+        "source_page": "https://foreverjournal.pro/dungeon/gnomeregan#boss-0",
+        "file": "Gnomeregan/Grubbis.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/144378.webp"
+      },
+      {
+        "name": "Viscous Fallout",
+        "source_page": "https://foreverjournal.pro/dungeon/gnomeregan#boss-1",
+        "file": "Gnomeregan/Viscous Fallout.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/5497.webp"
+      },
+      {
+        "name": "Electrocutioner 6000",
+        "source_page": "https://foreverjournal.pro/dungeon/gnomeregan#boss-2",
+        "file": "Gnomeregan/Electrocutioner 6000.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6915.webp"
+      },
+      {
+        "name": "Crowd Pummeler 9-60",
+        "source_page": "https://foreverjournal.pro/dungeon/gnomeregan#boss-3",
+        "file": "Gnomeregan/Crowd Pummeler 9-60.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6774.webp"
+      },
+      {
+        "name": "Mekgineer Thermaplugg",
+        "source_page": "https://foreverjournal.pro/dungeon/gnomeregan#boss-4",
+        "file": "Gnomeregan/Mekgineer Thermaplugg.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6980.webp"
+      },
+      {
+        "name": "Dark Iron Ambassador",
+        "source_page": "https://foreverjournal.pro/dungeon/gnomeregan#boss-5",
+        "file": "Gnomeregan/Dark Iron Ambassador.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6669.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Razorfen Kraul",
+    "bosses": [
+      {
+        "name": "Roogug",
+        "source_page": "https://foreverjournal.pro/dungeon/razorfen-kraul#boss-0",
+        "file": "Razorfen Kraul/Roogug.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6110.webp"
+      },
+      {
+        "name": "Aggem Thorncurse",
+        "source_page": "https://foreverjournal.pro/dungeon/razorfen-kraul#boss-1",
+        "file": "Razorfen Kraul/Aggem Thorncurse.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6097.webp"
+      },
+      {
+        "name": "Death Speaker Jargba",
+        "source_page": "https://foreverjournal.pro/dungeon/razorfen-kraul#boss-2",
+        "file": "Razorfen Kraul/Death Speaker Jargba.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/4644.webp"
+      },
+      {
+        "name": "Overlord Ramtusk",
+        "source_page": "https://foreverjournal.pro/dungeon/razorfen-kraul#boss-3",
+        "file": "Razorfen Kraul/Overlord Ramtusk.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/4652.webp"
+      },
+      {
+        "name": "Agathelos the Raging",
+        "source_page": "https://foreverjournal.pro/dungeon/razorfen-kraul#boss-4",
+        "file": "Razorfen Kraul/Agathelos the Raging.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2450.webp"
+      },
+      {
+        "name": "Charlga Razorflank",
+        "source_page": "https://foreverjournal.pro/dungeon/razorfen-kraul#boss-5",
+        "file": "Razorfen Kraul/Charlga Razorflank.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/4642.webp"
+      },
+      {
+        "name": "Blind Hunter",
+        "source_page": "https://foreverjournal.pro/dungeon/razorfen-kraul#boss-6",
+        "file": "Razorfen Kraul/Blind Hunter.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/4735.webp"
+      },
+      {
+        "name": "Earthcaller Halmgar",
+        "source_page": "https://foreverjournal.pro/dungeon/razorfen-kraul#boss-7",
+        "file": "Razorfen Kraul/Earthcaller Halmgar.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6102.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Scarlet Monastery: Graveyard",
+    "bosses": [
+      {
+        "name": "Interrogator Vishas",
+        "source_page": "https://foreverjournal.pro/dungeon/scarlet-monastery-graveyard#boss-0",
+        "file": "Scarlet Monastery - Graveyard/Interrogator Vishas.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2044.webp"
+      },
+      {
+        "name": "Azshir the Sleepless",
+        "source_page": "https://foreverjournal.pro/dungeon/scarlet-monastery-graveyard#boss-1",
+        "file": "Scarlet Monastery - Graveyard/Azshir the Sleepless.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/5534.webp"
+      },
+      {
+        "name": "Fallen Champion",
+        "source_page": "https://foreverjournal.pro/dungeon/scarlet-monastery-graveyard#boss-2",
+        "file": "Scarlet Monastery - Graveyard/Fallen Champion.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/5230.webp"
+      },
+      {
+        "name": "Ironspine",
+        "source_page": "https://foreverjournal.pro/dungeon/scarlet-monastery-graveyard#boss-3",
+        "file": "Scarlet Monastery - Graveyard/Ironspine.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/5231.webp"
+      },
+      {
+        "name": "Bloodmage Thalnos",
+        "source_page": "https://foreverjournal.pro/dungeon/scarlet-monastery-graveyard#boss-4",
+        "file": "Scarlet Monastery - Graveyard/Bloodmage Thalnos.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11396.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Scarlet Monastery: Library",
+    "bosses": [
+      {
+        "name": "Houndmaster Loksey",
+        "source_page": "https://foreverjournal.pro/dungeon/scarlet-monastery-library#boss-0",
+        "file": "Scarlet Monastery - Library/Houndmaster Loksey.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2040.webp"
+      },
+      {
+        "name": "Arcanist Doan",
+        "source_page": "https://foreverjournal.pro/dungeon/scarlet-monastery-library#boss-1",
+        "file": "Scarlet Monastery - Library/Arcanist Doan.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/5266.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "The Drowned City",
+    "bosses": [
+      {
+        "name": "Zul'Alai",
+        "source_page": "https://foreverjournal.pro/dungeon/the-drowned-city#boss-0",
+        "file": "The Drowned City/Zul'Alai.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/144475.webp"
+      },
+      {
+        "name": "Var'Taka",
+        "source_page": "https://foreverjournal.pro/dungeon/the-drowned-city#boss-1",
+        "file": "The Drowned City/Var'Taka.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/144487.webp"
+      },
+      {
+        "name": "Captain Dreadrise",
+        "source_page": "https://foreverjournal.pro/dungeon/the-drowned-city#boss-2",
+        "file": "The Drowned City/Captain Dreadrise.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/142144.webp"
+      },
+      {
+        "name": "Deathless Marrow",
+        "source_page": "https://foreverjournal.pro/dungeon/the-drowned-city#boss-3",
+        "file": null,
+        "initials": "DM"
+      },
+      {
+        "name": "Primeval Elemental",
+        "source_page": "https://foreverjournal.pro/dungeon/the-drowned-city#boss-4",
+        "file": null,
+        "initials": "PE"
+      },
+      {
+        "name": "Gill",
+        "source_page": "https://foreverjournal.pro/dungeon/the-drowned-city#boss-5",
+        "file": "The Drowned City/Gill.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/144023.webp"
+      },
+      {
+        "name": "Umbra",
+        "source_page": "https://foreverjournal.pro/dungeon/the-drowned-city#boss-6",
+        "file": "The Drowned City/Umbra.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/144022.webp"
+      },
+      {
+        "name": "\"Pyromancer\" Braxton",
+        "source_page": "https://foreverjournal.pro/dungeon/the-drowned-city#boss-7",
+        "file": "The Drowned City/-Pyromancer- Braxton.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/142457.webp"
+      },
+      {
+        "name": "Min'loth the Serpent",
+        "source_page": "https://foreverjournal.pro/dungeon/the-drowned-city#boss-8",
+        "file": "The Drowned City/Min'loth the Serpent.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/142322.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Scarlet Monastery: Armory",
+    "bosses": [
+      {
+        "name": "Herod",
+        "source_page": "https://foreverjournal.pro/dungeon/scarlet-monastery-armory#boss-0",
+        "file": "Scarlet Monastery - Armory/Herod.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2041.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Scarlet Monastery: Cathedral",
+    "bosses": [
+      {
+        "name": "High Inquisitor Fairbanks",
+        "source_page": "https://foreverjournal.pro/dungeon/scarlet-monastery-cathedral#boss-0",
+        "file": "Scarlet Monastery - Cathedral/High Inquisitor Fairbanks.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2605.webp"
+      },
+      {
+        "name": "Scarlet Commander Mograine",
+        "source_page": "https://foreverjournal.pro/dungeon/scarlet-monastery-cathedral#boss-1",
+        "file": "Scarlet Monastery - Cathedral/Scarlet Commander Mograine.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2042.webp"
+      },
+      {
+        "name": "High Inquisitor Whitemane",
+        "source_page": "https://foreverjournal.pro/dungeon/scarlet-monastery-cathedral#boss-2",
+        "file": "Scarlet Monastery - Cathedral/High Inquisitor Whitemane.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2043.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Razorfen Downs",
+    "bosses": [
+      {
+        "name": "Tuten'kash",
+        "source_page": "https://foreverjournal.pro/dungeon/razorfen-downs#boss-0",
+        "file": "Razorfen Downs/Tuten'kash.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7845.webp"
+      },
+      {
+        "name": "Plaguemaw the Rotting",
+        "source_page": "https://foreverjournal.pro/dungeon/razorfen-downs#boss-1",
+        "file": "Razorfen Downs/Plaguemaw the Rotting.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6124.webp"
+      },
+      {
+        "name": "Mordresh Fire Eye",
+        "source_page": "https://foreverjournal.pro/dungeon/razorfen-downs#boss-2",
+        "file": "Razorfen Downs/Mordresh Fire Eye.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8055.webp"
+      },
+      {
+        "name": "Glutton",
+        "source_page": "https://foreverjournal.pro/dungeon/razorfen-downs#boss-3",
+        "file": "Razorfen Downs/Glutton.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7864.webp"
+      },
+      {
+        "name": "Ragglesnout",
+        "source_page": "https://foreverjournal.pro/dungeon/razorfen-downs#boss-4",
+        "file": "Razorfen Downs/Ragglesnout.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11382.webp"
+      },
+      {
+        "name": "Amnennar the Coldbringer",
+        "source_page": "https://foreverjournal.pro/dungeon/razorfen-downs#boss-5",
+        "file": "Razorfen Downs/Amnennar the Coldbringer.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7971.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Krol'dok Stronghold",
+    "bosses": [
+      {
+        "name": "Slavecrusher Grox",
+        "source_page": "https://foreverjournal.pro/dungeon/kroldok-stronghold#boss-0",
+        "file": "Krol'dok Stronghold/Slavecrusher Grox.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/141217.webp"
+      },
+      {
+        "name": "Twilight Commander Zarmok",
+        "source_page": "https://foreverjournal.pro/dungeon/kroldok-stronghold#boss-1",
+        "file": "Krol'dok Stronghold/Twilight Commander Zarmok.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/141219.webp"
+      },
+      {
+        "name": "War Handler Ashka",
+        "source_page": "https://foreverjournal.pro/dungeon/kroldok-stronghold#boss-2",
+        "file": "Krol'dok Stronghold/War Handler Ashka.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/141443.webp"
+      },
+      {
+        "name": "Nar'gurk",
+        "source_page": "https://foreverjournal.pro/dungeon/kroldok-stronghold#boss-3",
+        "file": "Krol'dok Stronghold/Nar'gurk.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/141215.webp"
+      },
+      {
+        "name": "Bossman Toof",
+        "source_page": "https://foreverjournal.pro/dungeon/kroldok-stronghold#boss-4",
+        "file": "Krol'dok Stronghold/Bossman Toof.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/14424.webp"
+      },
+      {
+        "name": "Kroog",
+        "source_page": "https://foreverjournal.pro/dungeon/kroldok-stronghold#boss-5",
+        "file": "Krol'dok Stronghold/Kroog.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/17273.webp"
+      },
+      {
+        "name": "Overlord Mugg",
+        "source_page": "https://foreverjournal.pro/dungeon/kroldok-stronghold#boss-6",
+        "file": "Krol'dok Stronghold/Overlord Mugg.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/141218.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Uldaman",
+    "bosses": [
+      {
+        "name": "Revelosh",
+        "source_page": "https://foreverjournal.pro/dungeon/uldaman#boss-0",
+        "file": "Uldaman/Revelosh.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/5945.webp"
+      },
+      {
+        "name": "The Lost Dwarves",
+        "source_page": "https://foreverjournal.pro/dungeon/uldaman#boss-1",
+        "file": "Uldaman/The Lost Dwarves.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/5710.webp"
+      },
+      {
+        "name": "Ironaya",
+        "source_page": "https://foreverjournal.pro/dungeon/uldaman#boss-2",
+        "file": "Uldaman/Ironaya.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6089.webp"
+      },
+      {
+        "name": "Obsidian Sentinel",
+        "source_page": "https://foreverjournal.pro/dungeon/uldaman#boss-3",
+        "file": "Uldaman/Obsidian Sentinel.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/5285.webp"
+      },
+      {
+        "name": "Ancient Stone Keeper",
+        "source_page": "https://foreverjournal.pro/dungeon/uldaman#boss-4",
+        "file": "Uldaman/Ancient Stone Keeper.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10798.webp"
+      },
+      {
+        "name": "Galgann Firehammer",
+        "source_page": "https://foreverjournal.pro/dungeon/uldaman#boss-5",
+        "file": "Uldaman/Galgann Firehammer.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6059.webp"
+      },
+      {
+        "name": "Grimlok",
+        "source_page": "https://foreverjournal.pro/dungeon/uldaman#boss-6",
+        "file": "Uldaman/Grimlok.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11165.webp"
+      },
+      {
+        "name": "Archaedas",
+        "source_page": "https://foreverjournal.pro/dungeon/uldaman#boss-7",
+        "file": "Uldaman/Archaedas.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/5988.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Zul'Farrak",
+    "bosses": [
+      {
+        "name": "Theka the Martyr",
+        "source_page": "https://foreverjournal.pro/dungeon/zulfarrak#boss-0",
+        "file": "Zul'Farrak/Theka the Martyr.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6696.webp"
+      },
+      {
+        "name": "Antu'sul",
+        "source_page": "https://foreverjournal.pro/dungeon/zulfarrak#boss-1",
+        "file": "Zul'Farrak/Antu'sul.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7353.webp"
+      },
+      {
+        "name": "Witch Doctor Zum'rah",
+        "source_page": "https://foreverjournal.pro/dungeon/zulfarrak#boss-2",
+        "file": "Zul'Farrak/Witch Doctor Zum'rah.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6434.webp"
+      },
+      {
+        "name": "Nekrum Gutchewer",
+        "source_page": "https://foreverjournal.pro/dungeon/zulfarrak#boss-3",
+        "file": "Zul'Farrak/Nekrum Gutchewer.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6690.webp"
+      },
+      {
+        "name": "Shadowpriest Sezz'ziz",
+        "source_page": "https://foreverjournal.pro/dungeon/zulfarrak#boss-4",
+        "file": "Zul'Farrak/Shadowpriest Sezz'ziz.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6441.webp"
+      },
+      {
+        "name": "Sergeant Bly",
+        "source_page": "https://foreverjournal.pro/dungeon/zulfarrak#boss-5",
+        "file": "Zul'Farrak/Sergeant Bly.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6433.webp"
+      },
+      {
+        "name": "Hydromancer Velratha",
+        "source_page": "https://foreverjournal.pro/dungeon/zulfarrak#boss-6",
+        "file": "Zul'Farrak/Hydromancer Velratha.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6685.webp"
+      },
+      {
+        "name": "Gahz'rilla",
+        "source_page": "https://foreverjournal.pro/dungeon/zulfarrak#boss-7",
+        "file": "Zul'Farrak/Gahz'rilla.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7271.webp"
+      },
+      {
+        "name": "Zerillis",
+        "source_page": "https://foreverjournal.pro/dungeon/zulfarrak#boss-8",
+        "file": "Zul'Farrak/Zerillis.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9293.webp"
+      },
+      {
+        "name": "Sandarr Dunereaver",
+        "source_page": "https://foreverjournal.pro/dungeon/zulfarrak#boss-9",
+        "file": "Zul'Farrak/Sandarr Dunereaver.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9291.webp"
+      },
+      {
+        "name": "Dustwraith",
+        "source_page": "https://foreverjournal.pro/dungeon/zulfarrak#boss-10",
+        "file": "Zul'Farrak/Dustwraith.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9292.webp"
+      },
+      {
+        "name": "Ruuzlu",
+        "source_page": "https://foreverjournal.pro/dungeon/zulfarrak#boss-11",
+        "file": "Zul'Farrak/Ruuzlu.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6687.webp"
+      },
+      {
+        "name": "Chief Ukorz Sandscalp",
+        "source_page": "https://foreverjournal.pro/dungeon/zulfarrak#boss-12",
+        "file": "Zul'Farrak/Chief Ukorz Sandscalp.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6439.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Maraudon",
+    "bosses": [
+      {
+        "name": "Noxxion",
+        "source_page": "https://foreverjournal.pro/dungeon/maraudon#boss-0",
+        "file": "Maraudon/Noxxion.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11172.webp"
+      },
+      {
+        "name": "Razorlash",
+        "source_page": "https://foreverjournal.pro/dungeon/maraudon#boss-1",
+        "file": "Maraudon/Razorlash.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/12389.webp"
+      },
+      {
+        "name": "Lord Vyletongue",
+        "source_page": "https://foreverjournal.pro/dungeon/maraudon#boss-2",
+        "file": "Maraudon/Lord Vyletongue.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/12334.webp"
+      },
+      {
+        "name": "Meshlok the Harvester",
+        "source_page": "https://foreverjournal.pro/dungeon/maraudon#boss-3",
+        "file": "Maraudon/Meshlok the Harvester.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9014.webp"
+      },
+      {
+        "name": "Celebras the Cursed",
+        "source_page": "https://foreverjournal.pro/dungeon/maraudon#boss-4",
+        "file": "Maraudon/Celebras the Cursed.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/12350.webp"
+      },
+      {
+        "name": "Landslide",
+        "source_page": "https://foreverjournal.pro/dungeon/maraudon#boss-5",
+        "file": "Maraudon/Landslide.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/12293.webp"
+      },
+      {
+        "name": "Tinkerer Gizlock",
+        "source_page": "https://foreverjournal.pro/dungeon/maraudon#boss-6",
+        "file": "Maraudon/Tinkerer Gizlock.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7125.webp"
+      },
+      {
+        "name": "Rotgrip",
+        "source_page": "https://foreverjournal.pro/dungeon/maraudon#boss-7",
+        "file": "Maraudon/Rotgrip.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/13589.webp"
+      },
+      {
+        "name": "Princess Theradras",
+        "source_page": "https://foreverjournal.pro/dungeon/maraudon#boss-8",
+        "file": "Maraudon/Princess Theradras.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/12292.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Alcaz Prison",
+    "bosses": [
+      {
+        "name": "Overseer Wrex",
+        "source_page": "https://foreverjournal.pro/dungeon/alcaz-prison#boss-0",
+        "file": "Alcaz Prison/Overseer Wrex.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7914.webp"
+      },
+      {
+        "name": "The Questioner",
+        "source_page": "https://foreverjournal.pro/dungeon/alcaz-prison#boss-1",
+        "file": "Alcaz Prison/The Questioner.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/140092.webp"
+      },
+      {
+        "name": "Tidemistress Ca'zass",
+        "source_page": "https://foreverjournal.pro/dungeon/alcaz-prison#boss-2",
+        "file": "Alcaz Prison/Tidemistress Ca'zass.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/4973.webp"
+      },
+      {
+        "name": "Katerina the Cleaner",
+        "source_page": "https://foreverjournal.pro/dungeon/alcaz-prison#boss-3",
+        "file": "Alcaz Prison/Katerina the Cleaner.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2317.webp"
+      },
+      {
+        "name": "Blazeroar",
+        "source_page": "https://foreverjournal.pro/dungeon/alcaz-prison#boss-4",
+        "file": "Alcaz Prison/Blazeroar.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6374.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Sunken Temple",
+    "bosses": [
+      {
+        "name": "Altar Bosses",
+        "source_page": "https://foreverjournal.pro/dungeon/sunken-temple#boss-0",
+        "file": null,
+        "initials": "AB"
+      },
+      {
+        "name": "Gasher",
+        "source_page": "https://foreverjournal.pro/dungeon/sunken-temple#boss-1",
+        "file": "Sunken Temple/Gasher.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6698.webp"
+      },
+      {
+        "name": "Hukku",
+        "source_page": "https://foreverjournal.pro/dungeon/sunken-temple#boss-2",
+        "file": "Sunken Temple/Hukku.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6702.webp"
+      },
+      {
+        "name": "Loro",
+        "source_page": "https://foreverjournal.pro/dungeon/sunken-temple#boss-3",
+        "file": "Sunken Temple/Loro.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6700.webp"
+      },
+      {
+        "name": "Mijan",
+        "source_page": "https://foreverjournal.pro/dungeon/sunken-temple#boss-4",
+        "file": "Sunken Temple/Mijan.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6707.webp"
+      },
+      {
+        "name": "Zolo",
+        "source_page": "https://foreverjournal.pro/dungeon/sunken-temple#boss-5",
+        "file": "Sunken Temple/Zolo.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6699.webp"
+      },
+      {
+        "name": "Zul'Lor",
+        "source_page": "https://foreverjournal.pro/dungeon/sunken-temple#boss-6",
+        "file": "Sunken Temple/Zul'Lor.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6701.webp"
+      },
+      {
+        "name": "Atal'alarion",
+        "source_page": "https://foreverjournal.pro/dungeon/sunken-temple#boss-7",
+        "file": "Sunken Temple/Atal'alarion.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7873.webp"
+      },
+      {
+        "name": "Morphaz & Hazzas",
+        "source_page": "https://foreverjournal.pro/dungeon/sunken-temple#boss-8",
+        "file": "Sunken Temple/Morphaz & Hazzas.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7975.webp"
+      },
+      {
+        "name": "Jammal'an the Prophet",
+        "source_page": "https://foreverjournal.pro/dungeon/sunken-temple#boss-9",
+        "file": "Sunken Temple/Jammal'an the Prophet.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6708.webp"
+      },
+      {
+        "name": "Ogom the Wretched",
+        "source_page": "https://foreverjournal.pro/dungeon/sunken-temple#boss-10",
+        "file": "Sunken Temple/Ogom the Wretched.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6709.webp"
+      },
+      {
+        "name": "Dreamscythe & Weaver",
+        "source_page": "https://foreverjournal.pro/dungeon/sunken-temple#boss-11",
+        "file": "Sunken Temple/Dreamscythe & Weaver.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7553.webp"
+      },
+      {
+        "name": "Shade of Eranikus",
+        "source_page": "https://foreverjournal.pro/dungeon/sunken-temple#boss-12",
+        "file": "Sunken Temple/Shade of Eranikus.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7806.webp"
+      },
+      {
+        "name": "Avatar of Hakkar",
+        "source_page": "https://foreverjournal.pro/dungeon/sunken-temple#boss-13",
+        "file": "Sunken Temple/Avatar of Hakkar.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8053.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Blackrock Depths",
+    "bosses": [
+      {
+        "name": "High Interrogator Gerstahn",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-0",
+        "file": "Blackrock Depths/High Interrogator Gerstahn.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8761.webp"
+      },
+      {
+        "name": "Lord Roccor",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-1",
+        "file": "Blackrock Depths/Lord Roccor.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/5781.webp"
+      },
+      {
+        "name": "Houndmaster Grebmar",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-2",
+        "file": "Blackrock Depths/Houndmaster Grebmar.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9212.webp"
+      },
+      {
+        "name": "Gorosh the Dervish",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-3",
+        "file": "Blackrock Depths/Gorosh the Dervish.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8760.webp"
+      },
+      {
+        "name": "Grizzle",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-4",
+        "file": "Blackrock Depths/Grizzle.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7873.webp"
+      },
+      {
+        "name": "Eviscerator",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-5",
+        "file": "Blackrock Depths/Eviscerator.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/523.webp"
+      },
+      {
+        "name": "Ok'thor the Breaker",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-6",
+        "file": "Blackrock Depths/Ok'thor the Breaker.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11538.webp"
+      },
+      {
+        "name": "Anub'shiah",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-7",
+        "file": "Blackrock Depths/Anub'shiah.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/3004.webp"
+      },
+      {
+        "name": "Hedrum the Creeper",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-8",
+        "file": "Blackrock Depths/Hedrum the Creeper.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8271.webp"
+      },
+      {
+        "name": "Theldren",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-9",
+        "file": "Blackrock Depths/Theldren.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/15981.webp"
+      },
+      {
+        "name": "Pyromancer Loregrain",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-10",
+        "file": "Blackrock Depths/Pyromancer Loregrain.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8762.webp"
+      },
+      {
+        "name": "Fineous Darkvire",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-11",
+        "file": "Blackrock Depths/Fineous Darkvire.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8704.webp"
+      },
+      {
+        "name": "Warder Stilgiss",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-12",
+        "file": "Blackrock Depths/Warder Stilgiss.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9089.webp"
+      },
+      {
+        "name": "Lord Incendius",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-13",
+        "file": "Blackrock Depths/Lord Incendius.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/1204.webp"
+      },
+      {
+        "name": "Bael'Gar",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-14",
+        "file": "Blackrock Depths/Bael'Gar.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/12162.webp"
+      },
+      {
+        "name": "General Angerforge",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-15",
+        "file": "Blackrock Depths/General Angerforge.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8756.webp"
+      },
+      {
+        "name": "Golem Lord Argelmach",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-16",
+        "file": "Blackrock Depths/Golem Lord Argelmach.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8759.webp"
+      },
+      {
+        "name": "Hurley Blackbreath",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-17",
+        "file": "Blackrock Depths/Hurley Blackbreath.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8658.webp"
+      },
+      {
+        "name": "Phalanx",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-18",
+        "file": "Blackrock Depths/Phalanx.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8177.webp"
+      },
+      {
+        "name": "Ribbly Screwspigot",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-19",
+        "file": "Blackrock Depths/Ribbly Screwspigot.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8667.webp"
+      },
+      {
+        "name": "Plugger Spazzring",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-20",
+        "file": "Blackrock Depths/Plugger Spazzring.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8652.webp"
+      },
+      {
+        "name": "Ambassador Flamelash",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-21",
+        "file": "Blackrock Depths/Ambassador Flamelash.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8329.webp"
+      },
+      {
+        "name": "Panzor the Invincible",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-22",
+        "file": "Blackrock Depths/Panzor the Invincible.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8270.webp"
+      },
+      {
+        "name": "The Seven",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-23",
+        "file": "Blackrock Depths/The Seven.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8687.webp"
+      },
+      {
+        "name": "Magmus",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-24",
+        "file": "Blackrock Depths/Magmus.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/12162.webp"
+      },
+      {
+        "name": "Princess Moira Bronzebeard",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-25",
+        "file": "Blackrock Depths/Princess Moira Bronzebeard.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8705.webp"
+      },
+      {
+        "name": "Emperor Dagran Thaurissan",
+        "source_page": "https://foreverjournal.pro/dungeon/blackrock-depths#boss-26",
+        "file": "Blackrock Depths/Emperor Dagran Thaurissan.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8807.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Lower Blackrock Spire",
+    "bosses": [
+      {
+        "name": "Spirestone Butcher",
+        "source_page": "https://foreverjournal.pro/dungeon/lower-blackrock-spire#boss-0",
+        "file": "Lower Blackrock Spire/Spirestone Butcher.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11574.webp"
+      },
+      {
+        "name": "Spirestone Battle Lord",
+        "source_page": "https://foreverjournal.pro/dungeon/lower-blackrock-spire#boss-1",
+        "file": "Lower Blackrock Spire/Spirestone Battle Lord.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11576.webp"
+      },
+      {
+        "name": "Spirestone Lord Magus",
+        "source_page": "https://foreverjournal.pro/dungeon/lower-blackrock-spire#boss-2",
+        "file": "Lower Blackrock Spire/Spirestone Lord Magus.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11578.webp"
+      },
+      {
+        "name": "Highlord Omokk",
+        "source_page": "https://foreverjournal.pro/dungeon/lower-blackrock-spire#boss-3",
+        "file": "Lower Blackrock Spire/Highlord Omokk.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11565.webp"
+      },
+      {
+        "name": "Shadow Hunter Vosh'gajin",
+        "source_page": "https://foreverjournal.pro/dungeon/lower-blackrock-spire#boss-4",
+        "file": "Lower Blackrock Spire/Shadow Hunter Vosh'gajin.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9732.webp"
+      },
+      {
+        "name": "War Master Voone",
+        "source_page": "https://foreverjournal.pro/dungeon/lower-blackrock-spire#boss-5",
+        "file": "Lower Blackrock Spire/War Master Voone.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9733.webp"
+      },
+      {
+        "name": "Mor Grayhoof",
+        "source_page": "https://foreverjournal.pro/dungeon/lower-blackrock-spire#boss-6",
+        "file": "Lower Blackrock Spire/Mor Grayhoof.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/15997.webp"
+      },
+      {
+        "name": "Mother Smolderweb",
+        "source_page": "https://foreverjournal.pro/dungeon/lower-blackrock-spire#boss-7",
+        "file": "Lower Blackrock Spire/Mother Smolderweb.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9929.webp"
+      },
+      {
+        "name": "Crystal Fang",
+        "source_page": "https://foreverjournal.pro/dungeon/lower-blackrock-spire#boss-8",
+        "file": "Lower Blackrock Spire/Crystal Fang.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9755.webp"
+      },
+      {
+        "name": "Urok Doomhowl",
+        "source_page": "https://foreverjournal.pro/dungeon/lower-blackrock-spire#boss-9",
+        "file": "Lower Blackrock Spire/Urok Doomhowl.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11583.webp"
+      },
+      {
+        "name": "Bannok Grimaxe",
+        "source_page": "https://foreverjournal.pro/dungeon/lower-blackrock-spire#boss-10",
+        "file": "Lower Blackrock Spire/Bannok Grimaxe.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9668.webp"
+      },
+      {
+        "name": "Burning Felguard",
+        "source_page": "https://foreverjournal.pro/dungeon/lower-blackrock-spire#boss-11",
+        "file": "Lower Blackrock Spire/Burning Felguard.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/5047.webp"
+      },
+      {
+        "name": "Quartermaster Zigris",
+        "source_page": "https://foreverjournal.pro/dungeon/lower-blackrock-spire#boss-12",
+        "file": "Lower Blackrock Spire/Quartermaster Zigris.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9738.webp"
+      },
+      {
+        "name": "Halycon",
+        "source_page": "https://foreverjournal.pro/dungeon/lower-blackrock-spire#boss-13",
+        "file": "Lower Blackrock Spire/Halycon.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9567.webp"
+      },
+      {
+        "name": "Gizrul the Slavener",
+        "source_page": "https://foreverjournal.pro/dungeon/lower-blackrock-spire#boss-14",
+        "file": "Lower Blackrock Spire/Gizrul the Slavener.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9564.webp"
+      },
+      {
+        "name": "Ghok Bashguud",
+        "source_page": "https://foreverjournal.pro/dungeon/lower-blackrock-spire#boss-15",
+        "file": "Lower Blackrock Spire/Ghok Bashguud.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11809.webp"
+      },
+      {
+        "name": "Overlord Wyrmthalak",
+        "source_page": "https://foreverjournal.pro/dungeon/lower-blackrock-spire#boss-16",
+        "file": "Lower Blackrock Spire/Overlord Wyrmthalak.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/8711.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Upper Blackrock Spire",
+    "bosses": [
+      {
+        "name": "Pyroguard Emberseer",
+        "source_page": "https://foreverjournal.pro/dungeon/upper-blackrock-spire#boss-0",
+        "file": "Upper Blackrock Spire/Pyroguard Emberseer.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2172.webp"
+      },
+      {
+        "name": "Solakar Flamewreath",
+        "source_page": "https://foreverjournal.pro/dungeon/upper-blackrock-spire#boss-1",
+        "file": "Upper Blackrock Spire/Solakar Flamewreath.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9581.webp"
+      },
+      {
+        "name": "Jed Runewatcher",
+        "source_page": "https://foreverjournal.pro/dungeon/upper-blackrock-spire#boss-2",
+        "file": "Upper Blackrock Spire/Jed Runewatcher.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9686.webp"
+      },
+      {
+        "name": "Goraluk Anvilcrack",
+        "source_page": "https://foreverjournal.pro/dungeon/upper-blackrock-spire#boss-3",
+        "file": "Upper Blackrock Spire/Goraluk Anvilcrack.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10222.webp"
+      },
+      {
+        "name": "Gyth",
+        "source_page": "https://foreverjournal.pro/dungeon/upper-blackrock-spire#boss-4",
+        "file": "Upper Blackrock Spire/Gyth.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9806.webp"
+      },
+      {
+        "name": "Warchief Rend Blackhand",
+        "source_page": "https://foreverjournal.pro/dungeon/upper-blackrock-spire#boss-5",
+        "file": "Upper Blackrock Spire/Warchief Rend Blackhand.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9778.webp"
+      },
+      {
+        "name": "The Beast",
+        "source_page": "https://foreverjournal.pro/dungeon/upper-blackrock-spire#boss-6",
+        "file": "Upper Blackrock Spire/The Beast.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10193.webp"
+      },
+      {
+        "name": "Lord Valthalak",
+        "source_page": "https://foreverjournal.pro/dungeon/upper-blackrock-spire#boss-7",
+        "file": "Upper Blackrock Spire/Lord Valthalak.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/14308.webp"
+      },
+      {
+        "name": "General Drakkisath",
+        "source_page": "https://foreverjournal.pro/dungeon/upper-blackrock-spire#boss-8",
+        "file": "Upper Blackrock Spire/General Drakkisath.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10115.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Dire Maul: East",
+    "bosses": [
+      {
+        "name": "Pusillin",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-east#boss-0",
+        "file": "Dire Maul - East/Pusillin.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7552.webp"
+      },
+      {
+        "name": "Zevrim Thornhoof",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-east#boss-1",
+        "file": "Dire Maul - East/Zevrim Thornhoof.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11335.webp"
+      },
+      {
+        "name": "Hydrospawn",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-east#boss-2",
+        "file": "Dire Maul - East/Hydrospawn.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/5489.webp"
+      },
+      {
+        "name": "Lethtendris",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-east#boss-3",
+        "file": "Dire Maul - East/Lethtendris.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/14378.webp"
+      },
+      {
+        "name": "Alzzin the Wildshaper",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-east#boss-4",
+        "file": "Dire Maul - East/Alzzin the Wildshaper.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/14416.webp"
+      },
+      {
+        "name": "Isalien",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-east#boss-5",
+        "file": "Dire Maul - East/Isalien.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/16000.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Dire Maul: West",
+    "bosses": [
+      {
+        "name": "Tendris Warpwood",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-west#boss-0",
+        "file": "Dire Maul - West/Tendris Warpwood.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/14383.webp"
+      },
+      {
+        "name": "Tsu'zee",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-west#boss-1",
+        "file": "Dire Maul - West/Tsu'zee.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11250.webp"
+      },
+      {
+        "name": "Magister Kalendris",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-west#boss-2",
+        "file": "Dire Maul - West/Magister Kalendris.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/14384.webp"
+      },
+      {
+        "name": "Illyanna Ravenoak",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-west#boss-3",
+        "file": "Dire Maul - West/Illyanna Ravenoak.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11270.webp"
+      },
+      {
+        "name": "Immol'thar",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-west#boss-4",
+        "file": "Dire Maul - West/Immol'thar.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/14173.webp"
+      },
+      {
+        "name": "Lord Hel'nurath",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-west#boss-5",
+        "file": "Dire Maul - West/Lord Hel'nurath.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/14556.webp"
+      },
+      {
+        "name": "Prince Tortheldrin",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-west#boss-6",
+        "file": "Dire Maul - West/Prince Tortheldrin.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11256.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Dire Maul: North",
+    "bosses": [
+      {
+        "name": "Guard Mol'dar",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-north#boss-0",
+        "file": "Dire Maul - North/Guard Mol'dar.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11561.webp"
+      },
+      {
+        "name": "Stomper Kreeg",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-north#boss-1",
+        "file": "Dire Maul - North/Stomper Kreeg.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11545.webp"
+      },
+      {
+        "name": "Guard Fengus",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-north#boss-2",
+        "file": "Dire Maul - North/Guard Fengus.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11561.webp"
+      },
+      {
+        "name": "Guard Slip'kik",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-north#boss-3",
+        "file": "Dire Maul - North/Guard Slip'kik.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11561.webp"
+      },
+      {
+        "name": "Captain Kromcrush",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-north#boss-4",
+        "file": "Dire Maul - North/Captain Kromcrush.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11564.webp"
+      },
+      {
+        "name": "Cho'Rush the Observer",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-north#boss-5",
+        "file": "Dire Maul - North/Cho'Rush the Observer.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11537.webp"
+      },
+      {
+        "name": "King Gordok",
+        "source_page": "https://foreverjournal.pro/dungeon/dire-maul-north#boss-6",
+        "file": "Dire Maul - North/King Gordok.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11583.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Blackmaw Hold",
+    "bosses": [
+      {
+        "name": "Impaan the Imprisoner",
+        "source_page": "https://foreverjournal.pro/dungeon/blackmaw-hold#boss-0",
+        "file": "Blackmaw Hold/Impaan the Imprisoner.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/130432.webp"
+      },
+      {
+        "name": "Bonesnout the Unbroken",
+        "source_page": "https://foreverjournal.pro/dungeon/blackmaw-hold#boss-1",
+        "file": "Blackmaw Hold/Bonesnout the Unbroken.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/130427.webp"
+      },
+      {
+        "name": "Moontouched Wanderer",
+        "source_page": "https://foreverjournal.pro/dungeon/blackmaw-hold#boss-2",
+        "file": "Blackmaw Hold/Moontouched Wanderer.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/12235.webp"
+      },
+      {
+        "name": "Gortek the Apprentice",
+        "source_page": "https://foreverjournal.pro/dungeon/blackmaw-hold#boss-3",
+        "file": "Blackmaw Hold/Gortek the Apprentice.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/145808.webp"
+      },
+      {
+        "name": "Tunnelweb Matriarch",
+        "source_page": "https://foreverjournal.pro/dungeon/blackmaw-hold#boss-4",
+        "file": "Blackmaw Hold/Tunnelweb Matriarch.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2424.webp"
+      },
+      {
+        "name": "Sabella No-Eyes",
+        "source_page": "https://foreverjournal.pro/dungeon/blackmaw-hold#boss-5",
+        "file": "Blackmaw Hold/Sabella No-Eyes.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/6829.webp"
+      },
+      {
+        "name": "Withermaw",
+        "source_page": "https://foreverjournal.pro/dungeon/blackmaw-hold#boss-6",
+        "file": "Blackmaw Hold/Withermaw.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/140708.webp"
+      },
+      {
+        "name": "Elder Shaman Bloodmane",
+        "source_page": "https://foreverjournal.pro/dungeon/blackmaw-hold#boss-7",
+        "file": "Blackmaw Hold/Elder Shaman Bloodmane.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/130440.webp"
+      },
+      {
+        "name": "Blackmaw Behemoth",
+        "source_page": "https://foreverjournal.pro/dungeon/blackmaw-hold#boss-8",
+        "file": "Blackmaw Hold/Blackmaw Behemoth.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/130436.webp"
+      },
+      {
+        "name": "Unbound Spirit",
+        "source_page": "https://foreverjournal.pro/dungeon/blackmaw-hold#boss-9",
+        "file": "Blackmaw Hold/Unbound Spirit.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/131644.webp"
+      },
+      {
+        "name": "Varrox Bleakhoof",
+        "source_page": "https://foreverjournal.pro/dungeon/blackmaw-hold#boss-10",
+        "file": "Blackmaw Hold/Varrox Bleakhoof.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/130447.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Stratholme: Living",
+    "bosses": [
+      {
+        "name": "Skul",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-living#boss-0",
+        "file": "Stratholme - Living/Skul.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2606.webp"
+      },
+      {
+        "name": "Hearthsinger Forresten",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-living#boss-1",
+        "file": "Stratholme - Living/Hearthsinger Forresten.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10482.webp"
+      },
+      {
+        "name": "The Unforgiven",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-living#boss-2",
+        "file": "Stratholme - Living/The Unforgiven.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10771.webp"
+      },
+      {
+        "name": "Timmy the Cruel",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-living#boss-3",
+        "file": "Stratholme - Living/Timmy the Cruel.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/571.webp"
+      },
+      {
+        "name": "Malor the Zealous",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-living#boss-4",
+        "file": "Stratholme - Living/Malor the Zealous.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10458.webp"
+      },
+      {
+        "name": "Postmaster Malown",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-living#boss-5",
+        "file": "Stratholme - Living/Postmaster Malown.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10669.webp"
+      },
+      {
+        "name": "Ezra Grimm",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-living#boss-6",
+        "file": "Stratholme - Living/Ezra Grimm.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10475.webp"
+      },
+      {
+        "name": "Cannon Master Willey",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-living#boss-7",
+        "file": "Stratholme - Living/Cannon Master Willey.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10674.webp"
+      },
+      {
+        "name": "Archivist Galford",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-living#boss-8",
+        "file": "Stratholme - Living/Archivist Galford.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10544.webp"
+      },
+      {
+        "name": "Balnazzar",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-living#boss-9",
+        "file": "Stratholme - Living/Balnazzar.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10691.webp"
+      },
+      {
+        "name": "Jarien and Sothos",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-living#boss-10",
+        "file": "Stratholme - Living/Jarien and Sothos.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/16018.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Stratholme: Undead",
+    "bosses": [
+      {
+        "name": "Stonespine",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-undead#boss-0",
+        "file": "Stratholme - Undead/Stonespine.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7856.webp"
+      },
+      {
+        "name": "Nerub'enkan",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-undead#boss-1",
+        "file": "Stratholme - Undead/Nerub'enkan.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/9793.webp"
+      },
+      {
+        "name": "Baroness Anastari",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-undead#boss-2",
+        "file": "Stratholme - Undead/Baroness Anastari.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10698.webp"
+      },
+      {
+        "name": "Maleki the Pallid",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-undead#boss-3",
+        "file": "Stratholme - Undead/Maleki the Pallid.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10546.webp"
+      },
+      {
+        "name": "Magistrate Barthilas",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-undead#boss-4",
+        "file": "Stratholme - Undead/Magistrate Barthilas.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10433.webp"
+      },
+      {
+        "name": "Ramstein the Gorger",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-undead#boss-5",
+        "file": "Stratholme - Undead/Ramstein the Gorger.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/12818.webp"
+      },
+      {
+        "name": "Baron Rivendare",
+        "source_page": "https://foreverjournal.pro/dungeon/stratholme-undead#boss-6",
+        "file": "Stratholme - Undead/Baron Rivendare.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10729.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Scholomance",
+    "bosses": [
+      {
+        "name": "Kirtonos the Herald",
+        "source_page": "https://foreverjournal.pro/dungeon/scholomance#boss-0",
+        "file": "Scholomance/Kirtonos the Herald.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/143673.webp"
+      },
+      {
+        "name": "Jandice Barov",
+        "source_page": "https://foreverjournal.pro/dungeon/scholomance#boss-1",
+        "file": "Scholomance/Jandice Barov.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11073.webp"
+      },
+      {
+        "name": "Rattlegore",
+        "source_page": "https://foreverjournal.pro/dungeon/scholomance#boss-2",
+        "file": "Scholomance/Rattlegore.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/12073.webp"
+      },
+      {
+        "name": "Marduk Blackpool",
+        "source_page": "https://foreverjournal.pro/dungeon/scholomance#boss-3",
+        "file": "Scholomance/Marduk Blackpool.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10248.webp"
+      },
+      {
+        "name": "Vectus",
+        "source_page": "https://foreverjournal.pro/dungeon/scholomance#boss-4",
+        "file": "Scholomance/Vectus.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/2606.webp"
+      },
+      {
+        "name": "Ras Frostwhisper",
+        "source_page": "https://foreverjournal.pro/dungeon/scholomance#boss-5",
+        "file": "Scholomance/Ras Frostwhisper.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/7919.webp"
+      },
+      {
+        "name": "Instructor Malicia",
+        "source_page": "https://foreverjournal.pro/dungeon/scholomance#boss-6",
+        "file": "Scholomance/Instructor Malicia.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11069.webp"
+      },
+      {
+        "name": "Doctor Theolen Krastinov",
+        "source_page": "https://foreverjournal.pro/dungeon/scholomance#boss-7",
+        "file": "Scholomance/Doctor Theolen Krastinov.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10901.webp"
+      },
+      {
+        "name": "Lorekeeper Polkelt",
+        "source_page": "https://foreverjournal.pro/dungeon/scholomance#boss-8",
+        "file": "Scholomance/Lorekeeper Polkelt.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11492.webp"
+      },
+      {
+        "name": "The Ravenian",
+        "source_page": "https://foreverjournal.pro/dungeon/scholomance#boss-9",
+        "file": "Scholomance/The Ravenian.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/10433.webp"
+      },
+      {
+        "name": "Lord Alexei Barov",
+        "source_page": "https://foreverjournal.pro/dungeon/scholomance#boss-10",
+        "file": "Scholomance/Lord Alexei Barov.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11072.webp"
+      },
+      {
+        "name": "Lady Illucia Barov",
+        "source_page": "https://foreverjournal.pro/dungeon/scholomance#boss-11",
+        "file": "Scholomance/Lady Illucia Barov.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11835.webp"
+      },
+      {
+        "name": "Darkmaster Gandling",
+        "source_page": "https://foreverjournal.pro/dungeon/scholomance#boss-12",
+        "file": "Scholomance/Darkmaster Gandling.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/11070.webp"
+      },
+      {
+        "name": "Death Knight Darkreaver",
+        "source_page": "https://foreverjournal.pro/dungeon/scholomance#boss-13",
+        "file": "Scholomance/Death Knight Darkreaver.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/14591.webp"
+      },
+      {
+        "name": "Kormok",
+        "source_page": "https://foreverjournal.pro/dungeon/scholomance#boss-14",
+        "file": "Scholomance/Kormok.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/16020.webp"
+      }
+    ]
+  },
+  {
+    "dungeon": "Shaper's Terrace",
+    "bosses": [
+      {
+        "name": "Titanosaur",
+        "source_page": "https://foreverjournal.pro/dungeon/shapers-terrace#boss-0",
+        "file": "Shaper's Terrace/Titanosaur.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/142989.webp"
+      },
+      {
+        "name": "Venomridge",
+        "source_page": "https://foreverjournal.pro/dungeon/shapers-terrace#boss-1",
+        "file": "Shaper's Terrace/Venomridge.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/144511.webp"
+      },
+      {
+        "name": "Thunderhoof",
+        "source_page": "https://foreverjournal.pro/dungeon/shapers-terrace#boss-2",
+        "file": "Shaper's Terrace/Thunderhoof.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/144514.webp"
+      },
+      {
+        "name": "Direhorn Matriarch",
+        "source_page": "https://foreverjournal.pro/dungeon/shapers-terrace#boss-3",
+        "file": "Shaper's Terrace/Direhorn Matriarch.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/144515.webp"
+      },
+      {
+        "name": "Cinder",
+        "source_page": "https://foreverjournal.pro/dungeon/shapers-terrace#boss-4",
+        "file": "Shaper's Terrace/Cinder.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/143035.webp"
+      },
+      {
+        "name": "Bolt",
+        "source_page": "https://foreverjournal.pro/dungeon/shapers-terrace#boss-5",
+        "file": "Shaper's Terrace/Bolt.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/143063.webp"
+      },
+      {
+        "name": "Snowtalon",
+        "source_page": "https://foreverjournal.pro/dungeon/shapers-terrace#boss-6",
+        "file": "Shaper's Terrace/Snowtalon.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/143122.webp"
+      },
+      {
+        "name": "Vitrix",
+        "source_page": "https://foreverjournal.pro/dungeon/shapers-terrace#boss-7",
+        "file": "Shaper's Terrace/Vitrix.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/147098.webp"
+      },
+      {
+        "name": "Izha'Rel and Tor'Rel",
+        "source_page": "https://foreverjournal.pro/dungeon/shapers-terrace#boss-8",
+        "file": "Shaper's Terrace/Izha'Rel and Tor'Rel.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/143040.webp"
+      },
+      {
+        "name": "Nanaya",
+        "source_page": "https://foreverjournal.pro/dungeon/shapers-terrace#boss-9",
+        "file": "Shaper's Terrace/Nanaya.webp",
+        "image_url": "https://foreverjournal.pro/journal/portraits/baked/143832.webp"
+      }
+    ]
+  }
+]

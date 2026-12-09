@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -26,10 +27,18 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 class RaiderIO:
     def __init__(self, key):
         self.key = key
-        self.opener = urllib.request.build_opener(NoRedirect())
+        # Windows' OpenSSL trust store can lack a current intermediate. Keep TLS
+        # verification enabled and use the maintained CA bundle when available.
+        try:
+            import certifi
+            context = ssl.create_default_context(cafile=certifi.where())
+        except ImportError:
+            context = ssl.create_default_context()
+        self.opener = urllib.request.build_opener(NoRedirect(),urllib.request.HTTPSHandler(context=context))
 
     def get(self, path, **params):
-        url = API + path + "?" + urllib.parse.urlencode({**params, "access_key": self.key})
+        auth = {"access_key": self.key} if self.key else {}
+        url = API + path + "?" + urllib.parse.urlencode({**params, **auth})
         request = urllib.request.Request(url, headers={"User-Agent": "WoWCensus/1.0 character discovery",
                                                         "Accept": "application/json"})
         for attempt in range(3):

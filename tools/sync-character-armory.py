@@ -185,12 +185,19 @@ def fetch_one(api: Blizzard, row: dict, endpoints: tuple[str, ...] | None = None
     return out
 
 
-def save(cur, row: dict, *, preserve_missing: bool = False) -> None:
-    p = row["profile"]; now = datetime.now(timezone.utc); source = row["source"]; region = row["region"]
+def save(cur, row: dict, *, preserve_missing: bool = False, profile_only: bool = False) -> bool:
+    p = row["profile"]; now = datetime.fromisoformat(row["fetched_at"]) if row.get("fetched_at") else datetime.now(timezone.utc)
+    source = row["source"]; region = row["region"]
     realm = p.get("realm", {}); guild = p.get("guild", {})
     pid = public_id(source, region, row["realm"], row["name"])
+    cur.execute("""SELECT fetched_at FROM marketlens_import.character_armory_profiles
+      WHERE source_game=%s AND public_id=%s AND (region,character_id)<>(%s,%s)""", (source,pid,region,p["id"]))
+    previous = cur.fetchone()
+    if previous and previous[0] >= now:
+        return False
     cur.execute("""DELETE FROM marketlens_import.character_armory_profiles
-      WHERE source_game=%s AND public_id=%s AND (region,character_id)<>(%s,%s)""", (source, pid, region, p["id"]))
+      WHERE source_game=%s AND public_id=%s AND (region,character_id)<>(%s,%s) AND fetched_at<%s""",
+                (source, pid, region, p["id"], now))
     cur.execute("""INSERT INTO marketlens_import.character_armory_profiles
       (source_game,public_id,region,character_id,realm_id,realm_name,realm_slug,name,name_slug,level,
        class_id,class_name,race_id,race_name,faction,gender,guild_name,average_item_level,
@@ -203,12 +210,22 @@ def save(cur, row: dict, *, preserve_missing: bool = False) -> None:
        faction=excluded.faction,gender=excluded.gender,guild_name=excluded.guild_name,
        average_item_level=excluded.average_item_level,equipped_item_level=excluded.equipped_item_level,
        achievement_points=excluded.achievement_points,last_login_at=excluded.last_login_at,
-       fetched_at=excluded.fetched_at,profile_json=excluded.profile_json""",
+       fetched_at=excluded.fetched_at,profile_json=excluded.profile_json
+       WHERE excluded.fetched_at>character_armory_profiles.fetched_at""",
       (source,pid,region,p["id"],realm.get("id"),realm.get("name",row["realm"]),realm.get("slug",row["realm_slug"]),
        p.get("name",row["name"]),row["name_slug"],p.get("level"),p.get("character_class",{}).get("id"),
        p.get("character_class",{}).get("name"),p.get("race",{}).get("id"),p.get("race",{}).get("name"),
        p.get("faction",{}).get("name"),p.get("gender",{}).get("name"),guild.get("name"),p.get("average_item_level"),
        p.get("equipped_item_level"),p.get("achievement_points"),p.get("last_login_timestamp"),now,Json(p)))
+    if profile_only:
+        # A profile refresh must not replace an existing gear/spec snapshot with empty endpoints.
+        cur.execute("""INSERT INTO marketlens_import.character_armory_snapshots
+          (source_game,region,character_id,snapshot_at,profile_json,endpoint_status_json)
+          SELECT %s,%s,%s,%s,%s,'{}'::jsonb WHERE NOT EXISTS (
+            SELECT 1 FROM marketlens_import.character_armory_snapshots
+            WHERE source_game=%s AND region=%s AND character_id=%s)
+          ON CONFLICT DO NOTHING""", (source,region,p["id"],now,Json(p),source,region,p["id"]))
+        return True
     e = dict(row["endpoints"])
     # The full achievement list is ~290 KB per Retail character; pages only show the totals.
     if "achievements" in e:
@@ -229,7 +246,7 @@ def save(cur, row: dict, *, preserve_missing: bool = False) -> None:
       (source_game,region,character_id,snapshot_at,profile_json,specializations_json,equipment_json,
        statistics_json,professions_json,achievements_json,reputations_json,pvp_summary_json,
        appearance_json,character_media_json,endpoint_status_json)
-      VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+      VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
       (source,region,p["id"],now,Json(p),*snapshot_endpoints,Json(row["endpoint_status"])))
     equipped = e.get("equipment", {}).get("equipped_items", [])
     item_rows = [(source, region, p["id"], now, int(it.get("item", {}).get("id", 0)), Json(it))
@@ -238,6 +255,8 @@ def save(cur, row: dict, *, preserve_missing: bool = False) -> None:
         execute_values(cur, """INSERT INTO marketlens_import.character_armory_items
           (source_game,region,character_id,snapshot_at,item_id,item_json) VALUES %s
           ON CONFLICT DO NOTHING""", item_rows)
+
+    return True
 
 
 def main() -> None:
