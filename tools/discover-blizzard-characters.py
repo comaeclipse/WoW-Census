@@ -141,8 +141,8 @@ def guild_jobs(conn, source, catalogs, limit):
             cur.execute("""SELECT region,'',guild_slug,count(*),NULL::text FROM marketlens_import.forever_armory_profiles
                 WHERE guild_slug<>'' AND region=ANY(%s) GROUP BY 1,2,3""", (list(REGIONS),))
         else:
-            cur.execute("""SELECT region,coalesce(profile_json->'guild'->'realm'->>'slug',realm_slug),
-                guild_name,count(*),profile_json->'guild'->'key'->>'href'
+            cur.execute("""SELECT region,coalesce(guild_realm_slug,realm_slug),
+                guild_name,count(*),guild_href
                 FROM marketlens_import.character_armory_profiles
                 WHERE source_game='mop-classic' AND guild_name<>'' AND region=ANY(%s) GROUP BY 1,2,3,5""", (list(REGIONS),))
         for region, realm, guild, size, href in cur:

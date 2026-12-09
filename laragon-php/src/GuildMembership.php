@@ -170,7 +170,7 @@ function guild_apply_membership(string $source, array $guild): array {
         EXTRACT(EPOCH FROM last_login_at) AS login
       FROM character_armory_profiles
       WHERE source_game=? AND region=? AND guild_name=? AND faction=?
-        AND regexp_replace(lower(profile_json #>> '{guild,realm,slug}'), '[^[:alnum:]]', '', 'g')=?",
+        AND regexp_replace(lower(guild_realm_slug), '[^[:alnum:]]', '', 'g')=?",
       [$source, $region, $name, $guild['faction'], $home]);
     if (!$profiles) return $guild;
     $members = $stored;
@@ -326,7 +326,7 @@ function guild_directory_membership(string $source, array $guilds): array {
   if ($profileCounts === null) {
     $profileCounts = [];
     foreach (Db::uncached("SELECT region,
-        regexp_replace(lower(coalesce(profile_json #>> '{guild,realm,slug}',realm_slug)), '[^[:alnum:]]', '', 'g') realm_key,
+        regexp_replace(lower(coalesce(guild_realm_slug,realm_slug)), '[^[:alnum:]]', '', 'g') realm_key,
         lower(guild_name) name_key,faction,count(*) n FROM character_armory_profiles
       WHERE source_game=? AND last_login_at>=CAST(? AS timestamptz) AND coalesce(guild_name,'')<>''
       GROUP BY 1,2,3,4", [$source, GUILD_ACTIVITY_START]) as $p) {

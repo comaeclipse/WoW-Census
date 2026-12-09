@@ -230,7 +230,7 @@ function armory_character_ids(string $source, string $realm, array $names, ?stri
       $guildSql = 'guild_name=?';
       $placeArgs[] = $guildName;
       if ($guildRealm !== null) {
-        $guildSql .= " AND regexp_replace(lower(profile_json#>>'{guild,realm,slug}'), '[^[:alnum:]]', '', 'g') = ?";
+        $guildSql .= " AND regexp_replace(lower(guild_realm_slug), '[^[:alnum:]]', '', 'g') = ?";
         $placeArgs[] = preg_replace('/[^\p{L}\p{N}]/u', '', mb_strtolower($guildRealm));
       }
       $placeSql = "($placeSql OR ($guildSql))";
@@ -257,12 +257,21 @@ function armory_character_rows(string $source, string $id): ?array {
     $p = Db::first('SELECT * FROM character_armory_profiles WHERE source_game=? AND public_id=? ORDER BY fetched_at DESC LIMIT 1', [$source, $id]);
     if (!$p) return null;
     // Retail reads the slim talent copy (tools/armory-slim-pg.sql): the raw response is ~95 KB of every spec and loadout.
-    $specs = $source === 'retail' ? '(SELECT sl.specializations FROM character_armory_slim sl
+    // ... whose talents are typed rows in character_armory_builds (tools/armory-builds-pg.sql).
+    $specs = $source === 'retail' ? '(SELECT COALESCE(sl.specializations, armory_build_json(sl.source_game,sl.region,sl.character_id,sl.snapshot_at)) FROM character_armory_slim sl
         WHERE sl.source_game=s.source_game AND sl.region=s.region AND sl.character_id=s.character_id AND sl.snapshot_at=s.snapshot_at)'
       : 's.specializations_json';
-    $s = Db::first("SELECT s.snapshot_at,s.statistics_json,s.achievements_json,
-        s.reputations_json,s.pvp_summary_json,s.character_media_json,COALESCE($specs, s.specializations_json) specializations_json
-      FROM character_armory_snapshots s WHERE s.source_game=? AND s.region=? AND s.character_id=? ORDER BY s.snapshot_at DESC LIMIT 1",
+    // Statistics, achievements, reputations, PvP and media are typed rows in character_armory_details
+    // (tools/armory-details-pg.sql); armory_details_json() rebuilds the keys read below in the response shape.
+    $s = Db::first("SELECT s.snapshot_at,
+        COALESCE(s.statistics_json, armory_details_json(d,'statistics')) statistics_json,
+        COALESCE(s.achievements_json, armory_details_json(d,'achievements')) achievements_json,
+        COALESCE(s.reputations_json, armory_details_json(d,'reputations')) reputations_json,
+        COALESCE(s.pvp_summary_json, armory_details_json(d,'pvp_summary')) pvp_summary_json,
+        COALESCE(s.character_media_json, armory_details_json(d,'character_media')) character_media_json,
+        COALESCE($specs, s.specializations_json) specializations_json
+      FROM character_armory_snapshots s LEFT JOIN character_armory_details d USING (source_game,region,character_id,snapshot_at)
+      WHERE s.source_game=? AND s.region=? AND s.character_id=? ORDER BY s.snapshot_at DESC LIMIT 1",
       [$source, $p['region'], $p['character_id']]);
     if (!$s) return null;
     // Gear, professions and the title come from the typed copies (tools/armory-typed-pg.sql), not the raw responses.

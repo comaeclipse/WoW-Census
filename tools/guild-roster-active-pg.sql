@@ -95,7 +95,7 @@ BEGIN
   DELETE FROM guild_profile_active_counts;
   INSERT INTO guild_profile_active_counts (source_game, region, realm_key, name_key, faction, members)
   SELECT source_game, COALESCE(region, ''),
-    regexp_replace(lower(COALESCE(profile_json #>> '{guild,realm,slug}', realm_slug, '')), '[^[:alnum:]]', '', 'g'),
+    regexp_replace(lower(COALESCE(guild_realm_slug, realm_slug, '')), '[^[:alnum:]]', '', 'g'),
     lower(guild_name), COALESCE(faction, ''), count(*)
   FROM character_armory_profiles
   WHERE last_login_at >= p_cutoff AND COALESCE(guild_name, '') <> ''

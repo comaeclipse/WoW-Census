@@ -24,17 +24,19 @@ CREATE OR REPLACE FUNCTION marketlens_import.refresh_armory_spec_counts() RETURN
 LANGUAGE plpgsql SET search_path = marketlens_import, public AS $$
 BEGIN
   CREATE TEMP TABLE armory_spec_counts_next ON COMMIT DROP AS
-  SELECT source_game, (profile_json->'active_spec'->>'id')::int spec_id, count(*) characters
+  SELECT source_game, active_spec_id spec_id, count(*) characters
   FROM character_armory_profiles
-  WHERE profile_json->'active_spec'->>'id' ~ '^[0-9]{1,9}$'
+  WHERE active_spec_id IS NOT NULL
   GROUP BY 1, 2;
 
   CREATE TEMP TABLE armory_spec_meta_next ON COMMIT DROP AS
   SELECT p.source_game, p.characters, COALESCE(s.with_spec, 0) with_spec, COALESCE(t.with_talents, 0) with_talents, p.fetched_at, now() calculated_at
   FROM (SELECT source_game, count(*) characters, max(fetched_at) fetched_at FROM character_armory_profiles GROUP BY 1) p
   LEFT JOIN (SELECT source_game, sum(characters) with_spec FROM armory_spec_counts_next GROUP BY 1) s USING (source_game)
-  LEFT JOIN (SELECT source_game, count(DISTINCT (region, character_id)) with_talents FROM character_armory_slim
-             WHERE jsonb_array_length(COALESCE(specializations#>'{specializations,0,loadouts,0,selected_class_talents}', '[]')) > 0
+  LEFT JOIN (SELECT s.source_game, count(DISTINCT (s.region, s.character_id)) with_talents
+             FROM character_armory_slim s LEFT JOIN character_armory_builds b USING (source_game, region, character_id, snapshot_at)
+             WHERE jsonb_array_length(COALESCE(s.specializations#>'{specializations,0,loadouts,0,selected_class_talents}', '[]')) > 0
+                OR 0 = ANY (b.trees)
              GROUP BY 1) t USING (source_game);
 
   DELETE FROM armory_spec_counts;

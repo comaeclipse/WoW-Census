@@ -42,7 +42,7 @@ SQL_PROFILES = """
 CREATE TEMP TABLE arm_prof ON COMMIT DROP AS
 SELECT DISTINCT ON (source_game, region, lower(realm_name), lower(name))
   source_game, region, lower(realm_name) lrealm, lower(name) lname, realm_name,
-  NULLIF(TRIM(COALESCE(guild_name,'')),'') guild, profile_json->'guild'->'realm'->>'name' grealm,
+  NULLIF(TRIM(COALESCE(guild_name,'')),'') guild, guild_realm_name grealm,
   level, EXTRACT(EPOCH FROM last_login_at)::bigint t
 FROM character_armory_profiles
 WHERE last_login_at IS NOT NULL AND source_game = ANY(%(sources)s) AND (%(since)s::timestamptz IS NULL OR fetched_at > %(since)s)

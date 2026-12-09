@@ -66,8 +66,10 @@ def main():
     dst = psycopg2.connect(args.dsn, application_name="wowcensus-armory-push")
     key = (args.source, args.since)
 
-    copy(src, dst, f"""SELECT {PROFILE_COLS.replace('profile_json', 'profile_json::text')}
-        FROM {S}character_armory_profiles WHERE source_game=%s AND fetched_at>=%s""", key,
+    # profile_json is typed columns on write (tools/armory-profile-typed-pg.sql): send it rebuilt from them,
+    # so the target's trigger fills the same columns.
+    copy(src, dst, f"""SELECT {PROFILE_COLS.replace('profile_json', S + 'armory_profile_json(p)::text')}
+        FROM {S}character_armory_profiles p WHERE source_game=%s AND fetched_at>=%s""", key,
          f"""INSERT INTO {S}character_armory_profiles ({PROFILE_COLS}) VALUES %s
          ON CONFLICT (source_game,region,character_id) DO UPDATE SET public_id=excluded.public_id,
            realm_id=excluded.realm_id,realm_name=excluded.realm_name,realm_slug=excluded.realm_slug,
@@ -83,11 +85,16 @@ def main():
     # Retail snapshots keep no raw specializations response (tools/armory-slim-pg.sql): send the slim copy
     # in the raw shape with its shared descriptions filled in, so the target's trigger rebuilds the same row.
     json_select = ",".join(f"s.{c}::text" for c in SNAP_JSON.split(",")).replace(
-        "s.specializations_json::text", f"""COALESCE(s.specializations_json, (SELECT {S}armory_slim_expand(x.specializations)
+        "s.specializations_json::text", f"""COALESCE(s.specializations_json, (SELECT {S}armory_slim_expand(COALESCE(x.specializations,
+                {S}armory_build_json(x.source_game,x.region,x.character_id,x.snapshot_at)))
             FROM {S}character_armory_slim x WHERE (x.source_game,x.region,x.character_id,x.snapshot_at)
               =(s.source_game,s.region,s.character_id,s.snapshot_at)))::text""")
+    # Statistics, PvP, reputations, media and achievements are typed rows (tools/armory-details-pg.sql).
+    for kind in ("statistics", "pvp_summary", "reputations", "character_media", "achievements"):
+        json_select = json_select.replace(f"s.{kind}_json::text", f"COALESCE(s.{kind}_json, {S}armory_details_json(d,'{kind}'))::text")
     copy(src, dst, f"""SELECT s.source_game,s.region,s.character_id,s.snapshot_at,{json_select}
-        FROM {S}character_armory_snapshots s WHERE s.source_game=%s AND s.snapshot_at>=%s""", key,
+        FROM {S}character_armory_snapshots s LEFT JOIN {S}character_armory_details d USING (source_game,region,character_id,snapshot_at)
+        WHERE s.source_game=%s AND s.snapshot_at>=%s""", key,
          f"""INSERT INTO {S}character_armory_snapshots (source_game,region,character_id,snapshot_at,{SNAP_JSON})
          VALUES %s ON CONFLICT DO NOTHING""",
          "(%s,%s,%s,%s," + ",".join(["%s::jsonb"] * 11) + ")", "snapshots")

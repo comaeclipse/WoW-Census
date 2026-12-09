@@ -42,7 +42,7 @@ BEGIN
     CASE p.class_id WHEN 1 THEN 'WARRIOR' WHEN 2 THEN 'PALADIN' WHEN 3 THEN 'HUNTER' WHEN 4 THEN 'ROGUE' WHEN 5 THEN 'PRIEST'
       WHEN 6 THEN 'DEATHKNIGHT' WHEN 7 THEN 'SHAMAN' WHEN 8 THEN 'MAGE' WHEN 9 THEN 'WARLOCK' WHEN 10 THEN 'MONK'
       WHEN 11 THEN 'DRUID' WHEN 12 THEN 'DEMONHUNTER' WHEN 13 THEN 'EVOKER' END class_file,
-    NULLIF(TRIM(COALESCE(p.guild_name, '')), '') guild, p.profile_json->'guild'->'realm'->>'name' grealm,
+    NULLIF(TRIM(COALESCE(p.guild_name, '')), '') guild, p.guild_realm_name grealm,
     EXTRACT(EPOCH FROM COALESCE(p.last_login_at, p.fetched_at))::bigint t,
     lower(regexp_replace(p.realm_name, '[[:space:]''-]', '', 'g')) slug,
     p.source_game || ':' || lower(regexp_replace(p.realm_name, '[[:space:]''-]', '', 'g')) || ':' || lower(p.name) ckey

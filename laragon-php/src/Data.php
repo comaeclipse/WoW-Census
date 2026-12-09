@@ -917,6 +917,22 @@ function inspect_talent_nodes(string $source): array {
   return $cache[$source] = $nodes;
 }
 
+/**
+ * The fields character_armory_records() reads from a slim specializations copy, rebuilt from the typed
+ * character_armory_builds columns of one query row (tools/armory-builds-pg.sql); [] when there is none.
+ */
+function armory_build_specs(array $r): array {
+  if ($r['active_spec_id'] === null && $r['active_spec_name'] === null && $r['build_talents'] === null && empty($r['has_loadout'])) return [];
+  $loadout = ['selected_hero_talent_tree' => ['name' => $r['hero_tree']]];
+  $keys = ['selected_class_talents', 'selected_spec_talents', 'selected_hero_talents'];
+  foreach (json_decode($r['build_talents'] ?: '[]', true) ?: [] as [$tree, $entry, $rank, $points, $talentId, $talentName, $spellId, $spellName])
+    $loadout[$keys[$tree]][] = ['id' => $entry, 'rank' => $rank, 'default_points' => $points, 'tooltip' => [
+      'talent' => ['id' => $talentId, 'name' => $talentName], 'spell_tooltip' => ['spell' => ['id' => $spellId, 'name' => $spellName]]]];
+  $hasLoadout = $r['has_loadout'] === true || $r['has_loadout'] === 't';
+  return ['active_specialization' => ['id' => $r['active_spec_id'], 'name' => $r['active_spec_name']],
+    'specializations' => $hasLoadout ? [['loadouts' => [$loadout]]] : []];
+}
+
 /** Latest Armory build and equipment of every edition tools/sync-character-armory.py enriches, normalized like character_inspects. */
 function character_armory_records(string $source): array {
   static $cache = [];
@@ -949,11 +965,19 @@ function character_armory_records(string $source): array {
   try {
     $rows = Db::uncached("SELECT p.region,p.character_id,p.name,p.realm_name,p.class_id,p.class_name,p.race_name,p.level,
         p.faction,p.guild_name,p.last_login_at,p.fetched_at,s.snapshot_at,
-        s.specializations specializations_json,s.equipment equipment_json,$talentSql classic_talents
+        s.specializations specializations_json,s.equipment equipment_json,$talentSql classic_talents,
+        b.active_spec_id,b.active_spec_name,b.has_loadout,b.hero_tree,
+        (SELECT json_agg(json_build_array(b.trees[i],b.entries[i],b.ranks[i],b.default_points[i],r.talent_id,r.talent_name,r.spell_id,r.spell_name) ORDER BY i)
+          FROM generate_subscripts(b.trees,1) i LEFT JOIN armory_talent_refs r ON r.ref_id=b.refs[i]) build_talents,
+        (SELECT json_agg(json_build_object('slot',json_build_object('type',g.slot_type),'item',json_build_object('id',g.item_id),
+            'name',v.name,'quality',json_build_object('type',v.quality),'enchantments',cardinality(g.enchants)>0) ORDER BY g.ord)
+          FROM character_armory_gear g JOIN armory_item_variants v USING (variant_id)
+          WHERE (g.source_game,g.region,g.character_id)=(p.source_game,p.region,p.character_id)) typed_gear
       FROM character_armory_profiles p JOIN LATERAL (
         SELECT snapshot_at,specializations,equipment FROM character_armory_slim s
         WHERE s.source_game=p.source_game AND s.region=p.region AND s.character_id=p.character_id
         ORDER BY snapshot_at DESC LIMIT 1) s ON true
+      LEFT JOIN character_armory_builds b ON (b.source_game,b.region,b.character_id,b.snapshot_at)=(p.source_game,p.region,p.character_id,s.snapshot_at)
       WHERE p.source_game=?$cutSql AND (p.region,p.character_id) > (?,?)
       ORDER BY p.region,p.character_id LIMIT 500", [$source, ...$cutArgs, $afterRegion, $afterId]);
   } catch (PDOException $e) {
@@ -965,7 +989,7 @@ function character_armory_records(string $source): array {
   foreach ($rows as $r) {
     $classFile = $classFiles[(int)$r['class_id']] ?? null;
     if ($classFile === null) continue;
-    $specs = json_decode($r['specializations_json'] ?: '{}', true) ?: [];
+    $specs = $r['specializations_json'] !== null ? (json_decode($r['specializations_json'], true) ?: []) : armory_build_specs($r);
     $activeID = (int)($specs['active_specialization']['id'] ?? 0);
     $list = [];
     if ($retail) {
@@ -993,7 +1017,9 @@ function character_armory_records(string $source): array {
       }
     }
     $build = describe_build(['class' => $classFile, 'spec' => $activeID ?: null, 'list' => $list], $source);
-    $equipment = json_decode($r['equipment_json'] ?: '{}', true) ?: [];
+    // Worn gear from the typed tables (tools/armory-typed-pg.sql); the slim JSON copy only for a character without them.
+    $equipment = $r['typed_gear'] !== null ? ['equipped_items' => json_decode($r['typed_gear'], true) ?: []]
+      : (json_decode($r['equipment_json'] ?: '{}', true) ?: []);
     $gear = armory_gear($equipment['equipped_items'] ?? []);
     $time = strtotime((string)($r['last_login_at'] ?: $r['snapshot_at'] ?: $r['fetched_at'])) ?: 0;
     // Tens of thousands of characters pick from the same few thousand talents and items: keep one

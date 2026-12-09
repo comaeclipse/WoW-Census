@@ -290,16 +290,20 @@ function classic_guild_armory_specs(string $source, array $guild): ?array {
     // Retail and MoP already name the active spec. Do not plan or evaluate the
     // Classic talent-tree JSON joins for these editions, or read raw Retail snapshots.
     if (in_array($source, ['retail', 'mop-classic'], true)) {
-      $table = $source === 'retail' ? 'character_armory_slim' : 'character_armory_snapshots';
-      $column = $source === 'retail' ? 'specializations' : 'specializations_json';
+      // Retail talents are typed rows in character_armory_builds (tools/armory-builds-pg.sql); a slim
+      // copy that did not rebuild exactly keeps its JSON.
+      $latest = $source === 'retail'
+        ? "SELECT COALESCE(s.specializations->'active_specialization'->>'name', b.active_spec_name) AS name
+          FROM character_armory_slim s LEFT JOIN character_armory_builds b USING (source_game,region,character_id,snapshot_at)
+          WHERE (s.source_game,s.region,s.character_id)=(p.source_game,p.region,p.character_id)
+            AND (s.specializations IS NOT NULL OR b.source_game IS NOT NULL) ORDER BY s.snapshot_at DESC LIMIT 1"
+        : "SELECT s.specializations_json->'active_specialization'->>'name' AS name
+          FROM character_armory_snapshots s
+          WHERE (s.source_game,s.region,s.character_id)=(p.source_game,p.region,p.character_id)
+            AND s.specializations_json IS NOT NULL ORDER BY s.snapshot_at DESC LIMIT 1";
       $rows = Db::uncached("SELECT p.class_id, spec.name, COUNT(*) AS n
         FROM character_armory_profiles p
-        CROSS JOIN LATERAL (
-          SELECT s.$column->'active_specialization'->>'name' AS name
-          FROM $table s
-          WHERE (s.source_game,s.region,s.character_id)=(p.source_game,p.region,p.character_id)
-            AND s.$column IS NOT NULL ORDER BY s.snapshot_at DESC LIMIT 1
-        ) spec
+        CROSS JOIN LATERAL ($latest) spec
         WHERE p.source_game=? AND p.public_id IN ($marks) AND spec.name IS NOT NULL
         GROUP BY p.class_id,spec.name ORDER BY n DESC,p.class_id,spec.name", [$source, ...$ids]);
     } else {

@@ -15,10 +15,10 @@ BEGIN
  IF NEW.source_game='forever' THEN RETURN NEW; END IF;
  auth := TG_TABLE_NAME='character_armory_profiles';
  IF auth THEN
-   r := coalesce(NEW.profile_json #>> '{guild,realm,name}', NEW.realm_name);
-   n := NEW.profile_json #>> '{guild,name}';
+   r := coalesce(NEW.guild_realm_name, NEW.realm_name);
+   n := NEW.guild_name;
    f := NEW.faction;
-   rk := regexp_replace(lower(coalesce(NEW.profile_json #>> '{guild,realm,slug}',NEW.realm_slug)), '[^[:alnum:]]','','g');
+   rk := regexp_replace(lower(coalesce(NEW.guild_realm_slug,NEW.realm_slug)), '[^[:alnum:]]','','g');
  ELSE
    rk := NEW.realm_key; n := NEW.name_key; f := NEW.faction;
    SELECT coalesce(m #>> '{character,realm,name}',m #>> '{character,realm,slug}') INTO r
@@ -48,9 +48,9 @@ INSERT INTO marketlens_import.armory_guild_catalog
  (source_game,region,realm_key,name_key,faction,realm_name,guild_name,authoritative)
 SELECT DISTINCT ON (source_game,region,rk,lower(n),faction)
  source_game,region,rk,lower(n),faction,r,n,true FROM (
- SELECT p.*, coalesce(profile_json #>> '{guild,realm,name}',realm_name) r,
- profile_json #>> '{guild,name}' n,
- regexp_replace(lower(coalesce(profile_json #>> '{guild,realm,slug}',realm_slug)),'[^[:alnum:]]','','g') rk
+ SELECT p.*, coalesce(guild_realm_name,realm_name) r,
+ guild_name n,
+ regexp_replace(lower(coalesce(guild_realm_slug,realm_slug)),'[^[:alnum:]]','','g') rk
  FROM marketlens_import.character_armory_profiles p
 ) p WHERE coalesce(n,'')<>'' AND coalesce(r,'')<>'' AND coalesce(rk,'')<>''
  AND faction IN ('Alliance','Horde')
