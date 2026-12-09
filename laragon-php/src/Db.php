@@ -17,6 +17,10 @@ final class Db {
           PDO::ATTR_STRINGIFY_FETCHES => false,
         ]);
       self::$pdo->exec('SET search_path TO ' . $cfg['schema']);
+      // Import transactions can briefly hold exclusive locks on shared views.
+      // A blocked page must release its PHP worker so unrelated pages can load.
+      // Leave CLI import/build connections unlimited.
+      if (PHP_SAPI !== 'cli') self::$pdo->exec("SET lock_timeout TO '3s'");
     }
     return self::$pdo;
   }
