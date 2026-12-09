@@ -24,7 +24,7 @@
 // characters, the observation tables and the sweep tables record every character any writer
 // touched in census_dirty. This pass deletes and recomputes only those characters' rows of
 // census_characters, census_guilds, census_sightings and census_seen in place, then rebuilds the
-// small tables (latest, rollups, seen rows, realm rows) from them. That writes megabytes where a
+// small tables (latest, rollups; seen rows and realm rows every CENSUS_SLOW_HOURS) from them. That writes megabytes where a
 // full build copies ~5 GB of tables and sorts every character (~12 GB of disk at its peak).
 // A full build runs instead when the tables predate the tracking or their shape, the collection
 // aliases or a collection's edition changed, a tracked table was truncated, more than
@@ -302,7 +302,18 @@ foreach ($rollups as $table => $select) $build($table, $select, 'source_game');
 $pdo->exec('RESET work_mem');
 $seenTable = $incremental ? 'census_seen' : 'census_seen_next';
 
+// census_seen_rows and census_realm_rows each scan a whole table (~7 minutes apiece on live, most of an
+// incremental pass), and nothing on the pages needs them to the minute. Incremental passes keep their last
+// build and rebuild them at most every CENSUS_SLOW_HOURS (default 3; 0 = every pass); full builds always do.
+$slowHours = (float)(getenv('CENSUS_SLOW_HOURS') === false ? 3 : getenv('CENSUS_SLOW_HOURS'));
+$slowStamp = getenv('CENSUS_SLOW_STAMP') ?: '/var/lib/wowcensus/census-slow-tables';
+$slowDue = !$incremental || $slowHours <= 0 || !is_file($slowStamp) || time() - filemtime($slowStamp) >= $slowHours * 3600
+  || !$tableExists('census_seen_rows') || !$tableExists('census_realm_rows');
+$slowTables = $slowDue ? ['census_seen_rows', 'census_realm_rows'] : [];
+if (!$slowDue) printf("census_seen_rows, census_realm_rows: built %.1f h ago, next after %g h\n", (time() - filemtime($slowStamp)) / 3600, $slowHours);
+
 // seen_activity()'s two small results per edition, from census_seen.
+if ($slowDue) {
 $t = microtime(true);
 $pdo->exec('DROP TABLE IF EXISTS census_seen_rows_next');
 $pdo->exec('CREATE TABLE census_seen_rows_next (source_game text NOT NULL, firsts text NOT NULL, spans text NOT NULL)');
@@ -313,6 +324,7 @@ foreach ($sources as $s) {
 }
 $pdo->exec('CREATE INDEX census_seen_rows_next_i0 ON census_seen_rows_next (source_game)');
 printf("%-18s %9s rows %6.1fs\n", 'census_seen_rows', count($sources), microtime(true) - $t);
+}
 
 // collection_aliases()'s answer, in its own order (canonical_game_sql() builds its CASE from it).
 $t = microtime(true);
@@ -329,6 +341,7 @@ $build('census_datasets', 'SELECT game, source_game FROM datasets', 'game');
 
 // realm_explorer_rows() per edition: the realm list groups every character of an edition by home
 // realm and region (~50 s live on WoW: Forever, with a 1 GB sort), so pages read these rows instead.
+if ($slowDue) {
 $t = microtime(true);
 $pdo->exec('DROP TABLE IF EXISTS census_realm_rows_next');
 $pdo->exec('CREATE TABLE census_realm_rows_next (source_game text NOT NULL, game text NOT NULL, realm text, collection_region text,
@@ -342,6 +355,7 @@ foreach ($sources as $s) {
 $pdo->exec('RESET work_mem');
 $pdo->exec('CREATE INDEX census_realm_rows_next_i0 ON census_realm_rows_next (source_game)');
 printf("%-18s %9s rows %6.1fs\n", 'census_realm_rows', number_format((int)$pdo->query('SELECT count(*) FROM census_realm_rows_next')->fetchColumn()), microtime(true) - $t);
+}
 
 // Item pages look up one item's auction scans; the primary key leads with game, so it can't serve that.
 $pdo->exec('CREATE INDEX IF NOT EXISTS local_auction_snapshots_item ON local_auction_snapshots (source_game, item_id)');
@@ -351,7 +365,7 @@ if ($dryRun) {
   printf("dry run: rolled back after %.1fs\n", microtime(true) - $started);
   exit(0);
 }
-foreach ([...$inPlace, 'census_latest', ...array_keys($rollups), 'census_seen_rows', 'census_aliases', 'census_datasets', 'census_realm_rows'] as $table) {
+foreach ([...$inPlace, 'census_latest', ...array_keys($rollups), ...$slowTables, 'census_aliases', 'census_datasets'] as $table) {
   $pdo->exec("DROP TABLE IF EXISTS $table");
   $pdo->exec("ALTER TABLE {$table}_next RENAME TO $table");
   foreach ($pdo->query("SELECT indexname FROM pg_indexes WHERE tablename = " . $quote($table) . " AND indexname LIKE " . $quote("{$table}_next_i%"))->fetchAll(PDO::FETCH_COLUMN) as $index)
@@ -361,6 +375,7 @@ $pdo->exec('DELETE FROM census_cache_meta');
 $st = $pdo->prepare('INSERT INTO census_cache_meta (version, built_at, fingerprint) VALUES (?, now(), ?)');
 $st->execute([$version, $fingerprint]);
 $pdo->commit();
+if ($slowDue && !@touch($slowStamp)) fwrite(STDERR, "warning: cannot write $slowStamp; census_seen_rows and census_realm_rows rebuild on every pass\n");
 // Incremental passes leave the deleted rows behind; vacuum them now so the tables stay their size.
 foreach ($incremental ? ['census_characters', 'census_guilds', 'census_sightings', 'census_seen'] : ['census_characters', 'census_latest', 'census_sightings', 'census_seen'] as $table)
   $pdo->exec($incremental ? "VACUUM (ANALYZE) $table" : "ANALYZE $table");

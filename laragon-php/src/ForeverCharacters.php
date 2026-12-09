@@ -108,13 +108,26 @@ function forever_typed_equipment_json(string $region, int $characterId): ?string
   return json_encode(['equipped_items' => $items]);
 }
 
+/** One talent in the specializations response shape, from the typed columns and its forever_talent_tooltips row. */
+function forever_typed_talent(array $r): ?array {
+  if ($r['talent_id'] === null && $r['spell_id'] === null) return null;
+  $talent = ['talent' => ['id' => $r['talent_id'] === null ? null : (int)$r['talent_id'], 'name' => $r['talent_name']],
+    'talent_rank' => $r['talent_rank'] === null ? null : (int)$r['talent_rank']];
+  $tip = ['spell' => ['id' => $r['spell_id'] === null ? null : (int)$r['spell_id'], 'name' => $r['spell_name']]];
+  foreach (['cast_time', 'power_cost', 'cooldown', 'range', 'description'] as $k) if ($r[$k] !== null) $tip[$k] = $r[$k];
+  return $talent + ['spell_tooltip' => $tip];
+}
+
 /** A character's newest talents from forever_armory_talents, in the specializations response shape, or null. */
 function forever_typed_specializations_json(string $region, int $characterId): ?string {
   try {
-    $rows = Db::all('SELECT group_index, specialization_index, is_active, specialization_name, spent_points, talent_json
-      FROM forever_armory_talents WHERE region=? AND character_id=?
-        AND snapshot_at=(SELECT max(snapshot_at) FROM forever_armory_talents WHERE region=? AND character_id=?)
-      ORDER BY group_index, specialization_index, talent_index', [$region, $characterId, $region, $characterId]);
+    // talent_json is NULL once tools/armory-json-slim-pg.sql has moved the tooltip to forever_talent_tooltips.
+    $rows = Db::all('SELECT t.group_index, t.specialization_index, t.is_active, t.specialization_name, t.spent_points, t.talent_json,
+        t.talent_id, t.talent_name, t.talent_rank, t.spell_id, x.spell_name, x.cast_time, x.power_cost, x.cooldown, x.range, x.description
+      FROM forever_armory_talents t LEFT JOIN forever_talent_tooltips x ON x.tooltip_id = t.tooltip_id
+      WHERE t.region=? AND t.character_id=?
+        AND t.snapshot_at=(SELECT max(snapshot_at) FROM forever_armory_talents WHERE region=? AND character_id=?)
+      ORDER BY t.group_index, t.specialization_index, t.talent_index', [$region, $characterId, $region, $characterId]);
   } catch (PDOException $e) {
     if (in_array($e->getCode(), ['42P01', '42703'], true)) return null;
     throw $e;
@@ -126,7 +139,7 @@ function forever_typed_specializations_json(string $region, int $characterId): ?
     $groups[$g]['is_active'] = $r['is_active'] === true || $r['is_active'] === 't';
     $groups[$g]['specializations'][$sp] ??= ['specialization_name' => $r['specialization_name'],
       'spent_points' => $r['spent_points'] === null ? null : (int)$r['spent_points'], 'talents' => []];
-    if ($talent = forever_json($r['talent_json'])) $groups[$g]['specializations'][$sp]['talents'][] = $talent;
+    if ($talent = forever_json($r['talent_json']) ?: forever_typed_talent($r)) $groups[$g]['specializations'][$sp]['talents'][] = $talent;
   }
   foreach ($groups as &$group) $group['specializations'] = array_values($group['specializations']);
   unset($group);
