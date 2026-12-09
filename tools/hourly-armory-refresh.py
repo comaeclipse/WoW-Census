@@ -261,12 +261,19 @@ def refresh_cache(conn, only_paths=None, page_timeout=10):
     token = os.environ["CF_API_TOKEN"]
     context = ssl._create_unverified_context()
     with conn, conn.cursor() as cur:
+        # nginx and Cloudflare keep a page for at most an hour, so an older entry has nothing left to refresh.
+        if only_paths is None:
+            cur.execute("""DELETE FROM marketlens_import.hourly_armory_cache
+                WHERE queued_at < now() - interval '2 hours'""")
+            if cur.rowcount:
+                print(f"Dropped {cur.rowcount} page refreshes older than 2 hours", flush=True)
         cur.execute("""SELECT path, queued_at FROM marketlens_import.hourly_armory_cache
             WHERE CASE WHEN %s::text[] IS NULL THEN true
                        ELSE path = ANY(%s::text[]) END
             ORDER BY queued_at LIMIT 1200""", (only_paths, only_paths))
         paths = dict(cur.fetchall())
     refreshed = []
+    gone = []
     deadline = time.monotonic() + 600
     for path in paths:
         if time.monotonic() >= deadline:
@@ -278,8 +285,20 @@ def refresh_cache(conn, only_paths=None, page_timeout=10):
             with urllib.request.urlopen(request, context=context, timeout=page_timeout) as response:
                 if response.status == 200 and f"https://{host}{path}".encode() in response.read():
                     refreshed.append(path)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (404, 410):
+                gone.append(path)
+            else:
+                print(f"Origin refresh deferred for {path}: {exc}", flush=True)
         except OSError as exc:
             print(f"Origin refresh deferred for {path}: {exc}", flush=True)
+    if gone:
+        with conn, conn.cursor() as cur:
+            execute_values(cur, """DELETE FROM marketlens_import.hourly_armory_cache AS pending
+                USING (VALUES %s) AS missing(path, queued_at)
+                WHERE pending.path=missing.path AND pending.queued_at=missing.queued_at""",
+                [(path, paths[path]) for path in gone])
+        print(f"Dropped {len(gone)} page refreshes for pages that do not exist", flush=True)
     purged = 0
     for offset in range(0, len(refreshed), 25):
         batch = refreshed[offset:offset + 25]

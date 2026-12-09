@@ -74,6 +74,7 @@ BEGIN
  RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS queue_armory_guild_page ON marketlens_import.armory_guild_catalog;
-CREATE TRIGGER queue_armory_guild_page AFTER INSERT OR UPDATE ON marketlens_import.armory_guild_catalog
+-- New guilds only: an existing guild page expires from nginx and Cloudflare within the hour anyway.
+CREATE TRIGGER queue_armory_guild_page AFTER INSERT ON marketlens_import.armory_guild_catalog
  FOR EACH ROW EXECUTE FUNCTION marketlens_import.queue_armory_guild_page();
 COMMIT;
