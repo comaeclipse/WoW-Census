@@ -22,6 +22,17 @@ CREATE TABLE IF NOT EXISTS guild_roster_active_meta (
   calculated_at timestamptz NOT NULL
 );
 
+-- Armory profiles in each guild that logged in on or after the cutoff: the directory's count for guilds with no stored roster.
+CREATE TABLE IF NOT EXISTS guild_profile_active_counts (
+  source_game text NOT NULL,
+  region text NOT NULL,
+  realm_key text NOT NULL,
+  name_key text NOT NULL,
+  faction text NOT NULL,
+  members integer NOT NULL,
+  PRIMARY KEY (source_game, region, realm_key, name_key, faction)
+);
+
 CREATE OR REPLACE FUNCTION marketlens_import.refresh_guild_roster_active_counts(p_cutoff timestamptz) RETURNS void
 LANGUAGE plpgsql SET search_path = marketlens_import, public AS $$
 DECLARE
@@ -43,7 +54,7 @@ BEGIN
 
   -- Each distinct member once, with what the Armory says.
   CREATE TEMP TABLE gra_people ON COMMIT DROP AS
-  SELECT DISTINCT ON (g.source_game, g.region, g.character_id) g.source_game, g.region, g.character_id, g.member_name, g.member_realm,
+  SELECT DISTINCT ON (g.source_game, g.region, g.character_id) g.source_game, g.region, g.character_id,
     (COALESCE(p.last_login_at, fp.last_login_at) >= p_cutoff OR v.last_login_at >= p_cutoff) AS active
   FROM gra_members g
   LEFT JOIN character_armory_profiles p ON g.source_game <> 'forever' AND p.source_game = g.source_game AND p.region = g.region AND p.character_id = g.character_id
@@ -52,7 +63,8 @@ BEGIN
   ORDER BY g.source_game, g.region, g.character_id;
   ANALYZE gra_people;
 
-  -- The rest: a census sighting since the cutoff with the same name (and realm outside Forever) in the same region.
+  -- The rest: a census sighting since the cutoff with the same name (and realm outside Forever) in the same region,
+  -- under any name/realm the member is listed with (a member on several rosters can be listed differently).
   CREATE TEMP TABLE gra_sighted ON COMMIT DROP AS
   SELECT DISTINCT c.source_game, lower(c.name) member_name,
     CASE WHEN c.source_game = 'forever' THEN '' ELSE regexp_replace(lower(c.realm), '[^[:alnum:]]', '', 'g') END member_realm,
@@ -60,13 +72,14 @@ BEGIN
   FROM characters c
   WHERE c.last_seen >= cutoff_epoch
     AND c.source_game IN (SELECT DISTINCT source_game FROM gra_people)
-    AND (c.source_game, lower(c.name)) IN (SELECT source_game, member_name FROM gra_people WHERE active IS NOT TRUE);
+    AND (c.source_game, lower(c.name)) IN (SELECT m.source_game, m.member_name FROM gra_members m
+      JOIN gra_people a ON a.source_game = m.source_game AND a.region = m.region AND a.character_id = m.character_id AND a.active IS NOT TRUE);
   ANALYZE gra_sighted;
 
   UPDATE gra_people g SET active = true
-  FROM gra_sighted s
-  WHERE g.active IS NOT TRUE AND s.source_game = g.source_game AND s.member_name = g.member_name
-    AND s.member_realm = g.member_realm AND s.region = g.region;
+  FROM gra_members m JOIN gra_sighted s ON s.source_game = m.source_game AND s.member_name = m.member_name
+    AND s.member_realm = m.member_realm AND s.region = m.region
+  WHERE g.active IS NOT TRUE AND m.source_game = g.source_game AND m.region = g.region AND m.character_id = g.character_id;
 
   DELETE FROM guild_roster_active_counts;
   INSERT INTO guild_roster_active_counts (source_game, region, realm_key, name_key, faction, fetched_at, members)
@@ -79,9 +92,19 @@ BEGIN
     GROUP BY 1, 2, 3, 4, 5
   ) n USING (source_game, region, realm_key, name_key, faction);
 
+  DELETE FROM guild_profile_active_counts;
+  INSERT INTO guild_profile_active_counts (source_game, region, realm_key, name_key, faction, members)
+  SELECT source_game, COALESCE(region, ''),
+    regexp_replace(lower(COALESCE(profile_json #>> '{guild,realm,slug}', realm_slug, '')), '[^[:alnum:]]', '', 'g'),
+    lower(guild_name), COALESCE(faction, ''), count(*)
+  FROM character_armory_profiles
+  WHERE last_login_at >= p_cutoff AND COALESCE(guild_name, '') <> ''
+  GROUP BY 1, 2, 3, 4, 5;
+
   DELETE FROM guild_roster_active_meta;
   INSERT INTO guild_roster_active_meta (source_game, cutoff, calculated_at)
-  SELECT DISTINCT source_game, p_cutoff, now() FROM blizzard_guild_rosters;
+  SELECT source_game, p_cutoff, now() FROM blizzard_guild_rosters
+  UNION SELECT source_game, p_cutoff, now() FROM guild_profile_active_counts;
 END $$;
 
-GRANT SELECT ON guild_roster_active_counts, guild_roster_active_meta TO PUBLIC;
+GRANT SELECT ON guild_roster_active_counts, guild_roster_active_meta, guild_profile_active_counts TO PUBLIC;

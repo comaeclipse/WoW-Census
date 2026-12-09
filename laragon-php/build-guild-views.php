@@ -37,11 +37,28 @@ foreach (array_keys(GAMES) as $source) {
   }
   printf("%-20s %4d views %6.1fs\n", $source, count($dims['realm']) * count($dims['faction']), microtime(true) - $t);
 }
+// Each guild's census members seen since GUILD_ACTIVITY_START, for the guild directories (guild_census_active_counts()):
+// counting them during a render took ~5 s on Retail.
+$pdo->exec('DROP TABLE IF EXISTS census_guild_active_next');
+$pdo->exec('CREATE TABLE census_guild_active_next (version text NOT NULL, source_game text NOT NULL, guild_id text NOT NULL,
+  members integer NOT NULL, PRIMARY KEY (source_game, guild_id))');
+$activeRows = 0;
+foreach (array_keys(GAMES) as $source) {
+  foreach (array_chunk(guild_member_counts($source, strtotime(GUILD_ACTIVITY_START)), 1000, true) as $chunk) {
+    $params = [];
+    foreach ($chunk as $id => $n) array_push($params, $version, $source, (string)$id, $n);
+    $pdo->prepare('INSERT INTO census_guild_active_next VALUES ' . implode(',', array_fill(0, count($chunk), '(?,?,?,?)')))->execute($params);
+    $activeRows += count($chunk);
+  }
+}
 $pdo->beginTransaction();
 $pdo->exec("SELECT pg_advisory_xact_lock(hashtext('marketlens-census-cache'))");
+$pdo->exec('DROP TABLE IF EXISTS census_guild_active');
+$pdo->exec('ALTER TABLE census_guild_active_next RENAME TO census_guild_active');
+$pdo->exec('ALTER INDEX census_guild_active_next_pkey RENAME TO census_guild_active_pkey');
 $pdo->exec('CREATE INDEX census_guild_views_next_i0 ON census_guild_views_next (source_game, realm, faction)');
 $pdo->exec('DROP TABLE IF EXISTS census_guild_views');
 $pdo->exec('ALTER TABLE census_guild_views_next RENAME TO census_guild_views');
 $pdo->exec('ALTER INDEX census_guild_views_next_i0 RENAME TO census_guild_views_i0');
 $pdo->commit();
-printf("census_guild_views %d views for %s in %.1fs\n", $rows, $version, microtime(true) - $started);
+printf("census_guild_views %d views, census_guild_active %d guilds for %s in %.1fs\n", $rows, $activeRows, $version, microtime(true) - $started);

@@ -207,6 +207,40 @@ function guild_roster_active_counts(string $source): ?array {
   }
 }
 
+/**
+ * guild_member_counts($source, GUILD_ACTIVITY_START) as build-guild-views.php stored it for the published census
+ * tables (counting it during a render took ~5 s on Retail). Null when it was not stored for them.
+ */
+function guild_census_active_counts(string $source): ?array {
+  if (!census_cache_fresh() || ($version = Db::publishedVersion()) === null) return null;
+  try {
+    $rows = Db::uncached('SELECT guild_id, members FROM census_guild_active WHERE version=? AND source_game=?', [$version, $source]);
+  } catch (PDOException $e) {
+    if ($e->getCode() !== '42P01') throw $e;
+    return null;
+  }
+  if (!$rows && !Db::uncached('SELECT 1 FROM census_guild_active WHERE version=? LIMIT 1', [$version])) return null;
+  return array_column($rows, 'members', 'guild_id');
+}
+
+/**
+ * Armory profiles per guild identity (region, realm, name, faction) that logged in since GUILD_ACTIVITY_START,
+ * counted hourly by tools/guild-roster-active-pg.sql (a ~3 s query over every profile per render). Null when not counted.
+ */
+function guild_profile_active_counts(string $source): ?array {
+  try {
+    $meta = Db::first('SELECT cutoff FROM guild_roster_active_meta WHERE source_game=?', [$source]);
+    if (!$meta || strtotime($meta['cutoff']) !== strtotime(GUILD_ACTIVITY_START)) return null;
+    $counts = [];
+    foreach (Db::uncached('SELECT region, realm_key, name_key, faction, members FROM guild_profile_active_counts WHERE source_game=?', [$source]) as $p)
+      $counts[implode("\t", [$p['region'], $p['realm_key'], $p['name_key'], $p['faction']])] = (int)$p['members'];
+    return $counts;
+  } catch (PDOException $e) {
+    if ($e->getCode() !== '42P01') throw $e;
+    return null;
+  }
+}
+
 /** Count active roster members in bulk for the directory. */
 function guild_directory_membership(string $source, array $guilds): array {
   $byId = [];
@@ -282,7 +316,18 @@ function guild_directory_membership(string $source, array $guilds): array {
   } catch (PDOException $e) {
     if ($e->getCode() !== '42P01') throw $e;
   }
-  $censusCounts = guild_member_counts($source, strtotime(GUILD_ACTIVITY_START));
+  $censusCounts = guild_census_active_counts($source) ?? guild_member_counts($source, strtotime(GUILD_ACTIVITY_START));
+  $profileCounts = $source === 'forever' ? [] : guild_profile_active_counts($source);
+  if ($profileCounts === null) {
+    $profileCounts = [];
+    foreach (Db::uncached("SELECT region,
+        regexp_replace(lower(coalesce(profile_json #>> '{guild,realm,slug}',realm_slug)), '[^[:alnum:]]', '', 'g') realm_key,
+        lower(guild_name) name_key,faction,count(*) n FROM character_armory_profiles
+      WHERE source_game=? AND last_login_at>=CAST(? AS timestamptz) AND coalesce(guild_name,'')<>''
+      GROUP BY 1,2,3,4", [$source, GUILD_ACTIVITY_START]) as $p) {
+      $profileCounts[implode("\t", [$p['region'], $p['realm_key'], $p['name_key'], $p['faction']])] = (int)$p['n'];
+    }
+  }
   $directory = [];
   $homeRows = [];
   foreach ($guilds as $guild) {
@@ -292,7 +337,7 @@ function guild_directory_membership(string $source, array $guilds): array {
     $key = $identity ? implode("\t", $identity) : '';
     $automatic = $byIdentity[$key] ?? null;
     if ($automatic && (!$row || strtotime($automatic['fetched_at']) > strtotime($row['fetched_at']))) $row = $automatic;
-    $guild['members'] = $row['members'] ?? $censusCounts[$id] ?? 0;
+    $guild['members'] = $row['members'] ?? max($censusCounts[$id] ?? 0, $profileCounts[$key] ?? 0);
     if (!$guild['members']) continue;
     if ($source === 'forever' || $key === '') {
       $directory[$id] = $guild;
