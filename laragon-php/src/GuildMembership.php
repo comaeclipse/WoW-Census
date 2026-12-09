@@ -34,6 +34,10 @@ function guild_roster_member_activity(string $source, array $members): array {
       LEFT JOIN LATERAL (
         SELECT c.last_seen FROM characters c
         WHERE c.source_game=? AND lower(c.name)=r.name_key AND c.last_seen>=?
+          -- Only a newer sighting can change greatest() below. This bounds the
+          -- existing name/last_seen index scan without changing last-seen dates.
+          AND c.last_seen > greatest(extract(epoch FROM p.last_login_at),
+            extract(epoch FROM v.last_login_at), '-infinity'::numeric)
           AND collection_region_at(c.game,c.last_seen)=r.region $censusRealm
         ORDER BY c.last_seen DESC LIMIT 1
       ) sighting ON true

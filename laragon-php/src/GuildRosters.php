@@ -51,6 +51,31 @@ function guild_hash_id(string $source, string $scope, string $guild): string {
 
 function guild_path(string $source, string $id): string { return page_path($source, 'guilds') . '/' . $id . '/'; }
 
+/** Imported guild identities are available immediately, without a census rebuild. */
+function armory_guild_catalog(string $source): array {
+  static $cache = [];
+  if (isset($cache[$source])) return $cache[$source];
+  $edition = ['classic' => 'classic-era', 'classic-progression' => 'tbc-anniversary',
+    'mop-classic' => 'mop-classic', 'sod' => 'sod', 'hardcore' => 'hardcore', 'retail' => 'retail'][$source] ?? null;
+  if ($edition === null) return $cache[$source] = [];
+  try {
+    $rows = Db::uncached('SELECT region,realm_name,guild_name,faction FROM armory_guild_catalog WHERE source_game=?', [$source]);
+  } catch (PDOException $e) {
+    if ($e->getCode() !== '42P01') throw $e;
+    return $cache[$source] = [];
+  }
+  $guilds = [];
+  foreach ($rows as $r) {
+    $realm = "$r[region]:$edition:$r[realm_name]";
+    $game = "realm:$realm-$r[faction]";
+    $id = guild_id($source, $game, $r['guild_name']);
+    $guilds[$id] = ['id' => $id, 'source' => $source, 'game' => $game, 'scope' => $game,
+      'name' => $r['guild_name'], 'realm' => $realm, 'faction' => $r['faction'],
+      'members' => [], 'specs' => [], 'firstT' => 0, 'lastT' => 0];
+  }
+  return $cache[$source] = $guilds;
+}
+
 /** Distinct members per guild id, counting a character seen on several of a merged guild's realms once. */
 function guild_member_counts(string $source, int $since = 0): array {
   static $cache = [];
@@ -262,36 +287,43 @@ function classic_guild_armory_specs(string $source, array $guild): ?array {
   if (!$ids) return null;
   $marks = implode(',', array_fill(0, count($ids), '?'));
   try {
-    $rows = Db::uncached("SELECT p.class_id, spec.name, COUNT(*) AS n
+    // Retail and MoP already name the active spec. Do not plan or evaluate the
+    // Classic talent-tree JSON joins for these editions, or read raw Retail snapshots.
+    if (in_array($source, ['retail', 'mop-classic'], true)) {
+      $table = $source === 'retail' ? 'character_armory_slim' : 'character_armory_snapshots';
+      $column = $source === 'retail' ? 'specializations' : 'specializations_json';
+      $rows = Db::uncached("SELECT p.class_id, spec.name, COUNT(*) AS n
+        FROM character_armory_profiles p
+        CROSS JOIN LATERAL (
+          SELECT s.$column->'active_specialization'->>'name' AS name
+          FROM $table s
+          WHERE (s.source_game,s.region,s.character_id)=(p.source_game,p.region,p.character_id)
+            AND s.$column IS NOT NULL ORDER BY s.snapshot_at DESC LIMIT 1
+        ) spec
+        WHERE p.source_game=? AND p.public_id IN ($marks) AND spec.name IS NOT NULL
+        GROUP BY p.class_id,spec.name ORDER BY n DESC,p.class_id,spec.name", [$source, ...$ids]);
+    } else {
+      $rows = Db::uncached("SELECT p.class_id, tree.name, COUNT(*) AS n
       FROM character_armory_profiles p
       CROSS JOIN LATERAL (
-        (SELECT specializations_json FROM character_armory_snapshots s
-        WHERE p.source_game <> 'retail' AND (s.source_game,s.region,s.character_id)=(p.source_game,p.region,p.character_id)
-          AND s.specializations_json IS NOT NULL ORDER BY s.snapshot_at DESC LIMIT 1)
-        UNION ALL
-        -- Retail keeps no raw talent responses, only the slim copy (tools/armory-slim-pg.sql).
-        (SELECT specializations FROM character_armory_slim sl
-        WHERE p.source_game = 'retail' AND (sl.source_game,sl.region,sl.character_id)=(p.source_game,p.region,p.character_id)
-          AND sl.specializations IS NOT NULL ORDER BY sl.snapshot_at DESC LIMIT 1)
+        SELECT specializations_json FROM character_armory_snapshots s
+        WHERE (s.source_game,s.region,s.character_id)=(p.source_game,p.region,p.character_id)
+          AND s.specializations_json IS NOT NULL ORDER BY s.snapshot_at DESC LIMIT 1
       ) snapshot
       LEFT JOIN LATERAL (
         SELECT value FROM jsonb_array_elements(snapshot.specializations_json->'specialization_groups')
           WITH ORDINALITY AS groups(value, position)
         ORDER BY (value->>'is_active'='true') DESC NULLS LAST, position LIMIT 1
-      ) active_build ON p.source_game NOT IN ('mop-classic', 'retail')
+      ) active_build ON true
       LEFT JOIN LATERAL (
         SELECT COALESCE(value->>'specialization_name',value->'specialization'->>'name') AS name
         FROM jsonb_array_elements(active_build.value->'specializations') WITH ORDINALITY AS trees(value, position)
         WHERE (value->>'spent_points')::int > 0
         ORDER BY (value->>'spent_points')::int DESC, position LIMIT 1
       ) tree ON true
-      CROSS JOIN LATERAL (
-        SELECT CASE WHEN p.source_game IN ('mop-classic', 'retail')
-          THEN snapshot.specializations_json->'active_specialization'->>'name'
-          ELSE tree.name END AS name
-      ) spec
-      WHERE p.source_game=? AND p.public_id IN ($marks) AND spec.name IS NOT NULL
-      GROUP BY p.class_id,spec.name ORDER BY n DESC,p.class_id,spec.name", [$source, ...$ids]);
+      WHERE p.source_game=? AND p.public_id IN ($marks) AND tree.name IS NOT NULL
+      GROUP BY p.class_id,tree.name ORDER BY n DESC,p.class_id,tree.name", [$source, ...$ids]);
+    }
   } catch (PDOException $e) {
     if (in_array($e->getCode(), ['42P01', '42703'], true)) return null;
     throw $e;
@@ -307,7 +339,9 @@ function classic_guild_armory_specs(string $source, array $guild): ?array {
 
 function guild_has_unpublished_armory_refresh(string $source, string $id): bool {
   $published = Db::publishedVersion();
-  return $published ? guild_has_armory_refresh($source, $id, $published) : false;
+  // Census rebuilds append a revision to the import timestamp; it is not part of
+  // the timestamp accepted by PostgreSQL (see census_cache_fresh()).
+  return $published ? guild_has_armory_refresh($source, $id, explode('+', $published, 2)[0]) : false;
 }
 
 function guild_has_armory_refresh(string $source, string $id, ?string $after = null): bool {
@@ -360,6 +394,10 @@ function guild_roster(string $source, string $id): ?array {
     $matches = $current === null ? [] : array_values(array_map(fn($g) => $g + ['id' => $current],
       array_filter($guilds, fn($g) => guild_id($source, $g['game'], $g['guild']) === $current)));
   }
+  // Most guilds already resolved through the indexed census identity. Loading
+  // every imported guild here adds an edition-wide read and PHP hashing pass.
+  $imported = !$matches ? (armory_guild_catalog($source)[$id] ?? null) : null;
+  if (!$matches && $imported) $matches = [['game' => $imported['game'], 'guild' => $imported['name'], 'id' => $id]];
   if (!$matches) return $cache["$source-$id"] = null;
   $current = $matches[0]['id'];
   $guards = [];
@@ -376,7 +414,9 @@ function guild_roster(string $source, string $id): ?array {
     FROM $chars c WHERE c.rn=1 AND (c.cgame, c.guild) IN ($marks)
     ORDER BY c.level DESC NULLS LAST, c.name COLLATE \"C\"", $params);
   $connected = $source === 'mop-classic';
-  $guild = guild_rosters_from_rows($source, $rows, $connected, [])[$current] ?? null;
+  $guild = guild_rosters_from_rows($source, $rows, $connected, [])[$current] ?? $imported;
+  // An indexed identity can briefly outlive its census members during publishing.
+  $guild ??= armory_guild_catalog($source)[$id] ?? null;
   if ($guild === null) return $cache["$source-$id"] = null;
   $guild = guild_apply_membership($source, $guild);
   $armorySpecs = match ($source) {
