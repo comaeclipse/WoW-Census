@@ -194,16 +194,17 @@ function guild_apply_membership(string $source, array $guild): array {
 
 /**
  * Active members of every stored Blizzard roster of an edition, counted hourly by tools/guild-roster-active-pg.sql
- * (checking Retail's ~7M members per render took minutes). Null when they were not counted for this cutoff.
+ * (checking Retail's ~7M members per render took minutes) into guild_roster_active_counts. False when they were not
+ * counted for this cutoff.
  */
-function guild_roster_active_counts(string $source): ?array {
+function guild_roster_active_counted(string $source): bool {
   try {
     $meta = Db::first('SELECT cutoff FROM guild_roster_active_meta WHERE source_game=?', [$source]);
-    if (!$meta || strtotime($meta['cutoff']) !== strtotime(GUILD_ACTIVITY_START)) return null;
-    return Db::uncached('SELECT region, realm_key, name_key, faction, fetched_at, members FROM guild_roster_active_counts WHERE source_game=?', [$source]);
+    return $meta && strtotime($meta['cutoff']) === strtotime(GUILD_ACTIVITY_START)
+      && Db::first("SELECT to_regclass('guild_roster_active_counts') IS NOT NULL t")['t'];
   } catch (PDOException $e) {
     if ($e->getCode() !== '42P01') throw $e;
-    return null;
+    return false;
   }
 }
 
@@ -214,13 +215,13 @@ function guild_roster_active_counts(string $source): ?array {
 function guild_census_active_counts(string $source): ?array {
   if (!census_cache_fresh() || ($version = Db::publishedVersion()) === null) return null;
   try {
-    $rows = Db::uncached('SELECT guild_id, members FROM census_guild_active WHERE version=? AND source_game=?', [$version, $source]);
+    $counts = Db::pairs('SELECT guild_id, members::int FROM census_guild_active WHERE version=? AND source_game=?', [$version, $source]);
   } catch (PDOException $e) {
     if ($e->getCode() !== '42P01') throw $e;
     return null;
   }
-  if (!$rows && !Db::uncached('SELECT 1 FROM census_guild_active WHERE version=? LIMIT 1', [$version])) return null;
-  return array_column($rows, 'members', 'guild_id');
+  if (!$counts && !Db::uncached('SELECT 1 FROM census_guild_active WHERE version=? LIMIT 1', [$version])) return null;
+  return $counts;
 }
 
 /**
@@ -231,10 +232,9 @@ function guild_profile_active_counts(string $source): ?array {
   try {
     $meta = Db::first('SELECT cutoff FROM guild_roster_active_meta WHERE source_game=?', [$source]);
     if (!$meta || strtotime($meta['cutoff']) !== strtotime(GUILD_ACTIVITY_START)) return null;
-    $counts = [];
-    foreach (Db::uncached('SELECT region, realm_key, name_key, faction, members FROM guild_profile_active_counts WHERE source_game=?', [$source]) as $p)
-      $counts[implode("\t", [$p['region'], $p['realm_key'], $p['name_key'], $p['faction']])] = (int)$p['members'];
-    return $counts;
+    // Keyed like implode("\t", guild_blizzard_identity()).
+    return Db::pairs("SELECT concat_ws(E'\\t', region, realm_key, name_key, faction), members::int
+      FROM guild_profile_active_counts WHERE source_game=?", [$source]);
   } catch (PDOException $e) {
     if ($e->getCode() !== '42P01') throw $e;
     return null;
@@ -243,19 +243,36 @@ function guild_profile_active_counts(string $source): ?array {
 
 /** Count active roster members in bulk for the directory. */
 function guild_directory_membership(string $source, array $guilds): array {
+  // Retail has ~100k guilds here (census + Armory catalog). Every per-guild structure below is kept
+  // small (strings and ints, rows streamed) so the page stays well inside PHP's 512 MB.
   $known = [];
   foreach ($guilds as $g) $known[guild_id($source, $g['game'], $g['name'])] = true;
-  foreach (armory_guild_catalog($source) as $id => $g) {
-    if (!isset($known[$id])) { $g['members'] = 0; $guilds[] = $g; }
+  if (($edition = armory_guild_catalog_edition($source)) !== null) {
+    try {
+      Db::each('SELECT region,realm_name,guild_name,faction FROM armory_guild_catalog WHERE source_game=?', [$source],
+        function ($r) use ($source, $edition, &$known, &$guilds) {
+          $realm = "$r[region]:$edition:$r[realm_name]";
+          $game = "realm:$realm-$r[faction]";
+          $id = guild_id($source, $game, $r['guild_name']);
+          if (isset($known[$id])) return;
+          $known[$id] = true;
+          $guilds[] = ['game' => $game, 'name' => $r['guild_name'], 'realm' => $realm, 'faction' => $r['faction'], 'members' => 0];
+        });
+    } catch (PDOException $e) {
+      if ($e->getCode() !== '42P01') throw $e;
+    }
   }
+  $known = null;
   $byId = [];
   $byIdentity = [];
   $requested = [];
+  // implode("\t", guild_blizzard_identity()) per guild ('' without one), and the set of them.
+  $keys = [];
   $wanted = [];
-  foreach ($guilds as $guild) {
+  foreach ($guilds as $i => $guild) {
     $identity = guild_blizzard_identity($source, $guild + ['scope' => guild_scope($source, $guild['game'])]);
-    if (!$identity) continue;
-    $wanted[implode("\t", $identity)] = array_combine(['region', 'realm_key', 'name_key', 'faction'], $identity);
+    $keys[$i] = $identity ? implode("\t", $identity) : '';
+    if ($identity) $wanted[$keys[$i]] = true;
   }
   try {
     $rows = Db::uncached("SELECT DISTINCT ON (guild_id) guild_id, stored_at AS fetched_at,
@@ -286,19 +303,20 @@ function guild_directory_membership(string $source, array $guilds): array {
       if (!isset($byIdentity[$key]) || strtotime($row['fetched_at']) > strtotime($byIdentity[$key]['fetched_at'])) $byIdentity[$key] = $row;
     }
   }
-  $precounted = guild_roster_active_counts($source);
-  if ($precounted !== null) {
-    foreach ($precounted as $row) {
-      $key = implode("\t", [$row['region'], $row['realm_key'], $row['name_key'], $row['faction']]);
-      if (!isset($wanted[$key])) continue;
-      if (isset($byIdentity[$key]) && strtotime($row['fetched_at']) <= strtotime($byIdentity[$key]['fetched_at'])) continue;
-      $row['members'] = (int)$row['members'];
-      $byIdentity[$key] = $row;
-    }
+  if (guild_roster_active_counted($source)) {
+    // Streamed: only the two fields the directory reads are kept per guild.
+    Db::each("SELECT concat_ws(E'\t', region, realm_key, name_key, faction) k, fetched_at, members
+      FROM guild_roster_active_counts WHERE source_game=?", [$source], function ($row) use ($wanted, &$byIdentity) {
+        $key = $row['k'];
+        if (!isset($wanted[$key])) return;
+        if (isset($byIdentity[$key]) && strtotime($row['fetched_at']) <= strtotime($byIdentity[$key]['fetched_at'])) return;
+        $byIdentity[$key] = ['fetched_at' => $row['fetched_at'], 'members' => (int)$row['members']];
+      });
     $wanted = [];
   }
+  $wanted = array_map(fn($k) => array_combine(['region', 'realm_key', 'name_key', 'faction'], explode("\t", $k)), array_keys($wanted));
   try {
-    foreach (array_chunk(array_values($wanted), 64) as $chunk) {
+    foreach (array_chunk($wanted, 64) as $chunk) {
       $rows = Db::uncached("SELECT r.region,r.realm_key,r.name_key,r.faction,r.fetched_at,r.members AS roster
         FROM blizzard_guild_rosters r JOIN jsonb_to_recordset(CAST(? AS jsonb))
           AS w(region text,realm_key text,name_key text,faction text) USING (region,realm_key,name_key,faction)
@@ -335,11 +353,11 @@ function guild_directory_membership(string $source, array $guilds): array {
   }
   $directory = [];
   $homeRows = [];
-  foreach ($guilds as $guild) {
+  foreach ($guilds as $i => $guild) {
     $id = guild_id($source, $guild['game'], $guild['name']);
     $row = $byId[$id] ?? null;
-    $identity = guild_blizzard_identity($source, $guild + ['scope' => guild_scope($source, $guild['game'])]);
-    $key = $identity ? implode("\t", $identity) : '';
+    $key = $keys[$i];
+    $identity = $key === '' ? null : explode("\t", $key);
     $automatic = $byIdentity[$key] ?? null;
     if ($automatic && (!$row || strtotime($automatic['fetched_at']) > strtotime($row['fetched_at']))) $row = $automatic;
     $guild['members'] = $row['members'] ?? max($censusCounts[$id] ?? 0, $profileCounts[$key] ?? 0);

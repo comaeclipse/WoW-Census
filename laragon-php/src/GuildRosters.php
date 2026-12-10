@@ -51,12 +51,17 @@ function guild_hash_id(string $source, string $scope, string $guild): string {
 
 function guild_path(string $source, string $id): string { return page_path($source, 'guilds') . '/' . $id . '/'; }
 
+/** The realm-key edition of an edition's armory_guild_catalog rows; null for editions without one. */
+function armory_guild_catalog_edition(string $source): ?string {
+  return ['classic' => 'classic-era', 'classic-progression' => 'tbc-anniversary',
+    'mop-classic' => 'mop-classic', 'sod' => 'sod', 'hardcore' => 'hardcore', 'retail' => 'retail'][$source] ?? null;
+}
+
 /** Imported guild identities are available immediately, without a census rebuild. */
 function armory_guild_catalog(string $source): array {
   static $cache = [];
   if (isset($cache[$source])) return $cache[$source];
-  $edition = ['classic' => 'classic-era', 'classic-progression' => 'tbc-anniversary',
-    'mop-classic' => 'mop-classic', 'sod' => 'sod', 'hardcore' => 'hardcore', 'retail' => 'retail'][$source] ?? null;
+  $edition = armory_guild_catalog_edition($source);
   if ($edition === null) return $cache[$source] = [];
   try {
     $rows = Db::uncached('SELECT region,realm_name,guild_name,faction FROM armory_guild_catalog WHERE source_game=?', [$source]);

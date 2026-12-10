@@ -225,6 +225,27 @@ final class Db {
     return $rows;
   }
 
+  /**
+   * A two-column query as [first column => second column], never from APCu. For large lookups:
+   * no intermediate row arrays (100k rows cost ~100 MB as rows, a fraction of that as pairs).
+   */
+  public static function pairs(string $sql, array $params = []): array {
+    $st = self::pdo()->prepare($sql);
+    foreach (array_values($params) as $i => $v)
+      $st->bindValue($i + 1, $v, is_int($v) ? PDO::PARAM_INT : (is_null($v) ? PDO::PARAM_NULL : PDO::PARAM_STR));
+    $st->execute();
+    return $st->fetchAll(PDO::FETCH_KEY_PAIR);
+  }
+
+  /** Calls $fn with each row (as strings) without holding the whole result as PHP arrays; never from APCu. */
+  public static function each(string $sql, array $params, callable $fn): void {
+    $st = self::pdo()->prepare($sql);
+    foreach (array_values($params) as $i => $v)
+      $st->bindValue($i + 1, $v, is_int($v) ? PDO::PARAM_INT : (is_null($v) ? PDO::PARAM_NULL : PDO::PARAM_STR));
+    $st->execute();
+    while (($row = $st->fetch(PDO::FETCH_ASSOC)) !== false) $fn($row);
+  }
+
   public static function first(string $sql, array $params = []): ?array {
     return self::all($sql, $params)[0] ?? null;
   }
