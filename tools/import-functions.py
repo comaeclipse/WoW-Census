@@ -170,7 +170,8 @@ def import_market(db, body, digest, source):
                 db.executemany(snapshot_sql, snapshot_batch)
                 snapshot_batch.clear()
             exact += 1
-            day = int(datetime.fromtimestamp(t, timezone.utc).strftime("%Y%m%d"))
+            # history.ts is the UTC day number (unix time // 86400), as the Retail API importer writes it.
+            day = int(t) // 86400
             if day not in daily or t > daily[day][0]:
                 daily[day] = (t, values)
         prior = existing.get(item_id)

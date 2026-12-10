@@ -1,5 +1,5 @@
 [Unit]
-Description=Thin auction-house scans older than 7 days to one per item per realm per month
+Description=Nightly retention: thin auction scans and price history to monthly after 7 days, drop old sightings and receipts
 After=postgresql.service
 Wants=postgresql.service
 

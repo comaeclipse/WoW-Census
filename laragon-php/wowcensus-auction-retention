@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
-# Nightly: auction-house scans older than 7 days thin to one per item per realm per month
-# (tools/auction-retention-pg.sql). Plain VACUUM lets new scans reuse the freed space.
+# Nightly retention:
+#   auction-house scans older than 7 days thin to one per item per realm per month (tools/auction-retention-pg.sql);
+#   price history the same way, daily sightings and upload receipts after 30 days (tools/data-retention-pg.sql).
+# Plain VACUUM lets new rows reuse the freed space.
 set -euo pipefail
-nice -n 19 ionice -c 3 runuser -u postgres -- psql -Xq -v ON_ERROR_STOP=1 marketlens \
-  -c "SET statement_timeout='40min'" -c "CALL marketlens_import.auction_snapshot_retention(7, false)"
-nice -n 19 ionice -c 3 runuser -u postgres -- psql -Xq -v ON_ERROR_STOP=1 marketlens \
-  -c "VACUUM (ANALYZE) marketlens_import.local_auction_snapshots"
+PSQL=(nice -n 19 ionice -c 3 runuser -u postgres -- psql -Xq -v ON_ERROR_STOP=1 marketlens)
+"${PSQL[@]}" -c "SET statement_timeout='40min'" -c "CALL marketlens_import.auction_snapshot_retention(7, false)"
+# The census does not read character_observations: skip its census_dirty triggers.
+"${PSQL[@]}" -c "SET statement_timeout='40min'" -c "SET session_replication_role = replica" \
+  -c "CALL marketlens_import.data_retention(7, false)"
+for t in local_auction_snapshots history character_observations character_pull_receipts; do
+  "${PSQL[@]}" -c "VACUUM (ANALYZE) marketlens_import.$t"
+done

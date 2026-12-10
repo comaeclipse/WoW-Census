@@ -137,10 +137,11 @@ END $$;
 DO $$
 BEGIN
   IF to_regclass('blizzard_guild_rosters') IS NOT NULL THEN
-    DROP TRIGGER IF EXISTS record_home_guild_observation ON blizzard_guild_rosters;
-    CREATE TRIGGER record_home_guild_observation AFTER INSERT OR UPDATE OF members,fetched_at ON blizzard_guild_rosters
+    -- CREATE OR REPLACE TRIGGER takes SHARE ROW EXCLUSIVE; DROP TRIGGER would block roster reads.
+    CREATE OR REPLACE TRIGGER record_home_guild_observation AFTER INSERT OR UPDATE OF members,fetched_at ON blizzard_guild_rosters
       FOR EACH ROW EXECUTE FUNCTION record_home_guild_observation();
-    -- Seed the current snapshot of any guild that predates the trigger.
+    -- Seed guilds that predate the trigger, once: a full pass expands every stored roster (~20 min).
+    IF EXISTS (SELECT 1 FROM homepage_guild_observations) THEN RETURN; END IF;
     INSERT INTO homepage_guild_observations (source_game,identity,day,observed_at)
     SELECT r.source_game,k.identity,home_observation_epoch(r.fetched_at)/86400,max(home_observation_epoch(r.fetched_at))
     FROM blizzard_guild_rosters r CROSS JOIN LATERAL home_guild_member_keys(r.source_game,r.region,r.members) k
