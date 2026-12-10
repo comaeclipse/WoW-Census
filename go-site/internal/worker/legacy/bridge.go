@@ -75,15 +75,21 @@ func Apply(ctx context.Context, tx pgx.Tx, items []feed.Item) error {
 		return err
 	}
 
-	// Current legacy state and the identity each key counted as before.
+	// Current legacy state and the identity each key counted as before. The
+	// region comes from the canonical collection (census_aliases maps old
+	// region-less collections to region-labelled ones), as the census does, so
+	// one character seen under both names resolves to one identity.
 	rows, err := tx.Query(ctx, `
 		SELECT u.e, u.g, u.k, c.character_key IS NOT NULL,
 		       coalesce(c.realm, ''), coalesce(c.name, ''),
-		       coalesce(marketlens_import.collection_region_at(c.game, c.last_seen), ''),
+		       coalesce(CASE WHEN coalesce(a.alias, c.game) ~ '^realm:(us|eu|kr|tw|cn):'
+		                     THEN split_part(coalesce(a.alias, c.game), ':', 2)
+		                     ELSE marketlens_import.collection_region_at(c.game, c.last_seen) END, ''),
 		       li.id
 		  FROM unnest($1::text[], $2::text[], $3::text[]) AS u(e, g, k)
 		  LEFT JOIN marketlens_import.characters c
 		         ON c.game = u.g AND c.source_game = u.e AND c.character_key = u.k
+		  LEFT JOIN marketlens_import.census_aliases a ON a.old_game = c.game
 		  LEFT JOIN wc.legacy_identity li
 		         ON li.source_game = u.e AND li.game = u.g AND li.character_key = u.k`, eds, games, cks)
 	if err != nil {

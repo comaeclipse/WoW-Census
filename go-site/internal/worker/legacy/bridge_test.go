@@ -28,6 +28,8 @@ CREATE TABLE marketlens_import.population_sweep_queries (game text, source_game 
   observed_at bigint, filter text, observed bigint, total bigint, capped bigint);
 CREATE FUNCTION marketlens_import.collection_region_at(collection_game text, observed_at bigint) RETURNS text
   LANGUAGE sql IMMUTABLE AS $$ SELECT CASE WHEN collection_game ~ '^realm:(us|eu|kr|tw|cn):' THEN split_part(collection_game, ':', 2) END $$;
+CREATE TABLE marketlens_import.census_aliases (seq int NOT NULL, old_game text NOT NULL, alias text NOT NULL);
+INSERT INTO marketlens_import.census_aliases VALUES (1, 'realm:Whitemane-Alliance', 'realm:us:classic:Whitemane-Alliance');
 SELECT wc.install_legacy_feed();
 INSERT INTO wc.feed_consumer (name, owner, kinds) VALUES ('census', 'claude', '{character}');
 `
@@ -175,5 +177,18 @@ func TestTruncateReconcilesInBatches(t *testing.T) {
 	}
 	if n := count(t, d, `SELECT count(*) FROM wc.legacy_reconcile`); n != 0 {
 		t.Fatalf("reconcile cursor left behind")
+	}
+}
+
+func TestAliasedCollectionsShareOneIdentity(t *testing.T) {
+	d := setup(t)
+	char(t, d, "realm:Whitemane-Alliance", "Whitemane", "Alba", 10)
+	char(t, d, "realm:us:classic:Whitemane-Alliance", "Whitemane", "Alba", 12)
+	drain(t, d)
+	if n := count(t, d, `SELECT count(DISTINCT id) FROM wc.legacy_identity`); n != 1 {
+		t.Fatalf("one character under an aliased and a labelled collection = %d identities, want 1", n)
+	}
+	if n := count(t, d, `SELECT count(*) FROM wc.character_identity WHERE region = 'us'`); n != 1 {
+		t.Fatalf("identity region not taken from the alias")
 	}
 }
