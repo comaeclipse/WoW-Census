@@ -221,7 +221,7 @@ func skinHeatmap(rows []swatch) string {
 func (s *Server) skinColorsModel(ctx context.Context, source string) (*skinPageModel, error) {
 	forever := source == "forever"
 	factions := retailSkinFactions
-	queried := map[string]int{}
+	var queried map[string]int
 	samples := map[string][]store.SkinRow{}
 	var spectrumRows []store.SkinRow
 	var info *store.ForeverSkinData

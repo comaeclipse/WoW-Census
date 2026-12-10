@@ -190,11 +190,6 @@ func (s *Server) res() *siteResources {
 	return &resources
 }
 
-func censusCSSVersion(css string) string {
-	sum := sha256.Sum256([]byte(css))
-	return hex.EncodeToString(sum[:])[:12]
-}
-
 var reStyleFile = regexp.MustCompile(`^/(?:([a-z-]+)/)?(style\.[0-9a-f]{12}\.css)$`)
 
 // sharedFile answers the site-wide files; false when p is none of them.
