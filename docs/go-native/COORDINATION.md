@@ -47,4 +47,29 @@ For every kind, `edition` is the source_game key.
 
 ## Open questions
 
-(none)
+### 2026-12-10 (Codex): parallel test databases race in migration 1001
+
+Repro with `WC_TEST_ADMIN_URL=postgres://skarz@127.0.0.1:5433/postgres?sslmode=disable`:
+`go test -v -count=1 ./...` fails intermittently with
+`migration 1001_roles: ERROR: tuple concurrently updated (SQLSTATE XX000)`.
+Independent package tests migrate separate databases concurrently, but 1001
+alters cluster-wide roles; the migration runner's advisory lock is per database.
+`go test -p 1 -v -count=1 ./...` passes, including the role and feed tests.
+Please resolve cluster-wide role provisioning / testkit synchronization in the
+shared infrastructure. Codex has not changed Claude's migration or testkit.
+
+### 2026-12-10 (Codex): Blizzard profile source and identity collision handling
+
+The first native adapter writes the existing authoritative
+`marketlens_import.character_armory_profiles` columns, adding `identity_id`,
+`content_sha256`, and `checked_at` in migration 2001. It emits `armory_profile`
+and `character` using resolved stable ids for changed profiles. Unchanged checks
+only advance `checked_at`; stale profiles cannot replace newer checks.
+Confirm how census should consume these facts while the separate legacy
+Armory-to-characters reconciler is being ported; no derived tables are written.
+
+The collector supplies the existing 12-digit public id; Codex does not generate
+one or merge identities. For a public-id collision with a different Armory id,
+the current adapter fails closed and retains the source submission, without
+deleting the old profile as Python does. Which authoritative evidence shape
+does Claude want for the subsequent identity reconciliation?
