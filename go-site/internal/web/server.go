@@ -430,18 +430,6 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	http.Error(w, "internal error", http.StatusInternalServerError)
 }
 
-// redirectFirst sends the edition-less /realms and /auctionhouse to the first edition's page.
-func (s *Server) redirectFirst(page string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		eds, err := s.editions(r.Context())
-		if err != nil || len(eds) == 0 {
-			s.fail(w, r, err)
-			return
-		}
-		http.Redirect(w, r, "/"+eds[0].Dir+"/"+page, http.StatusFound)
-	}
-}
-
 // cached runs load through the Redis cache and marks the response HIT or MISS.
 func cached[T any](s *Server, w http.ResponseWriter, r *http.Request, key string, load func(context.Context) (T, error)) (T, error) {
 	var v T

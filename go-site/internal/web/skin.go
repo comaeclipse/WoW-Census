@@ -31,11 +31,6 @@ var editionArt = map[string]string{
 	"mop-classic": "MISTS OF PANDARIA", "retail": "RETAIL",
 }
 
-var editionColors = map[string]string{
-	"forever": "#007ea6", "classic-beta": "#4b8a9e", "classic-progression": "#7db642", "classic": "#f7b804",
-	"sod": "#00b1e1", "hardcore": "#ff4c02", "mop-classic": "#4abe7f", "retail": "#715ce8",
-}
-
 var editionIcons = map[string]string{
 	"forever": "wowforever", "classic-beta": "wowforever", "classic-progression": "tbc", "classic": "classic",
 	"sod": "sod", "hardcore": "hardcore", "mop-classic": "mop", "retail": "retail",
@@ -294,64 +289,6 @@ func discordLink(text string) string {
 	return `<a href="` + discordURL + `" target="_blank" rel="noopener">` + esc(text) + `</a>`
 }
 
-// seenRange is one range of the banner's "Seen recently" box: its count and the line it draws.
-type seenRange struct {
-	N        int64
-	FirstDay time.Time
-	Vals     []int64
-}
-
-type seenData struct {
-	LastDay          time.Time
-	All, Month, Week seenRange
-	DataFirstDay     time.Time
-}
-
-// seenActivity builds the box from per-day counts: "All" is the running total of characters by the
-// day they were first seen; 30 and 7 days count characters by the day they were last seen.
-func seenActivity(days []store.DayCount) *seenData {
-	if len(days) == 0 {
-		return nil
-	}
-	byDay := map[time.Time]store.DayCount{}
-	first, last := days[0].Day, days[0].Day
-	for _, d := range days {
-		x := byDay[d.Day]
-		x.Seen += d.Seen
-		x.New += d.New
-		byDay[d.Day] = x
-		if d.Day.Before(first) {
-			first = d.Day
-		}
-		if d.Day.After(last) && d.Seen > 0 {
-			last = d.Day
-		}
-	}
-	s := &seenData{LastDay: last, DataFirstDay: first}
-	var run int64
-	for d := first; !d.After(last); d = d.AddDate(0, 0, 1) {
-		run += byDay[d].New
-		s.All.Vals = append(s.All.Vals, run)
-	}
-	s.All.N, s.All.FirstDay = run, first
-	window := func(n int) seenRange {
-		start := last.AddDate(0, 0, -(n - 1))
-		if start.Before(first) {
-			start = first
-		}
-		r := seenRange{FirstDay: start}
-		for d := start; !d.After(last); d = d.AddDate(0, 0, 1) {
-			r.Vals = append(r.Vals, byDay[d].Seen)
-			r.N += byDay[d].Seen
-		}
-		return r
-	}
-	s.Month, s.Week = window(30), window(7)
-	return s
-}
-
-func dayLabel(t time.Time) string { return t.UTC().Format("Jan 2") }
-
 // sparkPoints maps values into the banner's 208 x 38 box (components/seen.php).
 func sparkPoints(vals []int64) []string {
 	if len(vals) == 0 {
@@ -374,47 +311,6 @@ func sparkPoints(vals []int64) []string {
 		pts[i] = fmt.Sprintf("%.1f,%.1f", x, 33-f*28)
 	}
 	return pts
-}
-
-func seenHTML(s *seenData) template.HTML {
-	if s == nil {
-		return ""
-	}
-	type rng struct {
-		key, label string
-		r          seenRange
-	}
-	ranges := []rng{{"all", "All", s.All}, {"30", "30", s.Month}, {"7", "7 days", s.Week}}
-	var b strings.Builder
-	b.WriteString("<div class=\"seen\" data-seen>\n<div class=\"hd\"><span>Seen recently</span><span class=\"rng\">")
-	for _, r := range ranges {
-		fmt.Fprintf(&b, `<button type="button" data-r="%s" aria-pressed="%t">%s</button>`, r.key, r.key == "30", esc(r.label))
-	}
-	b.WriteString("</span></div>\n")
-	for _, r := range ranges {
-		pts := sparkPoints(r.r.Vals)
-		line := strings.Join(pts, " ")
-		var endX, endY float64
-		fmt.Sscanf(pts[len(pts)-1], "%f,%f", &endX, &endY)
-		hidden := " hidden"
-		if r.key == "30" {
-			hidden = ""
-		}
-		fmt.Fprintf(&b, "<div class=\"seen-v\" data-r=\"%s\"%s>\n<div class=\"row\"><span class=\"n\">%s</span><span class=\"lbl\">characters</span>", r.key, hidden, commas(r.r.N))
-		if r.key == "all" {
-			b.WriteString(`<span class="d since">since ` + dayLabel(r.r.FirstDay) + `</span>`)
-		}
-		b.WriteString("</div>\n<svg viewBox=\"0 0 208 38\" preserveAspectRatio=\"none\" aria-hidden=\"true\">\n")
-		fmt.Fprintf(&b, "<defs><linearGradient id=\"seen-g-%[1]s\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#ffd75a\" stop-opacity=\".35\"/><stop offset=\"1\" stop-color=\"#ffd75a\" stop-opacity=\"0\"/></linearGradient></defs>\n", r.key)
-		b.WriteString("<line x1=\"0\" y1=\"12.5\" x2=\"208\" y2=\"12.5\" stroke=\"#3a2a10\" stroke-dasharray=\"2 3\"/>\n<line x1=\"0\" y1=\"25.5\" x2=\"208\" y2=\"25.5\" stroke=\"#3a2a10\" stroke-dasharray=\"2 3\"/>\n")
-		fmt.Fprintf(&b, "<path d=\"M%s L208,38 L0,38 Z\" fill=\"url(#seen-g-%s)\"/>\n", strings.ReplaceAll(line, " ", " L"), r.key)
-		fmt.Fprintf(&b, "<polyline points=\"%s\" fill=\"none\" stroke=\"#ffd75a\" stroke-width=\"1.5\" stroke-linejoin=\"round\" vector-effect=\"non-scaling-stroke\"/>\n", line)
-		fmt.Fprintf(&b, "<circle cx=\"%s\" cy=\"%.1f\" r=\"2.2\" fill=\"#fff3c0\" stroke=\"#ffd75a\"/>\n</svg>\n", trimFloat(endX-2), endY)
-		mid := r.r.FirstDay.Add(s.LastDay.Sub(r.r.FirstDay) / 2).Truncate(24 * time.Hour)
-		fmt.Fprintf(&b, "<div class=\"ax\"><span>%s</span><span>%s</span><span>%s</span></div>\n</div>\n", dayLabel(r.r.FirstDay), dayLabel(mid), dayLabel(s.LastDay))
-	}
-	b.WriteString("</div>\n<script>document.querySelectorAll('[data-seen]').forEach(function(box){box.querySelectorAll('.rng button').forEach(function(b){b.onclick=function(){box.querySelectorAll('.rng button').forEach(function(o){o.setAttribute('aria-pressed',String(o===b))});box.querySelectorAll('.seen-v').forEach(function(v){v.hidden=v.dataset.r!==b.dataset.r})}})})</script>")
-	return template.HTML(b.String())
 }
 
 // trimFloat prints like PHP's float-to-string: 206.0 -> "206", 205.5 -> "205.5".

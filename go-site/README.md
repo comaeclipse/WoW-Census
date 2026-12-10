@@ -1,5 +1,7 @@
 # WoWCensus in Go (PostgreSQL + Redis) — scaffold and demo
 
+Go push/PR checks and their current baseline are documented in [docs/ci.md](docs/ci.md).
+
 A working starting point for moving wowcensus.io off the PHP renderer (`laragon-php/`) onto one Go
 binary that reads PostgreSQL and caches page models in Redis.
 

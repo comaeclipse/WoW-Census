@@ -45,15 +45,6 @@ func className(cf string) string {
 	return cf
 }
 
-func classFileOf(name string) string {
-	for f, m := range classMeta {
-		if m[0] == name {
-			return f
-		}
-	}
-	return name
-}
-
 // inspectTime is inspect_time(): seconds since 1970 as "YYYY-MM-DD HH:MMZ".
 func inspectTime(t int64) string {
 	if t == 0 {
