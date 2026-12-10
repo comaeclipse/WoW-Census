@@ -11,9 +11,14 @@ import (
 	"wowcensus.io/go-site/internal/worker/legacy"
 )
 
-// The legacy tables, as on live (columns from marketlens_import).
+// The legacy tables, as on live (columns from marketlens_import). Ingest's
+// migrations create stricter copies in fresh databases (where the legacy
+// triggers are not installed: native ingest emits itself); replace them.
 const legacySchema = `
-CREATE SCHEMA marketlens_import;
+CREATE SCHEMA IF NOT EXISTS marketlens_import;
+DROP TABLE IF EXISTS marketlens_import.characters, marketlens_import.character_observations,
+  marketlens_import.character_location_observations, marketlens_import.population_sweeps,
+  marketlens_import.population_sweep_queries CASCADE;
 CREATE TABLE marketlens_import.characters (game text, source_game text, character_key text, full_name text, name text, realm text,
   guild text, level bigint, race text, class text, class_file text, zone text, first_seen bigint, last_seen bigint, seen_count bigint,
   PRIMARY KEY (game, source_game, character_key));
