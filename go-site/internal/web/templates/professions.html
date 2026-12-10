@@ -1,0 +1,59 @@
+{{define "main"}}{{$d := .Body}}
+  <style>
+    .pc-tallies{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:12px}
+    .pc-tally{display:grid;grid-template-columns:40px 1fr;gap:2px 9px;align-items:center;padding:8px 10px;
+      background:linear-gradient(#fff6d8,#ecd59c);border:1px solid #8a6a2a;border-radius:3px;box-shadow:inset 0 0 0 1px #fff7d8,0 1px 2px rgba(60,30,0,.35)}
+    .pc-tally .ti{grid-row:1 / span 2;width:40px;height:40px;border:2px solid #1a1206;outline:1px ridge #c8a050;border-radius:3px;overflow:hidden;background:#111}
+    .pc-tally .ti img{display:block;width:100%;height:100%}
+    .pc-tally .v{font:700 18px/1 'Cinzel',serif;color:#5a2a00}
+    .pc-tally .v small{font:700 11px Tahoma,Arial,sans-serif;color:#3a1a00}
+    .pc-tally .l{font:700 9px Tahoma,Arial,sans-serif;text-transform:uppercase;letter-spacing:.6px;color:#8a5a10}
+    .pc-cols{display:grid;grid-template-columns:1.1fr 1fr;gap:12px;margin-bottom:12px}
+    .pc-cols .ahwin{margin:0}
+    .ahtable .trade a,.ahtable .trade span{vertical-align:middle}
+    .ahtable .pair .ic + .ic{margin-left:-3px}
+    .ahtable .pair em{font-style:normal;color:#9a8a6a;padding:0 2px}
+    .ahtable .num b{color:#fff}
+    .pc-cols .qbar i{transition:none}
+    .pc-note{padding:6px 8px;font-size:10px;color:#d8b8a0;border-top:1px solid #2a2418;background:rgba(0,0,0,.25)}
+    .pc-note b{color:#ffd75a}
+    .pc-h{margin:2px 0 6px;padding-bottom:3px;border-bottom:1px dashed #b8955a;font:700 12px 'Cinzel',serif;color:#5a2a00;font-variant:small-caps;letter-spacing:.5px}
+    .pc-secs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+    .pc-sec{display:flex;gap:8px;align-items:center;padding:5px 8px;background:rgba(255,248,225,.7);border:1px solid #b8955a;color:#3a1a00;text-decoration:none}
+    .pc-sec:hover{box-shadow:0 0 0 1px #ffd75a}
+    .pc-sec .si{flex:none;width:26px;height:26px;border:1px solid #000;outline:1px solid #8a7040;border-radius:2px;overflow:hidden}
+    .pc-sec .si img{display:block;width:100%;height:100%}
+    .pc-sec b{display:block;font:700 11px Tahoma,Arial,sans-serif}
+    .pc-sec span{font-size:10px;color:#6a4a20}
+    .pc-classes{display:grid;grid-template-columns:repeat(9,1fr);gap:6px}
+    .pc-cls{padding:6px 5px;text-align:center;background:linear-gradient(#1c1810,#0e0c08);border:1px solid #000;outline:1px solid #8a7040;border-radius:3px}
+    .pc-cls img{width:30px;height:30px;border:1px solid #000;outline:1px solid #6a6050;border-radius:3px}
+    .pc-cls b{display:block;margin:3px 0 2px;font:700 10px Tahoma,Arial,sans-serif;text-shadow:0 1px 1px #000}
+    .pc-cls span{display:block;font-size:9px;color:#e8dcc0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .pc-cls span + span{color:#9a8a6a}
+    .pc-cls i{font-style:normal;color:#ffd75a}
+    .pc-cls span + span i{color:#b8a070}
+    .pf-board .trade a{display:inline-flex;align-items:center;gap:6px}
+    .pf-board .trade img{width:18px;height:18px;border:1px solid #000;outline:1px solid #6a6050;border-radius:2px}
+    @media (max-width:900px){.pc-tallies{grid-template-columns:1fr 1fr}.pc-cols{grid-template-columns:1fr}.pc-classes{grid-template-columns:repeat(3,1fr)}}
+    @media (max-width:560px){.pc-secs{grid-template-columns:1fr}.pf-board .qbar{display:none}}
+  </style>
+  <main class="main">
+    {{crumb .Ed "Auction House" (edURL .Ed "auction-house") "Professions" ""}}
+
+    {{banner (dict "art" "auction-house" "title" "Professions" "subtitle" (print $d.Subtitle " · TRADE SKILLS") "subtitle_color" "#ffe8a0" "stamp_id" "pfstamp")}}
+
+{{if $d.Census}}
+    {{section (dict "title" "Profession Census" "icon" "g" "sub" $d.CensusSub)}}
+{{$d.Census}}
+    {{endSection}}
+{{end}}
+    <div class="ahwin pf-board" style="margin-bottom:16px">
+      <div class="wt">Trade Board<small>professions ranked by listed asking value · click a trade for its market</small></div>
+      <table class="ahtable"><thead><tr><th class="rk">#</th><th>Profession</th><th class="num">Items</th><th class="num">Units</th><th class="num">Listed Value</th></tr></thead>
+        <tbody id="pfBoard"></tbody></table>
+    </div>
+
+    <div class="source">{{if $d.Census}}Census from armory profiles of sampled characters · {{end}}auction data from in-game scans, asking prices on listed auctions · an item can count toward more than one trade</div>
+  </main>
+{{end}}

@@ -12,17 +12,31 @@ import (
 
 var ErrNotFound = errors.New("not found")
 
-type Store struct{ db *pgxpool.Pool }
+// db reads the census data (on the Go server: the streaming replica of live's database, read-only);
+// site holds what the Go site writes itself (sessions, shoutbox, comments, votes) and its own tables.
+type Store struct{ db, site *pgxpool.Pool }
 
-func Open(ctx context.Context, url string) (*Store, error) {
+func Open(ctx context.Context, url, siteURL string) (*Store, error) {
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
 		return nil, err
 	}
-	return &Store{db: pool}, nil
+	st := &Store{db: pool, site: pool}
+	if siteURL != "" && siteURL != url {
+		if st.site, err = pgxpool.New(ctx, siteURL); err != nil {
+			pool.Close()
+			return nil, err
+		}
+	}
+	return st, nil
 }
 
-func (s *Store) Close()                         { s.db.Close() }
+func (s *Store) Close() {
+	if s.site != s.db {
+		s.site.Close()
+	}
+	s.db.Close()
+}
 func (s *Store) Ping(ctx context.Context) error { return s.db.Ping(ctx) }
 
 type Edition struct {
@@ -35,9 +49,8 @@ type Edition struct {
 }
 
 func (s *Store) Editions(ctx context.Context) ([]Edition, error) {
-	rows, err := s.db.Query(ctx, `SELECT e.key, e.dir, e.label, coalesce(nullif(e.nav, ''), e.label), coalesce(t.characters,0), coalesce(t.alliance,0),
-			coalesce(t.horde,0), coalesce(t.realms,0), t.newest
-		FROM editions e LEFT JOIN edition_totals t ON t.source_game = e.key ORDER BY e.sort`)
+	rows, err := s.site.Query(ctx, `SELECT e.key, e.dir, e.label, coalesce(nullif(e.nav, ''), e.label), 0::bigint, 0::bigint, 0::bigint, 0::bigint, NULL::timestamptz
+		FROM editions e ORDER BY e.sort`)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +80,7 @@ func (s *Store) Census(ctx context.Context, ed Edition) (Census, error) {
 	c := Census{Edition: ed}
 	var err error
 	agg := func(expr, key string, limit int) ([]Count, error) {
-		rows, err := s.db.Query(ctx, `SELECT `+expr+`, `+key+`, sum(n)::bigint,
+		rows, err := s.site.Query(ctx, `SELECT `+expr+`, `+key+`, sum(n)::bigint,
 				sum(n) FILTER (WHERE faction='Alliance')::bigint, sum(n) FILTER (WHERE faction='Horde')::bigint
 			FROM edition_race_class WHERE source_game=$1 GROUP BY 1 ORDER BY 3 DESC LIMIT $2`, ed.Key, limit)
 		if err != nil {
@@ -84,7 +97,7 @@ func (s *Store) Census(ctx context.Context, ed Edition) (Census, error) {
 	if c.Combos, err = agg("race || ' ' || class", "max(class_file)", 15); err != nil {
 		return c, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT b, '', count(*), count(*) FILTER (WHERE faction='Alliance'),
+	rows, err := s.site.Query(ctx, `SELECT b, '', count(*), count(*) FILTER (WHERE faction='Alliance'),
 			count(*) FILTER (WHERE faction='Horde')
 		FROM (SELECT faction, CASE WHEN level IS NULL OR level < 1 THEN 'unknown'
 		             WHEN level >= 60 AND $2 THEN '60'
@@ -117,7 +130,7 @@ type Realm struct {
 }
 
 func (s *Store) Realms(ctx context.Context, edition string, limit int) ([]Realm, error) {
-	rows, err := s.db.Query(ctx, `SELECT region, realm, characters, alliance, horde, guilds, coalesce(avg_level,0)::float8
+	rows, err := s.site.Query(ctx, `SELECT region, realm, characters, alliance, horde, guilds, coalesce(avg_level,0)::float8
 		FROM realm_totals WHERE source_game=$1 ORDER BY characters DESC LIMIT $2`, edition, limit)
 	if err != nil {
 		return nil, err
@@ -138,7 +151,7 @@ type Guild struct {
 }
 
 func (s *Store) Guilds(ctx context.Context, edition string, limit int) ([]Guild, error) {
-	rows, err := s.db.Query(ctx, `SELECT region, realm, guild, coalesce(faction,''), members, coalesce(max_level,0),
+	rows, err := s.site.Query(ctx, `SELECT region, realm, guild, coalesce(faction,''), members, coalesce(max_level,0),
 			coalesce(avg_level,0)::float8, last_seen
 		FROM guild_totals WHERE source_game=$1 ORDER BY members DESC, guild LIMIT $2`, edition, limit)
 	if err != nil {
@@ -174,7 +187,7 @@ func scanChar(r pgx.CollectableRow) (Character, error) {
 
 // GuildRoster returns the guild's summary and members, highest level first.
 func (s *Store) GuildRoster(ctx context.Context, edition, region, realm, guild string) (Guild, []Character, error) {
-	rows, err := s.db.Query(ctx, `SELECT region, realm, guild, coalesce(faction,''), members, coalesce(max_level,0),
+	rows, err := s.site.Query(ctx, `SELECT region, realm, guild, coalesce(faction,''), members, coalesce(max_level,0),
 			coalesce(avg_level,0)::float8, last_seen
 		FROM guild_totals WHERE source_game=$1 AND region=$2 AND realm=$3 AND guild=$4`, edition, region, realm, guild)
 	if err != nil {
@@ -186,7 +199,7 @@ func (s *Store) GuildRoster(ctx context.Context, edition, region, realm, guild s
 	} else if err != nil {
 		return g, nil, err
 	}
-	rows, err = s.db.Query(ctx, `SELECT `+charCols+` FROM characters
+	rows, err = s.site.Query(ctx, `SELECT `+charCols+` FROM characters
 		WHERE source_game=$1 AND coalesce(region,'')=$2 AND coalesce(realm,'')=$3 AND guild=$4
 		ORDER BY level DESC NULLS LAST, name LIMIT 500`, edition, region, realm, guild)
 	if err != nil {
@@ -197,7 +210,7 @@ func (s *Store) GuildRoster(ctx context.Context, edition, region, realm, guild s
 }
 
 func (s *Store) SearchCharacters(ctx context.Context, edition, prefix string, limit int) ([]Character, error) {
-	rows, err := s.db.Query(ctx, `SELECT `+charCols+` FROM characters
+	rows, err := s.site.Query(ctx, `SELECT `+charCols+` FROM characters
 		WHERE source_game=$1 AND lower(name) LIKE lower($2) || '%' ESCAPE '\'
 		ORDER BY lower(name), last_seen DESC NULLS LAST LIMIT $3`, edition, escapeLike(prefix), limit)
 	if err != nil {
@@ -207,7 +220,7 @@ func (s *Store) SearchCharacters(ctx context.Context, edition, prefix string, li
 }
 
 func (s *Store) Character(ctx context.Context, id int64) (Character, error) {
-	rows, err := s.db.Query(ctx, `SELECT `+charCols+` FROM characters WHERE id=$1`, id)
+	rows, err := s.site.Query(ctx, `SELECT `+charCols+` FROM characters WHERE id=$1`, id)
 	if err != nil {
 		return Character{}, err
 	}
@@ -231,7 +244,7 @@ type Sale struct {
 }
 
 func (s *Store) RecentSales(ctx context.Context, edition string, itemID int64, limit int) ([]Sale, error) {
-	rows, err := s.db.Query(ctx, `SELECT source_game, region, coalesce(realm,''), coalesce(faction,''), coalesce(item_id,0),
+	rows, err := s.site.Query(ctx, `SELECT source_game, region, coalesce(realm,''), coalesce(faction,''), coalesce(item_id,0),
 			coalesce(item_name,''), quantity, total, unit_price, sold_at, posted_at, seconds_to_sell, origin
 		FROM auction_sales WHERE ($1 = '' OR source_game=$1) AND ($2 = 0 OR item_id=$2)
 		ORDER BY sold_at DESC LIMIT $3`, edition, itemID, limit)
@@ -254,7 +267,7 @@ type SalesStats struct {
 
 func (s *Store) SalesStats(ctx context.Context, edition string) (SalesStats, error) {
 	var x SalesStats
-	err := s.db.QueryRow(ctx, `SELECT count(*), count(seconds_to_sell),
+	err := s.site.QueryRow(ctx, `SELECT count(*), count(seconds_to_sell),
 			percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds_to_sell), coalesce(sum(total),0)::bigint
 		FROM auction_sales WHERE ($1 = '' OR source_game=$1)`, edition).Scan(&x.Sales, &x.Timed, &x.MedianSeconds, &x.Gold)
 	return x, err
@@ -280,7 +293,7 @@ type PricePoint struct {
 
 // Item returns the item's current price on every tracked auction house, each with its last 60 days.
 func (s *Store) Item(ctx context.Context, id int64) ([]ItemPrice, error) {
-	rows, err := s.db.Query(ctx, `SELECT game, coalesce(name,''), coalesce(unit_price,0), coalesce(listed_value,0),
+	rows, err := s.site.Query(ctx, `SELECT game, coalesce(name,''), coalesce(unit_price,0), coalesce(listed_value,0),
 			coalesce(quantity,0), coalesce(category,''), updated_at
 		FROM items WHERE item_id=$1 ORDER BY quantity DESC NULLS LAST`, id)
 	if err != nil {
@@ -295,7 +308,7 @@ func (s *Store) Item(ctx context.Context, id int64) ([]ItemPrice, error) {
 		return nil, err
 	}
 	for i := range out {
-		rows, err := s.db.Query(ctx, `SELECT day, coalesce(unit_price,0), coalesce(quantity,0) FROM price_history
+		rows, err := s.site.Query(ctx, `SELECT day, coalesce(unit_price,0), coalesce(quantity,0) FROM price_history
 			WHERE game=$1 AND item_id=$2 AND day > (SELECT max(day) FROM price_history WHERE game=$1 AND item_id=$2) - 60
 			ORDER BY day`, out[i].House, id)
 		if err != nil {
@@ -320,7 +333,7 @@ type ItemHit struct {
 }
 
 func (s *Store) SearchItems(ctx context.Context, q string, limit int) ([]ItemHit, error) {
-	rows, err := s.db.Query(ctx, `SELECT item_id, max(name), count(*), min(unit_price) FILTER (WHERE unit_price > 0)
+	rows, err := s.site.Query(ctx, `SELECT item_id, max(name), count(*), min(unit_price) FILTER (WHERE unit_price > 0)
 		FROM items WHERE lower(name) LIKE lower($1) || '%' ESCAPE '\' GROUP BY item_id
 		ORDER BY max(quantity) DESC NULLS LAST LIMIT $2`, escapeLike(q), limit)
 	if err != nil {
@@ -339,7 +352,7 @@ func (s *Store) SearchItems(ctx context.Context, q string, limit int) ([]ItemHit
 
 // TopItems lists one house's most-listed items.
 func (s *Store) TopItems(ctx context.Context, house string, limit int) ([]ItemPrice, error) {
-	rows, err := s.db.Query(ctx, `SELECT game, coalesce(name,''), coalesce(unit_price,0), coalesce(listed_value,0),
+	rows, err := s.site.Query(ctx, `SELECT game, coalesce(name,''), coalesce(unit_price,0), coalesce(listed_value,0),
 			coalesce(quantity,0), coalesce(category,''), updated_at, item_id
 		FROM items WHERE game=$1 ORDER BY quantity DESC NULLS LAST LIMIT $2`, house, limit)
 	if err != nil {
@@ -353,7 +366,7 @@ func (s *Store) TopItems(ctx context.Context, house string, limit int) ([]ItemPr
 }
 
 func (s *Store) Houses(ctx context.Context) ([]string, error) {
-	rows, err := s.db.Query(ctx, `SELECT game FROM items GROUP BY game ORDER BY count(*) DESC`)
+	rows, err := s.site.Query(ctx, `SELECT game FROM items GROUP BY game ORDER BY count(*) DESC`)
 	if err != nil {
 		return nil, err
 	}

@@ -85,7 +85,7 @@ CREATE INDEX IF NOT EXISTS items_name ON items (lower(name) text_pattern_ops);
 CREATE TABLE IF NOT EXISTS price_history (
   game    text   NOT NULL,
   item_id bigint NOT NULL,
-  day     date   NOT NULL,           -- one point per day (production: history.ts = YYYYMMDD)
+  day     date   NOT NULL,           -- one point per day (production: history.ts = YYYYMMDD or days since 1970)
   unit_price bigint,
   listed_value bigint,
   quantity bigint,

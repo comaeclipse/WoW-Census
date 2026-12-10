@@ -28,6 +28,14 @@
         <div class="panel horde"><h5 class="horde-c">Horde</h5><ul class="rank" id="topH"></ul></div>
     {{endSection}}
 
+{{- if $d.RoleNote}}
+    <!-- Roles -->
+    {{section (dict "title" "Role Split" "icon" "p" "sub" $d.RoleNote)}}
+        <div class="roles" id="roles"></div>
+        <div class="stack" id="roleStack"></div>
+    {{endSection}}
+{{- end}}
+
     <!-- Race population -->
     {{section (dict "title" "Population by Race" "icon" "r" "sub" "All time" "body_class" "cols2")}}
         <div class="panel ally"><h5 class="ally-c">Alliance <small id="raceAT"></small></h5><div class="bars" id="raceA"></div></div>
@@ -52,15 +60,27 @@
     {{endSection}}
 
     <!-- Talents -->
-    {{section (dict "title" "Inspected Talent Builds" "sub" "Latest inspection: —")}}
+{{- if $d.Database}}
+    {{section (dict "title" "Talent Builds" "sub" (print "Latest Armory fetch: " $d.Database.Fetched))}}
         <div class="stats">
-          {{statV "Players inspected" "—"}}
-          {{statV "With talents chosen" "—"}}
-          {{statV "Linked to census" "—"}}
-          {{statV "Unlinked" "—"}}
+          {{statV "Characters in database" (commas $d.Database.Characters)}}
+          {{statV "With a known spec" (commas $d.Database.WithSpec)}}
+          {{statV "With talents chosen" (commas $d.Database.WithTalents)}}
+          {{statV "Players inspected" (commas $d.Coverage.Inspected)}}
         </div>
-        <p class="note">Inspections come from players who happened to be nearby, so they cover a different sample than the census and don't measure specialization shares for the whole population. The demo database has no inspections.</p>
+        <p class="note">Specs, talents and the role split come from every character's Blizzard Armory profile in the database. In-game inspections are counted separately (latest: {{$d.InspectedAt}}).</p>
     {{endSection}}
+{{- else}}
+    {{section (dict "title" "Inspected Talent Builds" "sub" (print "Latest inspection: " $d.InspectedAt))}}
+        <div class="stats">
+          {{statV "Players inspected" (commas $d.Coverage.Inspected)}}
+          {{statV "With talents chosen" (commas $d.Coverage.WithTalents)}}
+          {{statV "Linked to census" (commas $d.Coverage.Linked)}}
+          {{statV "Unlinked" (commas $d.Coverage.Unmatched)}}
+        </div>
+        <p class="note">Inspections come from players who happened to be nearby, so they cover a different sample than the census and don't measure specialization shares for the whole population.</p>
+    {{endSection}}
+{{- end}}
 
     <div class="archived" style="margin-bottom:10px"><a class="btn-parch" href="{{edURL .Ed "realms"}}">Open the Realm Viewer »</a> <a class="btn-parch" href="{{edURL .Ed "combos"}}">Every Race &amp; Class »</a></div>
     <div class="source">Counts describe characters seen in in-game /who samples or in Blizzard Armory profiles, each character once, not unique players. Latest census observation: {{$d.ObservedAt}}</div>

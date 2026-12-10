@@ -22,7 +22,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	st, err := store.Open(ctx, cfg.DatabaseURL)
+	st, err := store.Open(ctx, cfg.DatabaseURL, cfg.SiteDBURL)
 	if err != nil {
 		log.Fatalf("postgres: %v", err)
 	}
@@ -30,9 +30,13 @@ func main() {
 	if err := st.Ping(ctx); err != nil {
 		log.Fatalf("postgres: %v", err)
 	}
-	c := cache.New(cfg.RedisURL, cfg.CacheTTL)
+	if err := st.EnsureSiteTables(ctx); err != nil {
+		log.Printf("site tables: %v", err)
+	}
+	c := cache.New(cfg.RedisURL, cfg.CacheTTL, cfg.CacheStale)
 	log.Printf("redis: %s", c.Ping(ctx))
 
+	web.SetItemIconDir(cfg.ItemIconDir)
 	srv, err := web.New(st, c, web.Options{PublicDir: cfg.PublicDir, IconDir: cfg.IconDir})
 	if err != nil {
 		log.Fatalf("templates: %v", err)

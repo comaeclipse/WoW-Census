@@ -53,9 +53,10 @@ function render() {
       <td class="num">${lvl ?? '—'}</td>
       <td>${race ? esc(shortRace(race)) : '—'}</td>
       <td><span class="tc" style="color:${COLOR[c] ?? '#5a2a00'}">${c ? esc(c) : '—'}</span></td>
+      @@realmCell@@
       <td>${zone ? esc(zone) : '—'}</td>
       <td>${seen ?? '—'}</td></tr>`).join('')
-    : `<tr class="empty"><td colspan="6">No members match these filters.</td></tr>`;
+    : `<tr class="empty"><td colspan="@@colspan@@">No members match these filters.</td></tr>`;
 
   const pg = document.getElementById('mpager');
   let html = `<button data-p="${page - 1}" ${page === 0 ? 'disabled' : ''}>«</button>`;

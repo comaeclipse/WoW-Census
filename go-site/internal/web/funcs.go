@@ -20,7 +20,9 @@ var classColors = map[string]string{
 
 var funcs = template.FuncMap{
 	"commas":        commas,
+	"num":           func(n int) string { return commas(int64(n)) },
 	"asset":         asset,
+	"adsenseTag":    func() template.HTML { return adsenseTag },
 	"edURL":         edURL,
 	"edLinks":       editionLinks,
 	"crumb":         crumbHTML,
@@ -29,6 +31,7 @@ var funcs = template.FuncMap{
 	"endSection":    sectionClose,
 	"notice":        noticeHTML,
 	"html":          func(s string) template.HTML { return template.HTML(s) },
+	"phpEsc":        phpEsc,
 	"inc":           func(i int) int { return i + 1 },
 	"supportRaised": func() int { return supportRaised },
 	"supportGoal":   func() int { return supportGoal },

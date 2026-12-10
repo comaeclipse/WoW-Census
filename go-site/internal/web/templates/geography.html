@@ -1,0 +1,74 @@
+{{define "main"}}{{$d := .Body}}
+  <main class="main">
+    {{crumb .Ed "Realm Census" (edURL .Ed "census") "Geography" ""}}
+
+    {{banner (dict "art" "geography" "title" "Geography" "subtitle" (print $d.Subtitle " · WHERE PLAYERS ARE") "subtitle_color" "#b0e8ff" "stamp" (print "Updated: " $d.Updated " · Page generated: " $d.Generated))}}
+
+    <div class="tiles">
+      {{stat "Characters" (commas $d.Total) (print "unique, " $d.Window)}}
+      {{stat "Locations" (commas $d.Count) "with recent sightings"}}
+      {{stat "Top five share" (print $d.Top5 "%") "in the five busiest places"}}
+      {{statStyle "Updated" $d.Updated "last population sample" "font-size:17px;line-height:26px"}}
+    </div>
+
+    <!-- Map -->
+    {{section (dict "title" "Population Map" "sub" (print "Top 50 locations · " $d.Window " · marker size = characters"))}}
+        <div class="chips" id="chips"></div>
+{{if $d.ShowMap}}
+        <div class="map-tabs" id="map-tabs" aria-label="Choose continent"></div>
+        <div class="mapwrap"><svg id="map" viewBox="0 0 1002 668" role="img" aria-label="Population locations on the selected continent"></svg></div>
+{{else}}
+<div class="map-tabs" id="map-tabs" hidden></div>
+        <svg id="map" viewBox="0 0 1002 668" hidden></svg>
+        <p class="note">The busiest places without a reliable outdoor map position are listed below.</p>
+{{end}}
+    {{endSection}}
+
+    <!-- Top locations -->
+    {{section (dict "title" "Where Players Are" "icon" "g" "sub" "Busiest 16 locations")}}
+              <div class="panel"><div class="bars toplocs" id="top"></div></div>
+    {{endSection}}
+
+    {{if .Body.CombatZones}}
+    {{section (dict "title" "Combat observations by zone" "sub" "Open a zone in the bestiary to compare observed mob attacks")}}
+        <p>{{html .Body.CombatZones}}</p>
+    {{endSection}}
+    {{end}}
+
+    <!-- Play-style mix -->
+    {{section (dict "title" "Play-Style Mix" "icon" "p" "sub" "Recent characters, by the kind of place they were last seen")}}
+        <div class="mix" id="mix"></div>
+        <div class="mix-leg"><span>{{$d.MixNote}}</span><span>{{$d.WindowCap}}</span></div>
+    {{endSection}}
+
+    <!-- Detail table -->
+    {{section (dict "title" "Location Detail" "icon" "r" "sub" "Click a heading to sort" "id" "detail")}}
+        <div class="toolbar">
+          <input id="lq" type="text" placeholder="Find a location…" aria-label="Find a location">
+        </div>
+        <table class="rtable ltable">
+          <thead><tr>
+            <th data-s="name">Location</th>
+            <th data-s="n" class="num">Characters</th>
+            <th data-s="n" class="num">Share</th>
+            <th data-s="type">Activity</th>
+            <th data-s="lvl" class="num">Avg Level</th>
+          </tr></thead>
+          <tbody id="lrows"></tbody>
+        </table>
+        <div class="showmore"><a class="btn-parch" href="#" id="more"></a></div>
+    {{endSection}}
+
+    <!-- How to read -->
+    {{section (dict "title" "How to Read This" "icon" "g" "body_class" "reads")}}
+{{with $d.Top}}
+        <div class="read"><b>Strongest cluster</b>{{.Name}} is the single busiest place, holding {{$d.TopShare}}% of the characters in this selection.</div>
+{{end}}
+        <div class="read"><b>Top-five concentration</b>{{$d.Top5}}% of characters sit in just five locations, which shows how bunched up the population is.</div>
+        <div class="read"><b>Capital footprint</b>{{$d.Capital}}% were last spotted in a capital city.</div>
+        <div class="read"><b>Level context</b>The average level for each location hints at who goes there: new characters, levelers or max-level players.</div>
+    {{endSection}}
+
+    <div class="source">Location data from in-game /who samples · all realms, both factions · updated {{$d.Updated}} · map positions are approximate</div>
+  </main>
+{{end}}

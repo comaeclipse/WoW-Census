@@ -14,14 +14,14 @@
 
     <div class="tiles">
       <div class="stat"><b>{{commas $d.Tracked}}</b><span>Characters tracked</span><em>across {{len $d.Editions}} editions</em></div>
-      <div class="stat"><b>{{commas $d.Seen7}}</b><span>Seen last 7 days</span><em>across {{$d.Seen7Editions}} editions</em></div>
+      <div class="stat"><b>{{commas $d.Seen7}}</b><span>{{if $d.AllObservations}}Observed last 7 days{{else}}Seen last 7 days{{end}}</span><em>across {{$d.Seen7Editions}} editions</em></div>
       <div class="stat"><b>{{commas $d.Realms}}</b><span>Realms surveyed</span><em>in the census sample</em></div>
       <div class="stat"><b data-ago="{{$d.NewestT}}" data-short id="home-last-scan">{{$d.NewestDay}}</b><span>Since last update</span><em id="home-last-scan-edition">{{$d.NewestName}}</em></div>
     </div>
 
-    {{section (dict "title" "Pick Your Edition" "sub" "Sorted by characters seen this week" "body_class" "flush")}}
+    {{section (dict "title" "Pick Your Edition" "sub" (or (and $d.AllObservations "Sorted by characters observed in the last 7 days") "Sorted by characters seen this week") "body_class" "flush")}}
         <table class="dir">
-          <thead><tr><th colspan="2">Edition</th><th>Seen 7d</th><th>14-day trend</th><th class="r">Tracked</th><th>Updated</th></tr></thead>
+          <thead><tr><th colspan="2">Edition</th><th>{{if $d.AllObservations}}Observed 7d{{else}}Seen 7d{{end}}</th><th>14-day trend</th><th class="r">Tracked</th><th>Updated</th></tr></thead>
           <tbody>
 {{- range $d.Listed}}
             <tr>
@@ -50,7 +50,7 @@
 {{- end}}
     {{endSection}}
 
-    <div class="source">Counts describe characters seen in in-game census samples.</div>
+    <div class="source">{{if $d.AllObservations}}Counts combine census sightings, external scans, Armory checks, guild rosters and API discovery. A character counts once per edition per window. Today is a partial UTC day.{{else}}Counts describe characters seen in in-game census samples.{{end}}</div>
   </main>
 
   <aside class="side home-side">

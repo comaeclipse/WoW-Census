@@ -16,7 +16,7 @@ type Facet struct {
 }
 
 func (s *Store) Facets(ctx context.Context, edition string) ([]Facet, error) {
-	rows, err := s.db.Query(ctx, `SELECT coalesce(region,''), coalesce(realm,''), coalesce(faction,''), coalesce(race,''),
+	rows, err := s.site.Query(ctx, `SELECT coalesce(region,''), coalesce(realm,''), coalesce(faction,''), coalesce(race,''),
 			coalesce(class,''), count(*), count(*) FILTER (WHERE last_seen > now() - interval '7 days'),
 			count(*) FILTER (WHERE last_seen > now() - interval '1 day')
 		FROM characters WHERE source_game = $1 GROUP BY 1, 2, 3, 4, 5`, edition)
@@ -41,7 +41,7 @@ type DayCount struct {
 
 // Days returns per-day activity for every edition (edition = "") or one, oldest first.
 func (s *Store) Days(ctx context.Context, edition string) ([]DayCount, error) {
-	rows, err := s.db.Query(ctx, `WITH seen AS (
+	rows, err := s.site.Query(ctx, `WITH seen AS (
 			SELECT source_game, (last_seen AT TIME ZONE 'UTC')::date d, count(*) n FROM characters
 			WHERE last_seen IS NOT NULL AND ($1 = '' OR source_game = $1) GROUP BY 1, 2),
 		firsts AS (
@@ -67,7 +67,7 @@ type NewsPost struct {
 }
 
 func (s *Store) News(ctx context.Context, limit int) ([]NewsPost, error) {
-	rows, err := s.db.Query(ctx, `SELECT id, posted, title, body, thumb FROM news_posts ORDER BY posted DESC, id DESC LIMIT $1`, limit)
+	rows, err := s.site.Query(ctx, `SELECT id, posted, title, body, thumb FROM news_posts ORDER BY posted DESC, id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -85,13 +85,13 @@ type Poll struct {
 
 func (s *Store) CurrentPoll(ctx context.Context) (Poll, error) {
 	var p Poll
-	err := s.db.QueryRow(ctx, `SELECT id, question FROM polls WHERE current LIMIT 1`).Scan(&p.ID, &p.Question)
+	err := s.site.QueryRow(ctx, `SELECT id, question FROM polls WHERE current LIMIT 1`).Scan(&p.ID, &p.Question)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, nil
 	} else if err != nil {
 		return p, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT key, label FROM poll_options WHERE poll_id = $1 ORDER BY sort`, p.ID)
+	rows, err := s.site.Query(ctx, `SELECT key, label FROM poll_options WHERE poll_id = $1 ORDER BY sort`, p.ID)
 	if err != nil {
 		return p, err
 	}
@@ -115,7 +115,7 @@ type HouseItem struct {
 }
 
 func (s *Store) HouseItems(ctx context.Context, house string) ([]HouseItem, error) {
-	rows, err := s.db.Query(ctx, `SELECT i.item_id, coalesce(i.name, 'Item ' || i.item_id), coalesce(nullif(i.category, ''), 'uncategorized'),
+	rows, err := s.site.Query(ctx, `SELECT i.item_id, coalesce(i.name, 'Item ' || i.item_id), coalesce(nullif(i.category, ''), 'uncategorized'),
 			coalesce(i.unit_price, 0), coalesce(i.listed_value, 0), coalesce(i.quantity, 0),
 			(SELECT h.quantity FROM price_history h WHERE h.game = i.game AND h.item_id = i.item_id
 			   AND h.day < (i.updated_at AT TIME ZONE 'UTC')::date ORDER BY h.day DESC LIMIT 1),
@@ -166,13 +166,13 @@ func (s *Store) Vote(ctx context.Context, voter, option string) (PollTally, erro
 		if !ok {
 			return t, ErrBadOption
 		}
-		if _, err := s.db.Exec(ctx, `INSERT INTO poll_votes (poll_id, option, voter_hash) VALUES ($1, $2, $3)
+		if _, err := s.site.Exec(ctx, `INSERT INTO poll_votes (poll_id, option, voter_hash) VALUES ($1, $2, $3)
 			ON CONFLICT DO NOTHING`, p.ID, option, voter); err != nil {
 			return t, err
 		}
 	}
 	counts := map[string]int64{}
-	rows, err := s.db.Query(ctx, `SELECT option, count(*) FROM poll_votes WHERE poll_id = $1 GROUP BY option`, p.ID)
+	rows, err := s.site.Query(ctx, `SELECT option, count(*) FROM poll_votes WHERE poll_id = $1 GROUP BY option`, p.ID)
 	if err != nil {
 		return t, err
 	}
@@ -192,7 +192,7 @@ func (s *Store) Vote(ctx context.Context, voter, option string) (PollTally, erro
 		t.Total += counts[o[0]]
 	}
 	var mine string
-	err = s.db.QueryRow(ctx, `SELECT option FROM poll_votes WHERE poll_id = $1 AND voter_hash = $2`, p.ID, voter).Scan(&mine)
+	err = s.site.QueryRow(ctx, `SELECT option FROM poll_votes WHERE poll_id = $1 AND voter_hash = $2`, p.ID, voter).Scan(&mine)
 	if err == nil {
 		t.Voted = &mine
 	} else if !errors.Is(err, pgx.ErrNoRows) {

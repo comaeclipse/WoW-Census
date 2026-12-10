@@ -1,0 +1,6 @@
+.w8-framed .dg-npc .dg-boss>h3{
+  margin:0 0 8px;padding:6px 8px;border-bottom:1px solid #b08a40;
+  background:linear-gradient(#6b4718,#3a2208 55%,#2a1804);
+  color:#ffd75a;font:700 13px Tahoma,sans-serif;text-shadow:1px 1px 0 #000
+}
+.w8-framed .dg-npc .dg-boss>h3 small{color:inherit}

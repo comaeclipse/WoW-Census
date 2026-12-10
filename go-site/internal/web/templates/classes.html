@@ -1,0 +1,31 @@
+{{define "main"}}
+  <main class="main">
+    <div class="crumb"><a href="/">Home</a> » <a href="{{edURL .Ed "census"}}">{{.Ed.Nav}}</a> » <a href="{{edURL .Ed "talents"}}">Talents</a> » <span id="crumbClass">Classes</span></div>
+    <div class="classbar" id="clsbar"></div>
+
+    <div class="race-hero class-hero" id="chero"></div>
+
+    <div class="tiles5" id="ctiles"></div>
+
+    {{section (dict "title" "Spec Split" "icon" "p" "sub_id" "splitSub")}}
+        <div class="splitbig" id="splitBar"></div>
+        <div class="splitkey" id="splitKey"></div>
+    {{endSection}}
+
+    {{section (dict "title" "Talents by Spec" "icon" "g" "sub" "Share of each spec's players who picked the talent")}}
+        <div class="legend2">
+          <span><span class="tag core">CORE</span> picked by 90% or more</span>
+          <span><span class="tag rare">RARE</span> picked by under 30%</span>
+          <input id="ctq" type="text" placeholder="Find a talent…" aria-label="Find a talent">
+        </div>
+        <div class="speccols" id="cols"></div>
+        <p class="shared" id="shared" style="margin:10px 2px 0"></p>
+    {{endSection}}
+
+    {{if .Body.Combat}}
+      {{section (dict "title" "Combat logs" "icon" "p" "id" "combat")}}
+        {{html .Body.Combat}}
+      {{endSection}}
+    {{end}}
+  </main>
+{{end}}

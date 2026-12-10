@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -304,7 +303,8 @@ func money(cu int64) template.HTML {
 
 type ahPage struct {
 	Subtitle               string
-	Sales                  []saleRow
+	RecentSales            template.HTML
+	ItemBase               string
 	Data, Realms, Factions string
 }
 
@@ -314,78 +314,28 @@ func (s *Server) auctionHouse(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	p, err := cached(s, w, r, "skin:ah:"+ed.Key, func(ctx context.Context) (ahPage, error) {
-		houses, err := s.store.Houses(ctx)
+	p, err := cached(s, w, r, "skin:ah2:"+ed.Key, func(ctx context.Context) (ahPage, error) {
+		m, err := s.auctionHouseModel(ctx, &ed)
 		if err != nil {
 			return ahPage{}, err
 		}
-		byRealm := map[string]map[string][]store.HouseItem{}
-		factionSet := map[string]bool{}
-		for _, h := range houses {
-			if houseEdition(h) != ed.Key {
-				continue
-			}
-			items, err := s.store.HouseItems(ctx, h)
-			if err != nil {
-				return ahPage{}, err
-			}
-			realm, fac := houseParts(h)
-			if byRealm[realm] == nil {
-				byRealm[realm] = map[string][]store.HouseItem{}
-			}
-			byRealm[realm][fac] = items
-			factionSet[fac] = true
-		}
-		realmKeys := make([]string, 0, len(byRealm))
-		for k := range byRealm {
-			realmKeys = append(realmKeys, k)
-		}
-		sort.Strings(realmKeys)
-		realms := [][2]string{{"all", "All realms"}}
-		for _, k := range realmKeys {
-			realms = append(realms, [2]string{k, houseRealmLabel(k)})
-		}
-		factions := [][2]string{{"all", "Both"}, {"Alliance", "Alliance"}, {"Horde", "Horde"}}
-		if !factionSet["Alliance"] && !factionSet["Horde"] {
-			factions = [][2]string{{"all", "Cross-faction"}}
-		}
-		var views []ahView
-		for _, rk := range realms {
-			for _, fk := range factions {
-				var sets [][]store.HouseItem
-				for _, k := range realmKeys {
-					if rk[0] != "all" && rk[0] != k {
-						continue
-					}
-					for fac, items := range byRealm[k] {
-						if fk[0] == "all" || fk[0] == fac {
-							sets = append(sets, items)
-						}
-					}
-				}
-				views = append(views, buildView(rk[0], fk[0], sets))
-			}
-		}
-		sales, err := s.store.RecentSales(ctx, ed.Key, 0, 100000)
-		if err != nil {
-			return ahPage{}, err
-		}
-		market := map[string]string{}
-		for _, rk := range realms {
-			market[rk[0]] = "all"
-		}
-		ah := map[string]any{"generated": utcStamp(time.Now()), "views": views, "movers": map[string]any{"scopes": moverScopes(sales), "market": market}}
-		return ahPage{Subtitle: editionSubtitle(&ed), Sales: saleRows(&ed, sales[:min(50, len(sales))]), Data: jsData(ah),
-			Realms: jsData(realms), Factions: jsData(factions)}, nil
+		return ahPage{Subtitle: editionSubtitle(&ed), RecentSales: template.HTML(m.RecentSales), ItemBase: m.ItemBase,
+			Data: m.Data, Realms: m.Realms, Factions: m.Factions}, nil
 	})
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	base := "/" + ed.Dir + "/item/"
-	s.render(w, r, view{tmpl: "auctionhouse", title: ed.Label + " Auction House – WoWCensus", pageKey: "auction-house", ed: &ed, body: p,
+	base := "null"
+	if p.ItemBase != "" {
+		base = jsData(p.ItemBase)
+	}
+	seo := seoLabel(ed.Label)
+	s.render(w, r, view{tmpl: "auctionhouse", title: seo + " Auction House Prices – WoWCensus", pageKey: "auction-house", ed: &ed, body: p,
+		desc:   seo + " auction house prices: item supply, asking prices, total listed value and recent market changes per realm from regular scans.",
+		verify: true, canonical: "/" + ed.Dir + "/auctionhouse", markdown: "/" + ed.Dir + "/auctionhouse.md",
 		script: "auction-house", vars: map[string]string{"data": p.Data, "realms": p.Realms, "factions": p.Factions,
-			"itemBase": jsData(base), "itemBaseRaw": esc(base)}})
+			"itemBase": base, "itemBaseRaw": esc(p.ItemBase)}})
 }
 
 // ---------------------------------------------------------------- items
@@ -400,137 +350,11 @@ type itemPage struct {
 	Data                     string
 }
 
-func (s *Server) item(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		s.fail(w, r, store.ErrNotFound)
-		return
-	}
-	var ed *store.Edition
-	if e, err := s.edition(r); err == nil {
-		ed = &e
-	}
-	key, edKey := fmt.Sprintf("skin:item:%d", id), ""
-	if ed != nil {
-		key, edKey = key+":"+ed.Key, ed.Key
-	}
-	p, err := cached(s, w, r, key, func(ctx context.Context) (itemPage, error) {
-		p := itemPage{ID: id, Category: "Item", Subtitle: "WOWCENSUS", AHURL: "/items/"}
-		if ed != nil {
-			p.Subtitle, p.AHURL = editionSubtitle(ed), edURL(ed, "auction-house")
-		}
-		prices, err := s.store.Item(ctx, id)
-		if err != nil {
-			return p, err
-		}
-		sales, err := s.store.RecentSales(ctx, edKey, id, 50)
-		if err != nil {
-			return p, err
-		}
-		markets := map[string][2]string{}
-		points := [][]any{}
-		lastScan := map[string]int64{}
-		var listedNow int64
-		for _, x := range prices {
-			if ed != nil && houseEdition(x.House) != ed.Key {
-				continue
-			}
-			p.Name = x.Name
-			if x.Category != "" {
-				p.Category = strings.ToUpper(x.Category[:1]) + x.Category[1:]
-			}
-			realm, fac := houseParts(x.House)
-			if fac == "all" {
-				fac = "Neutral"
-			}
-			k := strings.TrimPrefix(realm, "realm:") + "|" + fac
-			markets[k] = [2]string{houseLabel(x.House), fac}
-			for _, h := range x.History {
-				points = append(points, []any{k, h.Day.Unix(), h.Quantity, h.UnitPrice, h.UnitPrice})
-			}
-			if x.UpdatedAt != nil {
-				lastScan[k] = x.UpdatedAt.Unix()
-			}
-			listedNow += x.Quantity
-		}
-		for _, x := range sales {
-			if p.Name == "" {
-				p.Name = x.ItemName
-			}
-		}
-		if p.Name == "" {
-			return p, store.ErrNotFound
-		}
-		p.Listed = len(points) > 0
-		p.Sales = saleRows(ed, sales)
-		// Market report: what it sells for, how fast, and how much is listed now.
-		var report strings.Builder
-		if len(sales) > 0 {
-			var sum, qty int64
-			var timed []int
-			for _, x := range sales {
-				sum += x.UnitPrice * int64(x.Quantity)
-				qty += int64(x.Quantity)
-				if x.SecondsToSell != nil {
-					timed = append(timed, *x.SecondsToSell)
-				}
-			}
-			if len(sales) >= 3 {
-				report.WriteString("Usually sells for ")
-			} else {
-				report.WriteString("Recorded sales average ")
-			}
-			report.WriteString("<strong>" + esc(coins(sum/max(qty, 1))) + " each</strong>")
-			if len(timed) >= 3 {
-				sort.Ints(timed)
-				report.WriteString(" in about <strong>" + esc(dur(float64(timed[len(timed)/2]))) + "</strong>")
-			}
-			report.WriteString(".\n")
-		} else {
-			report.WriteString("No completed sales recorded yet.\n")
-		}
-		if p.Listed {
-			report.WriteString("            The latest scans show <strong>" + commas(listedNow) + " listed</strong>.")
-		}
-		p.Report = template.HTML(report.String())
-		p.Data = jsData(map[string]any{"markets": markets, "points": points, "lastScan": lastScan})
-		return p, nil
-	})
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	v := view{tmpl: "item", title: p.Name + " – Auction Prices – WoWCensus", pageKey: "auction-house", ed: ed, body: p}
-	if p.Listed {
-		v.script, v.vars = "item", map[string]string{"data": p.Data, "itemName": jsData(p.Name),
-			"marketScope": jsData("latest scans per region, ruleset and faction")}
-	}
-	s.render(w, r, v)
-}
-
-func (s *Server) itemSearch(w http.ResponseWriter, r *http.Request) {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	p := searchPage{Title: "Item Search", Subtitle: "AUCTION HOUSE · ITEM SEARCH", Sub: "Name contains…", Q: q, Placeholder: "Find an item…",
-		Cols: [][2]any{{"Item", false}, {"Auction houses", true}, {"Unit price", true}}}
-	if len([]rune(q)) >= 2 {
-		hits, err := s.store.SearchItems(r.Context(), q, 50)
-		if err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		for _, h := range hits {
-			p.Rows = append(p.Rows, []cell{{Text: h.Name, Href: fmt.Sprintf("/item/%d/", h.ID)}, {Text: strconv.Itoa(h.Houses), Num: true},
-				{Text: coins(h.UnitPrice), Num: true}})
-		}
-	}
-	s.render(w, r, view{tmpl: "search", title: "Item Search – WoWCensus", pageKey: "items", body: p})
-}
-
 // ---------------------------------------------------------------- home
 
 type homeEdition struct {
 	Key, Name, Href, Icon, Points, Path, LastDay string
-	N7, Total, LastT                             int64
+	N7, Total, LastT, Realms                     int64
 }
 
 type homeSlide struct {
@@ -548,6 +372,7 @@ type homePage struct {
 	Editions, Listed       []homeEdition
 	Tracked, Seen7, Realms int64
 	Seen7Editions          int
+	AllObservations        bool
 	NewestT                int64
 	NewestDay, NewestName  string
 	News                   []homeNews
@@ -576,71 +401,95 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return p, err
 		}
-		days, err := s.store.Days(ctx, "")
+		obs, err := s.store.HomeObservations(ctx)
 		if err != nil {
 			return p, err
 		}
-		// Characters seen per day over the last 14 days (last week, then this week).
-		today := time.Now().UTC().Truncate(24 * time.Hour)
-		week := map[string][]int64{}
-		for _, d := range days {
-			i := int(d.Day.Sub(today).Hours()/24) + 13
-			if i < 0 || i > 13 {
-				continue
-			}
-			if week[d.Edition] == nil {
-				week[d.Edition] = make([]int64, 14)
-			}
-			week[d.Edition][i] += d.Seen
+		keys := make([]string, len(eds))
+		for i, e := range eds {
+			keys[i] = e.Key
 		}
-		var newest time.Time
+		updates, err := s.store.HomeUpdateTimes(ctx, keys)
+		if err != nil {
+			return p, err
+		}
+		p.AllObservations = len(obs) > 0
+		var lastDays []int64
 		for _, e := range eds {
-			if e.Characters == 0 {
+			o, ok := obs[e.Key]
+			if !ok {
 				continue
 			}
-			he := homeEdition{Key: e.Key, Name: e.Label, Href: "/" + e.Dir + "/", Icon: editionIcons[e.Key], Total: e.Characters}
+			realms, lastT, err := s.censusRealms(ctx, e.Key)
+			if err != nil {
+				return p, err
+			}
+			if u, ok := updates[e.Key]; ok {
+				lastT = u
+			}
+			lastT = max(lastT, o.LastObserved)
+			he := homeEdition{Key: e.Key, Name: e.Nav, Href: "/" + e.Dir + "/", Icon: editionIcons[e.Key], Total: o.Tracked, N7: o.Seen7,
+				LastT: lastT, LastDay: time.Unix(lastT, 0).UTC().Format("Jan 2"), Realms: realms}
 			if n, ok := homeNames[e.Key]; ok {
 				he.Name = n
 			}
-			wk := week[e.Key]
-			if wk == nil {
-				wk = make([]int64, 14)
-			}
-			for _, v := range wk[7:] {
-				he.N7 += v
-			}
-			pts := sparkPoints(wk)
+			pts := sparkPoints(o.Daily)
 			he.Points, he.Path = strings.Join(pts, " "), strings.Join(pts, " L")
-			if e.Newest != nil {
-				he.LastT, he.LastDay = e.Newest.Unix(), e.Newest.UTC().Format("Jan 2")
-				if e.Newest.After(newest) {
-					newest, p.NewestName = *e.Newest, he.Name
-				}
-			}
-			p.Tracked += e.Characters
+			p.Editions = append(p.Editions, he)
+			lastDays = append(lastDays, o.LastObserved/86400)
+		}
+		order := make([]int, len(p.Editions))
+		for i := range order {
+			order[i] = i
+		}
+		sort.SliceStable(order, func(i, j int) bool { return p.Editions[order[i]].N7 > p.Editions[order[j]].N7 })
+		sorted := make([]homeEdition, len(order))
+		sortedDays := make([]int64, len(order))
+		for i, k := range order {
+			sorted[i], sortedDays[i] = p.Editions[k], lastDays[k]
+		}
+		p.Editions = sorted
+		var latestDay int64
+		for _, d := range sortedDays {
+			latestDay = max(latestDay, d)
+		}
+		var newestEd *homeEdition
+		for i := range p.Editions {
+			e := &p.Editions[i]
+			p.Tracked += e.Total
 			p.Realms += e.Realms
-			if he.N7 > 0 {
-				p.Seen7 += he.N7
+			if sortedDays[i] >= latestDay-6 {
+				p.Seen7 += e.N7
 				p.Seen7Editions++
 			}
-			p.Editions = append(p.Editions, he)
+			if newestEd == nil || e.LastT > newestEd.LastT {
+				newestEd = e
+			}
 		}
-		sort.SliceStable(p.Editions, func(i, j int) bool { return p.Editions[i].N7 > p.Editions[j].N7 })
 		for _, e := range p.Editions {
 			if e.Key != "classic-beta" {
 				p.Listed = append(p.Listed, e)
 			}
 		}
-		p.NewestT, p.NewestDay = newest.Unix(), newest.UTC().Format("Jan 2")
-		posts, err := s.store.News(ctx, 3)
-		if err != nil {
-			return p, err
+		if newestEd != nil {
+			p.NewestT, p.NewestDay, p.NewestName = newestEd.LastT, time.Unix(newestEd.LastT, 0).UTC().Format("Jan 2"), newestEd.Name
 		}
+		posts := append([]blogPost(nil), blogPosts...)
+		sort.SliceStable(posts, func(i, j int) bool {
+			if posts[i].Date != posts[j].Date {
+				return posts[i].Date > posts[j].Date
+			}
+			return posts[i].ID > posts[j].ID
+		})
 		thumbs := []string{"banner-home-13.webp", "banner-home-11.webp", "banner-home-4.webp"}
 		for i, n := range posts {
-			hn := homeNews{ID: n.ID, Title: n.Title, Date: n.Posted.Format("Monday, January 2, 2006"), Excerpt: excerpt(n.Body), Thumb: thumbs[i%len(thumbs)]}
-			if n.Thumb != nil {
-				hn.Thumb = *n.Thumb
+			if i == 3 {
+				break
+			}
+			d, _ := time.Parse("2006-01-02", n.Date)
+			hn := homeNews{ID: n.ID, Title: n.Title, Date: d.Format("Monday, January 2, 2006"), Excerpt: excerpt(n.Body), Thumb: thumbs[i%len(thumbs)]}
+			if n.Thumb != "" {
+				hn.Thumb = n.Thumb
 			}
 			p.News = append(p.News, hn)
 		}
@@ -650,7 +499,11 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		var slides []homeSlide
 		if len(p.Editions) > 0 {
 			top := p.Editions[0]
-			slides = append(slides, homeSlide{Title: top.Name + ": " + commas(top.N7) + " characters seen this week",
+			seen := " characters seen this week"
+			if p.AllObservations {
+				seen = " characters observed this week"
+			}
+			slides = append(slides, homeSlide{Title: top.Name + ": " + commas(top.N7) + seen,
 				Text: "The edition with the most characters observed over the last seven days.", Href: top.Href, More: "See the census »"})
 		}
 		for i, n := range p.News {
@@ -676,11 +529,15 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		for i := range slides {
 			slides[i].Art = fmt.Sprintf("home-%d", rotation[(day+i)%len(rotation)])
 		}
+		topHref := "/realms"
+		if len(p.Editions) > 0 {
+			topHref = p.Editions[0].Href
+		}
 		fixed := []homeSlide{{Art: "home-2", Title: "Volunteers needed!", Text: "Help us scan realms and grow the census. Everyone is welcome.",
 			Href: discordURL, More: "Join the Discord »", External: true}}
 		if p.Tracked >= 1000000 {
 			fixed = append(fixed, homeSlide{Art: "home-9", Title: "Over " + commas(p.Tracked/1000000*1000000) + " characters in our database",
-				Text: commas(p.Tracked) + fmt.Sprintf(" characters tracked across %d editions, and counting.", len(p.Editions)), Href: "/realms", More: "See the census »"})
+				Text: commas(p.Tracked) + fmt.Sprintf(" characters tracked across %d editions, and counting.", len(p.Editions)), Href: topHref, More: "See the census »"})
 		}
 		p.Slides = append(fixed, slides...)
 		return p, nil
@@ -689,23 +546,33 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.render(w, r, view{tmpl: "home", title: "WoWCensus – World of Warcraft Population Census", pageKey: "home", body: p, script: "home"})
+	s.render(w, r, view{tmpl: "home", title: "WoWCensus – World of Warcraft Population Census", pageKey: "home", body: p, script: "home",
+		seo: seoHome, canonical: "/", desc: "WoWCensus tracks characters seen in game across WoW Forever, TBC Anniversary, Classic Era, Season of Discovery, Hardcore, MoP Classic and Retail: population, faction balance, race and class, auction prices and more."})
 }
 
 // lastScans feeds the front page's "Updated" column: each edition's newest observation, unix seconds.
 func (s *Server) lastScans(w http.ResponseWriter, r *http.Request) {
-	eds, err := s.editions(r.Context())
+	keys := make([]string, len(editionOrder))
+	for i, e := range editionOrder {
+		keys[i] = e[0]
+	}
+	times, err := s.store.HomeUpdateTimes(r.Context(), keys)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	if err != nil {
-		s.fail(w, r, err)
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte("{}"))
 		return
 	}
-	out := map[string]int64{}
-	for _, e := range eds {
-		if e.Newest != nil {
-			out[e.Key] = e.Newest.Unix()
+	w.Header().Set("Cache-Control", "public, max-age=15")
+	w.Header().Set("Cloudflare-CDN-Cache-Control", "no-store")
+	o := jobj{}
+	for _, k := range keys {
+		if t, ok := times[k]; ok {
+			o = append(o, jkv{k, t})
 		}
 	}
-	writeJSON(w, http.StatusOK, out)
+	w.Write([]byte(jsJSON(o, "", "")))
 }
 
 // ---------------------------------------------------------------- service + API
@@ -731,50 +598,6 @@ func (s *Server) flush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"deleted": n})
-}
-
-func (s *Server) apiEditions(w http.ResponseWriter, r *http.Request) {
-	eds, err := s.editions(r.Context())
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, eds)
-}
-
-func (s *Server) apiCensus(w http.ResponseWriter, r *http.Request) {
-	ed, err := s.edition(r)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	c, err := cached(s, w, r, "census:"+ed.Key, func(ctx context.Context) (store.Census, error) {
-		return s.store.Census(ctx, ed)
-	})
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, c)
-}
-
-func (s *Server) apiItem(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		s.fail(w, r, store.ErrNotFound)
-		return
-	}
-	prices, err := s.store.Item(r.Context(), id)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	sales, err := s.store.RecentSales(r.Context(), "", id, 50)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": id, "prices": prices, "sales": sales})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

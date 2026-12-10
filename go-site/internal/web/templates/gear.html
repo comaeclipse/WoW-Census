@@ -1,0 +1,47 @@
+{{define "main"}}{{$d := .Body}}
+  <main class="main">
+    {{crumb .Ed "Realm Census" (edURL .Ed "census") "Gear" ""}}
+
+    {{banner (dict "art" "gear" "title" "Gear" "subtitle" (print $d.Subtitle " · MOST EQUIPPED ITEMS") "subtitle_color" "#ffd0a0" "stamp_id" "gstamp")}}
+
+    <div class="tiles" id="gtiles"></div>
+
+    {{section (dict "title" "Most Equipped by Slot" "icon" "g" "sub" "Click a slot to see its top ten items")}}
+        <div class="doll">
+          <div class="dcol l" id="colL"></div>
+          <div class="dcol r" id="colR"></div>
+        </div>
+        <div class="qlegend" id="qlegend"></div>
+    {{endSection}}
+
+    {{section (dict "title" "Slot Detail" "icon" "p" "sub_html" (html "<select class=\"realm-pick\" id=\"slotPick\" aria-label=\"Choose slot\"></select>") "id" "slotDetail")}}
+        <div class="sd-head" id="sdHead"></div>
+        <div class="sd-stats" id="sdStats"></div>
+        <table class="rtable itable">
+          <thead><tr>
+            <th style="cursor:default;text-align:center">#</th>
+            <th style="cursor:default">Item</th>
+            <th style="cursor:default" class="num">Players</th>
+            <th style="cursor:default" class="num">% of Slot</th>
+          </tr></thead>
+          <tbody id="sdRows"></tbody>
+        </table>
+        <p class="tfoot">"% of slot" counts only players who had something equipped in that slot.</p>
+    {{endSection}}
+
+    {{section (dict "title" "Slot Overview" "icon" "r" "sub" "Click a heading to sort")}}
+        <table class="rtable otable">
+          <thead><tr>
+            <th data-s="slot">Slot</th>
+            <th data-s="fillPct" class="num">Filled</th>
+            <th data-s="ench" class="num">Enchanted</th>
+            <th data-s="distinct" class="num">Distinct Items</th>
+            <th data-s="topPct">Most Equipped</th>
+          </tr></thead>
+          <tbody id="oRows"></tbody>
+        </table>
+    {{endSection}}
+
+    <div class="source">Gear data from {{commas $d.InspectBuilds}} in-game inspections and {{commas $d.ArmoryBuilds}} last-logout Armory profiles after character-level deduplication</div>
+  </main>
+{{end}}

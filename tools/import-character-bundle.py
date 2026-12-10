@@ -19,6 +19,8 @@ def main():
     p.add_argument('bundle',type=Path)
     p.add_argument('--state',type=Path,required=True)
     p.add_argument('--dsn',default='dbname=marketlens user=postgres')
+    p.add_argument('--no-reconcile',action='store_true')
+    p.add_argument('--reconcile-sources',nargs='*',default=())
     args=p.parse_args()
     tools=Path(__file__).resolve().parent
     w=runpy.run_path(str(tools/'character-workspace.py'))
@@ -96,13 +98,17 @@ def main():
                 cur.execute('''UPDATE marketlens_import.forever_armory_runs SET finished_at=now(),
                   requested=%s,fetched=(SELECT count(*) FROM marketlens_import.forever_armory_profiles WHERE run_id=%s),options=options||%s
                   WHERE run_id=%s''',(regions['forever'],forever_run,Json({'bundle_results':dict(counts)}),forever_run))
-        state['phase']='reconciling';progress()
-        for source in sorted(sources):
-            rec=runpy.run_path(str(tools/('reconcile-forever-characters-pg.py' if source=='forever' else 'reconcile-armory-characters-pg.py')))
-            with conn:
-                result=rec['reconcile'](conn) if source=='forever' else rec['reconcile'](conn,sources=(source,))
-            print('RECONCILED',source,result,flush=True)
-        state.update(phase='complete',sources=sorted(sources));progress()
+        if args.no_reconcile:
+            state.update(phase='complete',sources=[]);progress()
+        else:
+            reconcile_targets=sorted(set(sources)|set(args.reconcile_sources))
+            state['phase']='reconciling';progress()
+            for source in reconcile_targets:
+                rec=runpy.run_path(str(tools/('reconcile-forever-characters-pg.py' if source=='forever' else 'reconcile-armory-characters-pg.py')))
+                with conn:
+                    result=rec['reconcile'](conn) if source=='forever' else rec['reconcile'](conn,sources=(source,))
+                print('RECONCILED',source,result,flush=True)
+            state.update(phase='complete',sources=reconcile_targets);progress()
     except Exception as error:
         if not conn.closed:
             conn.rollback()

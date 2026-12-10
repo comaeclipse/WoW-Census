@@ -1,0 +1,10 @@
+{{define "main"}}{{$d := .Body}}
+  <main class="main w8-framed">
+    {{crumb .Ed "Race & Class Breakdown" ""}}
+
+    {{banner (dict "art" "census" "title" "Race & Class Breakdown" "subtitle" $d.Subtitle)}}
+
+
+{{$d.Body}}
+  </main>
+{{end}}

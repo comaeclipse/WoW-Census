@@ -1,0 +1,45 @@
+{{define "main"}}{{$d := .Body}}
+  <main class="main">
+    {{crumb .Ed "Realm Census" (edURL .Ed "census") "Talents" ""}}
+
+    {{banner (dict "art" "talents" "title" "Talents" "subtitle" (print $d.Subtitle " · BUILDS & POPULAR SPECS") "subtitle_color" "#c0d0ff" "stamp" (print "Page generated: " $d.Generated))}}
+
+    <div class="classbar" id="classbar"></div>
+
+    <div class="filters">
+      <div class="seg" id="tfac">
+        <button data-f="" class="on">Both Factions</button>
+        <button data-f="A">Alliance</button>
+        <button data-f="H">Horde</button>
+      </div>
+      <label><input type="checkbox" id="hyb"> Show hybrid builds</label>
+      <span class="note">Faction applies to builds only; talent picks aren't split by faction.</span>
+    </div>
+
+    {{section (dict "title" "Spec Popularity" "icon" "p" "sub_id" "specSub")}}
+              <div class="panel" id="specs"></div>
+    {{endSection}}
+
+    {{section (dict "title" "Class + Build" "icon" "g" "sub_id" "buildSub")}}
+        <table class="rtable btable">
+          <thead><tr>
+            <th style="cursor:default">#</th>
+            <th style="cursor:default">Combination</th>
+            <th style="cursor:default" class="num">Players</th>
+            <th style="cursor:default" class="num">% of Class</th>
+          </tr></thead>
+          <tbody id="brows"></tbody>
+        </table>
+        <div class="showmore"><a class="btn-parch" href="#" id="bmore"></a></div>
+    {{endSection}}
+
+    {{section (dict "title" "Talent Popularity" "icon" "r")}}
+        <div class="toolbar"><input id="tq" type="text" placeholder="Find a talent…" aria-label="Find a talent"></div>
+        <div class="panel"><div class="tlist" id="tlist"></div></div>
+        <div class="pager" id="tpager"></div>
+        <p class="tfoot">Shares count only sampled characters whose talent picks could be read, within each class. These observed builds do not represent the full character population.</p>
+    {{endSection}}
+
+    <div class="source">Talent data from {{commas $d.InspectBuilds}} in-game inspections and {{commas $d.ArmoryBuilds}} last-logout Armory profiles after character-level deduplication · latest source record {{$d.InspectedAt}} · page generated {{$d.Generated}}</div>
+  </main>
+{{end}}

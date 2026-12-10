@@ -1,0 +1,168 @@
+{{define "main"}}{{$c := .Body.C}}{{$v := .Body}}
+  <style>
+    .cp-tabs{display:flex;gap:4px;margin:0}
+    .cp-tabs button{padding:5px 14px;border:1px solid #6f511f;border-bottom:0;border-radius:4px 4px 0 0;background:linear-gradient(#e6ca87,#ac8848);color:#382208;font:bold 10px Tahoma,Arial,sans-serif;cursor:pointer}
+    .cp-tabs button.on{background:linear-gradient(#67491f,#271a09);color:#ffda73}
+    .cp-pane{display:none;padding:12px;border:3px ridge #81602e;background:linear-gradient(rgba(6,6,8,.12),rgba(6,6,8,.12)),url('/wow2008/stone-dark.webp') 50% 30%/cover no-repeat #0c0c0d;color:#e3d3b0}
+    .cp-pane.on{display:block}
+    .cp-doll.on{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,300px) minmax(0,1fr);grid-template-rows:auto 1fr;gap:10px 18px;padding:18px 16px;box-shadow:inset 0 0 60px rgba(0,0,0,.85)}
+    .cp-hero{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center;margin-bottom:14px;padding:14px 16px;
+      background:radial-gradient(ellipse at 20% 0%,rgba(255,190,80,.22),transparent 60%),linear-gradient(#2c1c0c,#0e0904);border:2px solid #3a2608;outline:1px solid #b08a40}
+    .cp-emb{width:84px;height:84px;border:3px ridge #b08a40;box-shadow:0 3px 12px #000;background:#000}
+    .cp-emb img{display:block;width:100%;height:100%;object-fit:cover}
+    .cp-hero h1{margin:0;font:900 28px/1.1 'Cinzel',serif;color:#fff;text-shadow:0 3px 3px #000}
+    .cp-kick{font:700 11px Tahoma,Arial,sans-serif;letter-spacing:2px;color:#e8c070;text-transform:uppercase;text-shadow:0 1px 2px #000}
+    .cp-meta{margin-top:6px;font-size:12px;color:#eee}.cp-meta a{color:#ffd75a}
+    .cp-frame{grid-column:2;grid-row:1;position:relative;overflow:hidden;aspect-ratio:3/4;border:1px solid #4d4a52;border-radius:3px;
+      background:radial-gradient(ellipse at 50% 42%,rgba(150,170,175,.22),rgba(0,0,0,0) 62%),rgba(6,6,8,.55);box-shadow:inset 0 0 30px #000,0 2px 10px rgba(0,0,0,.7)}
+    .cp-model{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 50%;transform:scale(1.28);transform-origin:50% 53%;filter:drop-shadow(0 6px 6px #000)}
+    .cp-gear{grid-row:1/span 2;display:flex;flex-direction:column;gap:4px;min-width:0}
+    .cp-gear.l{grid-column:1}.cp-gear.r{grid-column:3}
+    .cp-slot{display:flex;align-items:center;gap:9px;min-width:0;padding:3px 2px;text-decoration:none;border-radius:3px}
+    .cp-gear.r .cp-slot{flex-direction:row-reverse;text-align:right}
+    a.cp-slot:hover{background:rgba(255,215,120,.07)}
+    .cp-txt{min-width:0}
+    .cp-icon{position:relative;width:40px;height:40px;flex:none;border:2px solid #4a4a4a;border-radius:3px;background:#0b0b0d;box-shadow:0 0 0 1px #000,0 2px 4px rgba(0,0,0,.7)}
+    .cp-icon img{display:block;width:100%;height:100%;object-fit:cover}
+    .cp-slot b{display:block;overflow:hidden;font-size:12px;line-height:1.25;white-space:nowrap;text-overflow:ellipsis;text-shadow:0 1px 2px #000}
+    .cp-slot small{display:block;margin-top:2px;color:#9c968c;font-size:10px;line-height:1.3}.cp-ilvl{color:#c9c2b4}
+    .cp-slot em{font-style:normal;color:#1eff00}
+    .cp-slot.q0 b{color:#9d9d9d}.cp-slot.q1 b{color:#fff}.cp-slot.q2 b{color:#1eff00}.cp-slot.q3 b{color:#3d8bff}.cp-slot.q4 b{color:#b579ff}.cp-slot.q5 b{color:#ff8c32}
+    .cp-slot.q2 .cp-icon{border-color:#1e9a00}.cp-slot.q3 .cp-icon{border-color:#2a64c0}.cp-slot.q4 .cp-icon{border-color:#8a3fd0}.cp-slot.q5 .cp-icon{border-color:#d07020}
+    .cp-empty .cp-icon{background:rgba(20,20,22,.7);border-color:#333}.cp-empty b{color:#7a7670}.cp-empty small{color:#5e5a55}
+    .cp-weapons{grid-column:2;grid-row:2;display:flex;justify-content:center;gap:6px}
+    .cp-weapons .cp-slot{flex:1 1 0;flex-direction:column;align-items:center;text-align:center;gap:4px;padding:2px}
+    .cp-weapons .cp-txt{width:100%}.cp-weapons .cp-slot b{white-space:normal}
+    .wow-tier{display:inline-block;min-width:11px;height:11px;margin-left:2px;padding:0 1px;border-radius:2px;font:bold 8px/11px Tahoma,Arial,sans-serif;color:#1a1206;text-align:center;vertical-align:1px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.45)}
+    .wow-tier.gold{background:linear-gradient(#ffe48a,#c99a2e)}.wow-tier.silver{background:linear-gradient(#f2f2f2,#9aa0a6)}.wow-tier.bronze{background:linear-gradient(#e7b07a,#9a5b2a)}
+    .cp-strip{display:grid;grid-template-columns:repeat({{$v.StripCols}},1fr);gap:1px;margin-top:9px;border:2px ridge #805e2d;background:#80602f}
+    .cp-strip div{padding:8px 5px;background:linear-gradient(#2b2518,#15130d);color:#d4c39c;text-align:center}
+    .cp-strip strong{display:block;color:#ffd86b;font:700 17px Cinzel,serif}.cp-strip span{font-size:9px;text-transform:uppercase;letter-spacing:.08em}
+    .cp-trees{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+    .cp-tree{padding:8px 10px;border:1px solid #5c4825;background:#0d0b07}
+    .cp-tree h3{display:flex;justify-content:space-between;margin:0 0 5px;color:#ffd86b;font:700 15px Cinzel,serif}
+    .cp-bar{height:7px;margin-bottom:7px;background:#000;border:1px solid #3e3220}.cp-bar i{display:block;height:100%;background:linear-gradient(#ff9d3a,#b35a08)}
+    .cp-tree ul{list-style:none;margin:0;padding:0}.cp-tree li{display:flex;justify-content:space-between;padding:2px 0;border-bottom:1px dotted #3a2e1a;font-size:11px}
+    .cp-tree li b{color:#1eff00}.cp-tree li.none{color:#777}
+    .cp-two{display:grid;grid-template-columns:1.3fr 1fr;gap:14px}.cp-pane h4{margin:0 0 6px;color:#ffd86b;font:700 13px Cinzel,serif}
+    .cp-list{width:100%;border-collapse:collapse;font-size:11px}
+    .cp-list th{padding:3px 4px;text-align:left;color:#b59c6a;font-size:9px;text-transform:uppercase;letter-spacing:.06em;border-bottom:1px solid #5c4825}
+    .cp-list td{padding:4px;border-bottom:1px dotted #3a2e1a}.cp-list small{color:#9a8a68}.cp-list a{color:#ffd86b}.cp-list .num{text-align:right}
+    .cp-meter{position:relative;display:block;height:16px;background:#000;border:1px solid #4c3c20}.cp-meter i{display:block;height:100%;background:var(--c,linear-gradient(#3a7a2a,#1d4a12))}
+    .cp-meter em{position:absolute;inset:0;text-align:center;font:normal 10px/15px Tahoma,Arial,sans-serif;color:#fff;text-shadow:0 1px 1px #000}
+    .cp-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+    .cp-panel{padding:8px;border:1px solid #5c4825;background:#0d0b07}.cp-panel table{width:100%;font-size:11px}.cp-panel td+td{text-align:right;color:#fff;font-weight:bold}
+    .cp-reps{columns:2;column-gap:16px}.cp-rep{display:grid;grid-template-columns:1fr 150px;gap:8px;align-items:center;padding:3px 0;break-inside:avoid;font-size:11px}
+    .cp-tag{display:inline-block;margin:0 5px 5px 0;padding:3px 8px;border:1px solid #6f511f;background:#2a2114;color:#ffd86b;font-size:11px}
+    #cp-tt{position:fixed;z-index:99;display:none;max-width:300px;padding:8px 10px;border:1px solid #9aa4b8;border-radius:4px;background:rgba(8,12,28,.95);box-shadow:0 0 0 1px #000,0 4px 14px #000;color:#fff;font:12px/1.45 Verdana,Arial,sans-serif;pointer-events:none}
+    #cp-tt b{display:block;font-size:13px}#cp-tt .y{color:#ffd100}#cp-tt .g{color:#1eff00}
+    @media (max-width:820px){
+      .cp-doll.on{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto auto auto}
+      .cp-frame{grid-column:1/-1;grid-row:1;width:min(100%,320px);justify-self:center}
+      .cp-weapons{grid-column:1/-1;grid-row:2}
+      .cp-gear{grid-row:3}.cp-gear.l{grid-column:1}.cp-gear.r{grid-column:2}
+      .cp-hero{grid-template-columns:1fr}
+      .cp-trees,.cp-two,.cp-stats{grid-template-columns:1fr}.cp-reps{columns:1}.cp-strip{grid-template-columns:repeat(3,1fr)}
+    }
+    @media (max-width:560px){
+      .cp-doll.on{grid-template-columns:minmax(0,1fr);padding:14px 12px}
+      .cp-gear.l,.cp-gear.r{grid-column:1}.cp-gear.r{grid-row:4}
+      .cp-gear.r .cp-slot{flex-direction:row;text-align:left}
+      .cp-strip{grid-template-columns:repeat(2,1fr)}
+    }
+  </style>
+  <main class="main">
+    {{if $c.GuildURL}}{{crumb .Ed "Realm Census" (edURL .Ed "census") "Guilds" (edURL .Ed "guilds") (print "<" $c.Guild ">") $c.GuildURL $c.Name ""}}{{else}}{{crumb .Ed "Realm Census" (edURL .Ed "census") "Guilds" (edURL .Ed "guilds") $c.Name ""}}{{end}}
+
+    <div class="cp-hero">
+      {{if $c.Avatar}}<div class="cp-emb"><img src="{{$c.Avatar}}" alt=""></div>{{end}}
+      <div>
+        <div class="cp-kick">{{$v.Kicker}}</div>
+        <h1>{{$c.Name}}</h1>
+        <div class="cp-meta">
+          {{if $v.TitleLine}}<i>{{$v.TitleLine}}</i> · {{end}}Level {{$v.Level}} {{$c.Race}} <span style="color:{{$v.ClassColor}};font-weight:700">{{$c.Class}}</span>
+          {{if $c.Guild}} · {{if $c.GuildURL}}<a href="{{$c.GuildURL}}">&lt;{{$c.Guild}}&gt;</a>{{else}}&lt;{{$c.Guild}}&gt;{{end}}{{end}}
+        </div>
+      </div>
+    </div>
+
+    <div class="tiles">
+      {{stat "Item level" $v.ILvl "equipped average"}}
+      {{stat "Talents" (or $c.Build "—") $v.TalentNote}}
+      {{stat "Honorable kills" $v.HKs $v.HKNote}}
+      {{statStyle "Last login" $v.LastLogin $v.Fetch "font-size:15px;line-height:26px"}}
+    </div>
+
+    <div class="cp-tabs" role="tablist">
+      <button class="on" data-pane="cp-equip">Equipment</button>
+      {{if $c.Trees}}<button data-pane="cp-talents">Talents</button>{{end}}
+      <button data-pane="cp-prof">Professions &amp; PvP</button>
+      <button data-pane="cp-stats">Stats</button>
+      {{if $c.Reputations}}<button data-pane="cp-rep">Reputation</button>{{end}}
+    </div>
+
+    <section class="cp-pane cp-doll on" id="cp-equip" aria-label="{{$c.Name}}'s equipped gear">
+      <div class="cp-gear l">{{range $v.Left}}{{.}}{{end}}</div>
+      <div class="cp-gear r">{{range $v.Right}}{{.}}{{end}}</div>
+      <div class="cp-frame">{{if $c.Render}}<img class="cp-model" src="{{$c.Render}}" alt="{{$c.Name}}">{{end}}</div>
+      <div class="cp-weapons">{{range $v.Weapons}}{{.}}{{end}}</div>
+    </section>
+
+    {{if $c.Trees}}
+    <div class="cp-pane" id="cp-talents"><div class="cp-trees">
+      {{range $v.Trees}}
+      <div class="cp-tree"><h3><span>{{.Name}}</span><span>{{.Points}}</span></h3>
+        <div class="cp-bar"><i style="width:{{.Width}}%"></i></div>
+        <ul>{{range .Talents}}<li title="{{.Desc}}"><span>{{.Name}}</span><b>{{.Rank}}</b></li>{{end}}
+          {{if not .Talents}}<li class="none">No points spent</li>{{end}}</ul>
+      </div>
+      {{end}}
+    </div></div>
+    {{end}}
+
+    <div class="cp-pane" id="cp-prof"><div class="cp-two">
+      <div><h4>Professions</h4>
+        <table class="cp-list"><tr><th>Profession</th><th>Skill</th><th class="num">Recipes</th></tr>
+          {{range $v.Profs}}
+          <tr><td>{{.Name}} <small>{{.Kind}}</small></td>
+            <td><span class="cp-meter"><i style="width:{{.Width}}%"></i><em>{{.Skill}} / {{.Max}}</em></span></td>
+            <td class="num">{{.Recipes}}</td></tr>
+          {{end}}
+          {{if not $v.Profs}}<tr><td colspan="3">{{if $c.ProfessionsAvailable}}No professions learned.{{else}}Profession data unavailable.{{end}}</td></tr>{{end}}
+        </table>
+      </div>
+      <div><h4>Battlegrounds · {{$v.HKs}} honorable kills{{if $c.PvPRank}} · rank {{$c.PvPRank}}{{end}}</h4>
+        <table class="cp-list"><tr><th>Battleground</th><th class="num">Played</th><th class="num">Won</th><th class="num">Lost</th></tr>
+          {{range $c.PvPMaps}}<tr><td>{{.Name}}</td><td class="num">{{num .Played}}</td><td class="num">{{num .Won}}</td><td class="num">{{num .Lost}}</td></tr>{{end}}
+          {{if not $c.PvPMaps}}<tr><td colspan="4">No battlegrounds played.</td></tr>{{end}}
+        </table>
+        <h4 style="margin-top:14px">Mounts · {{$v.MountCount}}</h4>
+        {{range $c.Mounts}}<span class="cp-tag">{{.}}</span>{{end}}
+        {{if $c.Titles}}<h4 style="margin-top:10px">Titles</h4>{{range $c.Titles}}<span class="cp-tag">{{.}}</span>{{end}}{{end}}
+        {{if $c.Pets}}<h4 style="margin-top:10px">Hunter Pets</h4>
+          <table class="cp-list">{{range $c.Pets}}<tr><td>{{.Name}}{{if .Active}} <small>active</small>{{end}}</td><td>{{.Creature}}</td><td class="num">{{.Level}}</td></tr>{{end}}</table>
+        {{end}}
+        <p style="color:#9a8a68;font-size:10px">{{$v.Achievements}} achievements earned</p>
+      </div>
+    </div></div>
+
+    <div class="cp-pane" id="cp-stats"><div class="cp-stats">
+      {{range $c.Stats}}
+      <div class="cp-panel"><h4>{{.Name}}</h4><table>
+        {{range .Rows}}<tr><td>{{.K}}</td><td>{{.V}}</td></tr>{{end}}
+      </table></div>
+      {{end}}
+    </div></div>
+
+    {{if $c.Reputations}}
+    <div class="cp-pane" id="cp-rep"><div class="cp-reps">
+      {{range $v.Reps}}
+      <div class="cp-rep"><span>{{.Name}}</span><span class="cp-meter" style="--c:{{.Color}}" title="{{.Title}}"><i style="width:{{.Width}}%"></i><em>{{.Standing}}</em></span></div>
+      {{end}}
+    </div></div>
+    {{end}}
+
+    <div class="cp-strip">{{range $v.Strip}}<div><strong>{{.V}}</strong><span>{{.K}}</span></div>{{end}}</div>
+    <div id="cp-tt"></div>
+  </main>
+{{end}}

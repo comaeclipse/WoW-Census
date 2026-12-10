@@ -8,7 +8,7 @@
       {{stat "Guilds found" (commas $d.GuildCount) "distinct realm guilds"}}
       {{stat "Guilded characters" (commas $d.Guilded) "by latest known guild"}}
       {{stat "Surveyed" (commas $d.Surveyed) "unique characters"}}
-      {{stat "In a guild" (printf "%v%%" $d.InGuild) "of surveyed characters"}}
+      {{stat "In a guild" (print $d.InGuild "%") "of surveyed characters"}}
     </div>
 
     <!-- Top-100 breakdown -->
@@ -18,7 +18,7 @@
     {{endSection}}
 
     <!-- Guild list -->
-    {{section (dict "title" "Largest Guilds" "icon" "g" "sub" "Ranked by recorded activity in the census sample")}}
+    {{section (dict "title" "Largest Guilds" "icon" "g" "sub" "Ranked by recorded activity since September 23, 2026")}}
         <div class="gtools">
           <input id="gq" type="text" placeholder="Find a guild…" aria-label="Find a guild">
           <select class="realm-pick" id="grealm" aria-label="Realm">
@@ -43,6 +43,6 @@
         <p class="tfoot">All Realms shows the overall top 100. Choosing a realm shows that realm's top 25 guilds for each faction, ranked overall.</p>
     {{endSection}}
 
-    <div class="source">Guild data from census sightings · updated {{$d.Updated}}</div>
+    <div class="source">Guild data from census sightings and Blizzard Armory · updated {{$d.Updated}}{{$d.Covers}}</div>
   </main>
 {{end}}

@@ -1,0 +1,19 @@
+<script>
+(function(){
+  var q=document.getElementById('dgx-q'),tier=document.getElementById('dgx-tier'),show=document.getElementById('dgx-show');
+  if(!q)return;
+  var rows=[].slice.call(document.querySelectorAll('.dgx-row')),grps=[].slice.call(document.querySelectorAll('.dgx-grp'));
+  function apply(){
+    var s=q.value.trim().toLowerCase(),t=tier.value,v=show.value,n=0;
+    rows.forEach(function(r){
+      var ok=(!s||r.getAttribute('data-q').indexOf(s)>-1)&&(!t||r.getAttribute('data-tier')===t)&&(v!=='new'||r.getAttribute('data-new')==='1')&&(v!=='kills'||+r.getAttribute('data-kills')>0);
+      r.hidden=!ok;if(ok)n++;
+    });
+    grps.forEach(function(g){g.hidden=!g.querySelector('.dgx-row:not([hidden])')});
+    document.getElementById('dgx-count').textContent=n+' dungeon'+(n===1?'':'s');
+    document.getElementById('dgx-empty').hidden=n>0;
+  }
+  q.addEventListener('input',apply);tier.addEventListener('change',apply);show.addEventListener('change',apply);
+  document.getElementById('dgx-reset').addEventListener('click',function(){setTimeout(apply,0)});
+})();
+</script>

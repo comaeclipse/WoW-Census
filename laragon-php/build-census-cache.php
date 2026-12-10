@@ -115,6 +115,12 @@ elseif ((int)$pdo->query('SELECT count(*) FROM census_datasets x LEFT JOIN datas
 elseif ($pdo->query("SELECT 1 FROM census_dirty WHERE game = '*' LIMIT 1")->fetchColumn())
   $why = 'a tracked table was truncated, or tracking was just installed';
 $incremental = $why === null;
+// Running counts for the four rollups (go-site wcworker install: census_cnt_* tables and functions).
+// With them an incremental pass adds and subtracts its changed characters instead of regrouping
+// every census character four times; a full build reseeds them from the tables it built.
+$counters = getenv('CENSUS_COUNTERS') !== '0' && (bool)$pdo->query("SELECT to_regprocedure('census_cnt_apply(text,text)') IS NOT NULL
+  AND to_regprocedure('census_cnt_build_rollups(text,text)') IS NOT NULL AND to_regclass('census_cnt_meta') IS NOT NULL
+  AND to_regclass('census_characters_i4') IS NOT NULL")->fetchColumn();
 
 $cg = fn(string $col): string => canonical_game_sql($col);
 $latestSelect = 'WITH RECURSIVE g AS (SELECT min(game) game FROM characters
@@ -142,6 +148,8 @@ if (!$incremental) {
     'source_game, rn; source_game, cgame; source_game, character_key');
   // Guild pages read one guild's members; without this a merged Forever guild scans every character of each realm it spans.
   $pdo->exec("CREATE INDEX census_characters_next_i3 ON census_characters_next (source_game, cgame, guild) WHERE rn = 1 AND guild <> ''");
+  // The census counters' window edges read this one index-only (go-site internal/worker/census SeenIndexCols).
+  if ($counters) $pdo->exec('CREATE INDEX census_characters_next_i4 ON census_characters_next (source_game, cgame, last_seen) INCLUDE (game, race, zone, level, rn) WHERE rn = 1');
   $t = microtime(true);
   $pdo->exec('DROP TABLE IF EXISTS census_guilds_next');
   // One row per census game and guild name. A merged Forever guild has a row per collector realm, all
@@ -185,19 +193,34 @@ if (!$incremental) {
       CASE WHEN source_game = 'mop-classic' THEN '' ELSE {$cg('game')} END pg, character_key
     FROM cd WHERE source_game IN ($sourceList)");
   $pdo->exec('ANALYZE cd_part');
+  // Counters that missed a publish (installed since, or a pass published without them) are
+  // rebuilt from census_characters as it was published, before this pass changes it.
+  if ($counters && $pdo->query('SELECT version FROM census_cnt_meta LIMIT 1')->fetchColumn() !== $previous) {
+    $t = microtime(true);
+    $pdo->query("SELECT census_cnt_seed('census_characters')");
+    printf("%-34s %9s %6.1fs\n", 'census counters reseeded', '', microtime(true) - $t);
+  }
   $step('census_characters deleted', "CREATE TEMP TABLE cd_old ON COMMIT DROP AS WITH del AS (
       DELETE FROM census_characters c USING cd_part p
       WHERE c.source_game = p.source_game AND c.character_key = p.character_key AND (p.pg = '' OR c.cgame = p.pg)
-      RETURNING c.game, c.source_game, c.character_key, c.cgame, c.guild, c.rn) SELECT * FROM del");
+      RETURNING c.*) SELECT * FROM del");
   $pdo->exec("CREATE TEMP TABLE cd_members ON COMMIT DROP AS SELECT game, source_game, character_key FROM cd_old
     UNION SELECT game, source_game, character_key FROM cd WHERE source_game IN ($sourceList)");
   $pdo->exec('ANALYZE cd_members');
-  $step('census_characters inserted', "INSERT INTO census_characters ($colList, cgame, rn)
+  // cd_new: the rows inserted, for the counters (cd_old holds the rows deleted).
+  $step('census_characters inserted', "CREATE TEMP TABLE cd_new ON COMMIT DROP AS WITH ins AS (
+    INSERT INTO census_characters ($colList, cgame, rn)
     SELECT $xCols, x.cgame, ROW_NUMBER() OVER (PARTITION BY x.source_game,
         CASE WHEN x.source_game = 'mop-classic' THEN '' ELSE x.cgame END, x.character_key
       ORDER BY x.last_seen DESC, x.game COLLATE \"C\")
     FROM (SELECT c0.*, {$cg('c0.game')} cgame FROM characters c0
-      JOIN cd_members m ON m.game = c0.game AND m.source_game = c0.source_game AND m.character_key = c0.character_key) x");
+      JOIN cd_members m ON m.game = c0.game AND m.source_game = c0.source_game AND m.character_key = c0.character_key) x
+    RETURNING *) SELECT * FROM ins");
+  if ($counters) {
+    $t = microtime(true);
+    $pdo->query("SELECT census_cnt_apply('cd_old', 'cd_new')");
+    printf("%-34s %9s %6.1fs\n", 'census counters updated', '', microtime(true) - $t);
+  }
 
   // census_guilds: the guilds those characters left or joined, kept while any current character has them.
   $t = microtime(true);
@@ -273,6 +296,13 @@ if ($verify) {
 ", $label, $n, $m, $same ? 'same' : 'DIFFERENT', microtime(true) - $t);
     if (!$same) $bad += max(1, abs((int) $n - (int) $m));
   };
+  if ($counters) {
+    // The four rollups from the counters as this pass updated them, against a full regroup.
+    $build('census_latest', $latestSelect, 'game');
+    $pdo->query("SELECT census_cnt_build_rollups('census_latest_next')");
+    foreach (census_rollup_selects('census_characters', 'census_latest_next') as $table => $select)
+      $diff("rollup $table", "SELECT * FROM {$table}_next", $select);
+  }
   foreach ($sources as $s) {
     $diff("characters $s", "SELECT * FROM census_characters WHERE source_game = {$quote($s)}", 'SELECT * FROM ' . census_characters_live_sql($s) . ' x');
     $diff("sightings $s", "SELECT * FROM census_sightings WHERE source_game = {$quote($s)}",
@@ -298,7 +328,18 @@ if (!$incremental) $pdo->exec('ANALYZE census_characters_next');
 $pdo->exec('ANALYZE census_latest_next');
 $pdo->exec("SET LOCAL work_mem = '32MB'");
 $rollups = census_rollup_selects($chars, 'census_latest_next');
-foreach ($rollups as $table => $select) $build($table, $select, 'source_game');
+if ($incremental && $counters) {
+  $t = microtime(true);
+  $pdo->query("SELECT census_cnt_build_rollups('census_latest_next')");
+  printf("%-18s %9s %6.1fs\n", 'rollups (counters)', '', microtime(true) - $t);
+} else {
+  foreach ($rollups as $table => $select) $build($table, $select, 'source_game');
+  if ($counters) {
+    $t = microtime(true);
+    $pdo->query("SELECT census_cnt_seed('census_characters_next')");
+    printf("%-18s %9s %6.1fs\n", 'census counters', 'seeded', microtime(true) - $t);
+  }
+}
 $pdo->exec('RESET work_mem');
 $seenTable = $incremental ? 'census_seen' : 'census_seen_next';
 
@@ -372,6 +413,10 @@ foreach ([...$inPlace, 'census_latest', ...array_keys($rollups), ...$slowTables,
     $pdo->exec("ALTER INDEX $index RENAME TO " . str_replace('_next_i', '_i', $index));
 }
 $pdo->exec('DELETE FROM census_cache_meta');
+if ($counters) {
+  $pdo->exec('DELETE FROM census_cnt_meta');
+  $pdo->prepare('INSERT INTO census_cnt_meta (version) VALUES (?)')->execute([$version]);
+}
 $st = $pdo->prepare('INSERT INTO census_cache_meta (version, built_at, fingerprint) VALUES (?, now(), ?)');
 $st->execute([$version, $fingerprint]);
 $pdo->commit();

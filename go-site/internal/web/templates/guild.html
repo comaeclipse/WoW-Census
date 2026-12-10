@@ -5,9 +5,9 @@
     {{banner (dict "art" "guilds" "title" (print "<" $d.Name ">") "subtitle" $d.Subtitle "subtitle_color" "#ffd8a0" "stamp" $d.Stamp)}}
 
     <div class="tiles">
-      {{stat "Active members" (commas $d.Members) "in the census sample"}}
+      {{stat "Active members" (commas $d.Members) "since September 23, 2026"}}
       {{stat "Average level" $d.AvgLevel (printf "highest seen %d" $d.MaxLevel)}}
-      {{stat "Inspected" "0" "members with a known spec"}}
+      {{stat (or (and $d.ArmorySpecs "Armory Builds") "Inspected") $d.Inspected "members with a known spec"}}
       {{statStyle "First seen" $d.FirstSeen "earliest member sighting" "font-size:15px;line-height:26px"}}
     </div>
 
@@ -17,7 +17,7 @@
     {{endSection}}
 
     {{section (dict "title" "Specs & Levels" "icon" "p" "body_class" "cols2")}}
-        <div class="panel"><h5 style="color:#ffd75a">Specs <small>0 inspected</small></h5><div class="bars wide" id="gSpec"></div></div>
+        <div class="panel"><h5 style="color:#ffd75a">Specs <small>{{$d.Inspected}} {{if $d.ArmorySpecs}}Armory builds{{else}}inspected{{end}}</small></h5><div class="bars wide" id="gSpec"></div></div>
         <div class="panel"><h5 style="color:#ffd75a">Levels <small>members</small></h5><div class="bars" id="gLevel"></div></div>
     {{endSection}}
 
@@ -34,15 +34,16 @@
             <th data-s="1" class="num">Level</th>
             <th data-s="2">Race</th>
             <th data-s="3">Class</th>
+            {{if $d.Official}}<th data-s="7">Realm</th>{{end}}
             <th data-s="4">Zone</th>
             <th data-s="5">Last Seen</th>
           </tr></thead>
           <tbody id="mrows"></tbody>
         </table>
         <div class="pager" id="mpager"></div>
-        <p class="tfoot">Membership and activity use available census records. Specs come from in-game inspections.</p>
+        <p class="tfoot">{{if $d.Official}}Members from the Blizzard roster are shown when a census sighting or Blizzard login is recorded on or after the activity cutoff.{{else}}Membership and activity use available census and Armory records.{{end}} {{if $d.ArmorySpecs}}Specs use each character’s active Blizzard Armory build.{{else if not $d.Official}}Specs come from in-game inspections.{{end}}</p>
     {{endSection}}
 
-    <div class="source">Guild data from in-game sightings and inspections · last member seen {{$d.LastSeen}}</div>
+    <div class="source">Guild data from {{if or $d.Official $d.ArmorySpecs}}Blizzard Armory and in-game sightings{{else}}in-game sightings and inspections{{end}} · last member seen {{$d.LastSeen}}</div>
   </main>
 {{end}}

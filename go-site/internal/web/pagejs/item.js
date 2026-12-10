@@ -1,6 +1,6 @@
 <script>
 const IT = @@data@@;
-const NAME = @@itemName@@;
+const NAME = @@name@@;
 // One point per market and scanned day; markets are region + ruleset + faction ("US PvE · Alliance").
 const SC = IT.points.map(p => ({ k: p[0], fac: IT.markets[p[0]][1], t: p[1], qty: p[2], lo: p[3], med: p[4] }));
 const label = s => IT.markets[s.k][0];
@@ -117,7 +117,7 @@ function render() {
   const allNow = ALL ? row({ ...ALL.pts[ALL.pts.length - 1], prev: ALL.pts.length > 1 ? ALL.pts[ALL.pts.length - 2] : null }, -1) : '';
   const now = document.getElementById('itNow');
   now.innerHTML = tbl('Current Listings', MANY ? `latest scan per realm · ${latest.length} realms, most listed first`
-      : @@marketScope@@,
+      : @@scope@@,
     [[MANY ? 'Realm' : 'Market'], ['Qty', 1], ['Change', 1], ['Lowest', 1], ['Median', 1], ['Scanned', 1]], allNow + rows) +
     (MANY && latest.length > SHOWN ? `<p class="tfoot"><a href="#" id="itMore">Show all ${latest.length} realms</a></p>` : '');
   const more = document.getElementById('itMore');

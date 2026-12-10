@@ -1,0 +1,91 @@
+{{define "main"}}<style>
+.cbtn.cl-empty{opacity:.45}
+.cl-split{display:flex;height:22px;border:2px solid #000;outline:1px solid #8a7040;border-radius:3px;overflow:hidden;background:#1a160c}
+.cl-split i{display:flex;align-items:center;justify-content:center;font:700 10px Tahoma,Arial,sans-serif;font-style:normal;color:#fff;text-shadow:0 1px 1px #000;white-space:nowrap;overflow:hidden;transition:flex-grow .8s ease;flex-basis:0}
+.cl-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px;font-size:11px}
+.cl-legend i{display:inline-block;width:10px;height:10px;margin-right:5px;border:1px solid #000;vertical-align:-1px}
+.cl-levels{display:flex;align-items:flex-end;gap:3px;height:70px;margin-top:12px;padding:6px 6px 0;border:2px solid #000;outline:1px solid #8a7040;border-radius:4px;background:linear-gradient(#1c1810,#0e0c08)}
+.cl-levels div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%;cursor:default}
+.cl-levels i{display:block;height:0;background:linear-gradient(#ffd75a,#b07a00);border:1px solid #000;border-bottom:0;transition:height .8s ease;min-height:2px}
+.cl-levels span{font:9px Verdana;color:#d8b8a0;text-align:center;padding:2px 0}
+.cl-cap{font-size:10px;opacity:.75;margin:5px 2px 0}
+.cl-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:0 0 10px}
+.cl-mode{display:flex;gap:6px}
+.cl-mode .pill{font:700 11px Tahoma,Arial,sans-serif;padding:3px 12px;border:1px solid #6a5022;border-radius:12px;background:linear-gradient(#f4e4b0,#d8bc78);color:#3a1a00;cursor:pointer}
+.cl-mode .pill.on{background:linear-gradient(#5a1a10,#2a0806);color:#ffd75a;border-color:#000}
+#clq{font:11px Verdana;padding:3px 6px;width:170px}
+.cl-sp{display:inline-flex;align-items:center;gap:6px;vertical-align:middle}
+.cl-sp img{width:18px;height:18px;border:1px solid #000;border-radius:2px;flex:none}
+.ahtable .cl-dim,.cl-dim{color:#a89878}
+.ahtable a.cl-mob{font-weight:normal;color:#e8dcc0}
+.cl-bar{display:inline-block;width:80px;height:8px;margin-right:6px;vertical-align:middle;background:#2a2418;border:1px solid #000;border-radius:2px;overflow:hidden}
+.cl-bar i{display:block;width:0;height:100%;background:#b07a00;transition:width .8s ease}
+.cl-ab td,.cl-nw{white-space:nowrap}
+.class-hero .intro a{color:#ffd75a}
+.ahtable tr.cl-none td{color:#7a6a50}
+.ahtable td.cl-k{color:#d8c8a0}
+#cloverview .ahwin{margin:0}
+</style>
+  <main class="main">
+    {{html .Body.Crumb}}
+{{if not .Body.HasData}}
+    {{section (dict "title" "Combat Logs" "icon" "g")}}
+      <p>No combat logs have been imported yet. {{html .Body.Discord}} to learn how to upload yours.</p>
+    {{endSection}}
+  </main>
+{{else}}
+    <div class="classbar" id="clbar"></div>
+
+    <div class="race-hero class-hero" id="clhero"></div>
+
+{{html .Body.Notice}}
+
+    <div class="tiles5" id="cltiles"></div>
+
+    {{section (dict "title" "Everything Collected" "icon" "g" "sub_id" "ovSub" "id" "cloverview")}}
+      <div class="cols2" style="align-items:start">
+        <div class="ahwin"><div class="wt">Class Coverage<small>player side</small></div><div style="overflow-x:auto"><table class="ahtable"><thead><tr><th>Class</th><th class="num">Events</th><th class="num">Damage</th><th class="num">Healing</th><th class="num">Abilities</th><th class="num">Biggest hit</th></tr></thead><tbody id="clcover"></tbody></table></div></div>
+        <div class="ahwin"><div class="wt">Mob Data<small>creature side</small></div><table class="ahtable"><thead><tr><th>Measured</th><th class="num">Count</th></tr></thead><tbody id="clmobdata"></tbody></table></div>
+      </div>
+    {{endSection}}
+
+    <div class="cols2" style="margin-bottom:16px;align-items:start">
+      {{section (dict "title" "Damage by Class" "icon" "g" "sub_id" "boardSub" "id" "clboardSec" "style" "margin:0")}}
+        <div class="panel"><ol class="board" id="clboard"></ol></div>
+      {{endSection}}
+      <div>
+        {{section (dict "title" "Combat Type" "icon" "p" "sub_id" "modeSub" "style" "margin:0 0 14px")}}
+          <div class="cl-split" id="clsplit"></div>
+          <div class="cl-legend" id="cllegend"></div>
+        {{endSection}}
+        {{section (dict "title" "Where It Was Logged" "icon" "r" "sub" "mobs seen per zone" "style" "margin:0")}}
+          <div class="ahwin"><div class="wt">Zones<small>sightings</small></div><table class="ahtable"><thead><tr><th>Zone</th><th class="num">Mobs</th><th class="num">Sightings</th><th>Share</th></tr></thead><tbody id="clzones"></tbody></table></div>
+          <div class="cl-levels" id="cllevels"></div>
+          <div class="cl-cap">Mob levels measured (distinct mobs per level)</div>
+        {{endSection}}
+      </div>
+    </div>
+
+    {{section (dict "title" "Class Abilities" "icon" "p" "sub" "every hit, tick and heal in the logs" "id" "abilities")}}
+      <div class="cl-tools"><span class="cl-mode" id="clmode"></span><input type="search" id="clq" placeholder="Find an ability…" aria-label="Find an ability"></div>
+      <div class="ahwin"><div class="wt" id="abWt">Abilities</div>
+        <div style="overflow-x:auto"><table class="ahtable cl-ab"><thead><tr><th>Ability</th><th id="abClsTh">Class</th><th class="num">Average</th><th class="num">Range</th><th class="num">Hits</th><th class="num">Crit</th><th class="num">Total</th><th style="width:150px">Share</th></tr></thead><tbody id="clab"></tbody></table></div>
+      </div>
+    {{endSection}}
+
+    <div class="cols2" style="margin-bottom:16px;align-items:start">
+      {{section (dict "title" "Most Killed" "icon" "r" "sub" "deaths in the logs" "style" "margin:0")}}
+        <div class="ahwin"><div class="wt">Bestiary<small><a href="/forever/npc/" style="color:#d8b8a0">all mobs »</a></small></div><table class="ahtable"><thead><tr><th>#</th><th>Mob</th><th class="num">Level</th><th class="num">Kills</th></tr></thead><tbody id="clkills"></tbody></table></div>
+      {{endSection}}
+      {{section (dict "title" "Hardest Hitters" "icon" "r" "sub" "biggest single hit on a player" "style" "margin:0")}}
+        <div class="ahwin"><div class="wt">Mob Abilities<small>top 10</small></div><table class="ahtable"><thead><tr><th>Ability</th><th>Mob</th><th class="num">Hits</th><th class="num">Biggest</th></tr></thead><tbody id="clhits"></tbody></table></div>
+      {{endSection}}
+    </div>
+
+    {{section (dict "title" "Uploaded Logs" "icon" "g" "sub" "uploaders are never stored or shown")}}
+      <div class="ahwin"><div class="wt">Combat Log Archive<small id="filesSub"></small></div><table class="ahtable"><thead><tr><th>Log</th><th>Recorded</th><th class="num">Length</th><th class="num">Events</th><th class="num">Mobs</th></tr></thead><tbody id="clfiles"></tbody></table></div>
+      <p class="cl-cap" style="margin-top:8px">Logs come from <b>WoWCombatLog.txt</b> files players upload with the WoWCensus Companion. Player names are dropped on import; only class, level and spell totals are kept. Damage includes absorbed damage.</p>
+    {{endSection}}
+  </main>
+{{end}}
+{{end}}

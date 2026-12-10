@@ -22,10 +22,10 @@
     <div class="ahgrid" id="ahMovers"></div>
     <div id="ahBody"></div>
 
-    <div class="source">Auction data from in-game scans · asking prices on listed auctions, not completed sales · click an item for its price history</div>
-{{- if $d.Sales}}
+    <div class="source">Auction data from in-game scans · asking prices on listed auctions, not completed sales{{if $d.ItemBase}} · click an item for its price history{{end}}</div>
+{{- if $d.RecentSales}}
     {{section (dict "title" "Recent Sales" "icon" "g" "sub" "Completed auctions across the edition from Journalator and TSM logs")}}
-      {{template "salesTable" $d.Sales}}
+      {{$d.RecentSales}}
     {{endSection}}
 {{- end}}
   </main>

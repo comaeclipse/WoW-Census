@@ -1,0 +1,33 @@
+{{define "main"}}
+  <main class="main">
+    <div class="crumb"><a href="/">Home</a> » <a href="{{edURL .Ed "census"}}">{{.Ed.Nav}}</a> » <a href="{{edURL .Ed "talents"}}">Talents</a> » <span id="crumbRace">Races</span></div>
+
+    <div class="racebar" id="racebar"></div>
+
+    <div class="race-hero" id="hero"></div>
+
+    <div class="tiles5" id="rtiles"></div>
+
+    <div class="cols2" style="margin-bottom:16px;align-items:start">
+      {{section (dict "title" "Most Popular Specs" "icon" "g" "sub_id" "specSub" "style" "margin:0")}}
+        <div class="panel"><ol class="board" id="specBoard"></ol></div>
+      {{endSection}}
+      <div>
+        {{section (dict "title" "Class Mix" "icon" "p" "sub" "of the inspected sample" "id" "mixSection")}}
+          <div class="cstrip" id="mixStrip"></div><div class="ckey" id="mixKey"></div>
+        {{endSection}}
+        {{section (dict "title" "Hybrids & Unknowns" "icon" "r" "style" "margin:0" "id" "hybSection")}}
+            <p class="note" style="margin:0 0 8px">Builds with points spread across trees. They're counted by class and kept out of the spec ranking.</p>
+            <div class="panel"><ol class="board" id="hybBoard"></ol></div>
+        {{endSection}}
+      </div>
+    </div>
+
+    {{section (dict "title" "Talents by Class" "sub" "Average talent points per tree, and the most-picked talents")}}
+        <div class="cchips" id="cchips"></div>
+        <div class="ccards" id="ccards"></div>
+    {{endSection}}
+
+    <div class="source">Race data from inspected nearby players with readable talents</div>
+  </main>
+{{end}}

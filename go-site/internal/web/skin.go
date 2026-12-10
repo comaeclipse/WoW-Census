@@ -112,6 +112,19 @@ func crumbHTML(e *store.Edition, trail ...string) template.HTML {
 
 // Painted banners: every one is an in-game screenshot (components/banner.php).
 var paintedBanners = []string{"molten-core", "moonbrook", "lava-dragon", "uldaman-1", "uldaman-2", "orgrimmar", "theramore", "blackrock-depths-1"}
+var fixedBanners = []string{"contact", "deadmines-1", "stratholme-living-1"}
+
+// bannerSets: pages with their own set rotate within it; entries starting with / are image URLs drawn cropped.
+var bannerSets = map[string][]string{
+	"dungeons":          {"dungeons-1", "dungeons-2", "dungeons-3", "uldaman-1", "uldaman-2", "blackrock-depths-1"},
+	"blackrock-depths":  {"blackrock-depths-1", "/wow2008/dungeons/blackrock-depths-card.webp"},
+	"stratholme-living": {"stratholme-living-1", "/wow2008/dungeons/stratholme-living-card.webp"},
+	"uldaman":           {"uldaman-1", "uldaman-2"},
+	"ragefire-chasm":    {"dungeons-1", "dungeons-2"},
+	"dire-maul":         {"dungeons-3"},
+	"deadmines":         {"deadmines-1", "deadmines-2", "deadmines-3", "deadmines-4", "/wow2008/dungeons/the-deadmines-card.webp"},
+}
+
 var rotationPages = map[string]bool{"census": true, "realms": true, "auction-house": true, "guilds": true, "geography": true, "talents": true, "gear": true}
 
 // bannerHTML is components/banner.php. Props: art, title, subtitle, subtitle_color, stamp, stamp_id,
@@ -127,20 +140,41 @@ func bannerHTML(p map[string]any) template.HTML {
 	}
 	b.WriteString("\">\n")
 	var rotation []string
-	if rotationPages[art] || contains(paintedBanners, art) {
+	switch {
+	case contains(fixedBanners, art):
+		rotation = []string{art}
+	case bannerSets[art] != nil:
+		rotation = bannerSets[art]
+	case rotationPages[art] || contains(paintedBanners, art):
 		rotation = paintedBanners
+	}
+	pick := ""
+	if len(rotation) > 0 {
+		pick = rotation[rand.IntN(len(rotation))]
+		if strings.HasPrefix(pick, "/") {
+			art, pick = pick, ""
+		}
+	}
+	dataBanners := ""
+	if len(rotation) > 1 {
+		choices := make([][2]any, len(rotation))
+		for i, r := range rotation {
+			if strings.HasPrefix(r, "/") {
+				choices[i] = [2]any{r, 1}
+			} else {
+				choices[i] = [2]any{asset("banner-" + r + ".webp"), 0}
+			}
+		}
+		js, _ := json.Marshal(choices)
+		dataBanners = ` data-banners="` + phpEsc(string(js)) + `"`
 	}
 	switch {
 	case strings.HasPrefix(art, "/"):
-		fmt.Fprintf(&b, "<img class=\"banner-art banner-art-wide\" src=\"%s\" alt=\"\" width=\"880\" height=\"150\">\n", esc(art))
-	case len(rotation) > 0:
-		pick := rotation[rand.IntN(len(rotation))]
-		choices := make([][2]any, len(rotation))
-		for i, r := range rotation {
-			choices[i] = [2]any{asset("banner-" + r + ".webp"), 0}
-		}
-		js, _ := json.Marshal(choices)
-		fmt.Fprintf(&b, "<img class=\"banner-art\" src=\"%s\" alt=\"\" width=\"880\" height=\"150\" data-banners=\"%s\">\n", esc(asset("banner-"+pick+".webp")), esc(string(js)))
+		fmt.Fprintf(&b, "<img class=\"banner-art banner-art-wide\" src=\"%s\" alt=\"\" width=\"880\" height=\"150\"%s>\n", esc(art), dataBanners)
+	case pick != "":
+		fmt.Fprintf(&b, "<img class=\"banner-art\" src=\"%s\" alt=\"\" width=\"880\" height=\"150\"%s>\n", esc(asset("banner-"+pick+".webp")), dataBanners)
+	}
+	if dataBanners != "" {
 		b.WriteString("<script>(function(i){try{var l=JSON.parse(i.getAttribute('data-banners')),c=l[Math.floor(Math.random()*l.length)];if(i.getAttribute('src')!==c[0]){i.src=c[0];i.classList.toggle('banner-art-wide',!!c[1]);}}catch(x){}})(document.currentScript.previousElementSibling);</script>\n")
 	}
 	_, hasStamp := p["stamp"]
