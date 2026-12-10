@@ -30,8 +30,12 @@ or golden-page comparisons. They cannot establish database or page parity.
 ## Validation (2026-12-10)
 
 Local Windows Go 1.27.4: Staticcheck, unit tests, vet, module verification,
-normal builds of both commands, and govulncheck passed. Race checks await the Linux runner
-because this Windows shell has no C compiler.
+normal builds of both commands, and govulncheck passed. Hosted Linux CI also
+passed race tests and race builds of both commands. This Windows shell has
+no C compiler, so race verification runs in CI.
+
+The first hosted pass warned that setup-go v6.1.0 declared Node 20. The action
+is now pinned to v7.1.0, which declares Node 24.
 
 Staticcheck v0.8.1 could not decode the toolchain's export data; v0.8.2 works.
 The initial 53 findings are resolved: 50 unreachable declarations from older
