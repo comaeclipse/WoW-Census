@@ -6,11 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
-	"math"
 	"net/http"
-	"net/url"
-	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -30,29 +26,6 @@ func facKey(f string) string {
 		return "H"
 	}
 	return "N"
-}
-
-func round1(f float64) float64 { return math.Round(f*10) / 10 }
-
-func share(n, of int64) float64 {
-	if of == 0 {
-		return 0
-	}
-	return round1(100 * float64(n) / float64(of))
-}
-
-type countPair struct {
-	Name string
-	N    int64
-}
-
-func sortedPairs(m map[string]int64) []countPair {
-	out := make([]countPair, 0, len(m))
-	for k, v := range m {
-		out = append(out, countPair{k, v})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].N > out[j].N || out[i].N == out[j].N && out[i].Name < out[j].Name })
-	return out
 }
 
 // decodeOrdered walks a JSON object in key order, so the ordered types below survive the Redis
@@ -81,34 +54,6 @@ func decodeOrdered(data []byte, each func(key string, raw json.RawMessage) error
 	}
 	_, err = dec.Token()
 	return err
-}
-
-// orderedMap marshals as a JSON object in the given key order (PHP arrays keep insertion order).
-type orderedMap []countPair
-
-func (m *orderedMap) UnmarshalJSON(data []byte) error {
-	*m = (*m)[:0]
-	return decodeOrdered(data, func(k string, raw json.RawMessage) error {
-		var n int64
-		err := json.Unmarshal(raw, &n)
-		*m = append(*m, countPair{k, n})
-		return err
-	})
-}
-
-func (m orderedMap) MarshalJSON() ([]byte, error) {
-	var b strings.Builder
-	b.WriteByte('{')
-	for i, p := range m {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		k, _ := json.Marshal(p.Name)
-		b.Write(k)
-		b.WriteString(":" + strconv.FormatInt(p.N, 10))
-	}
-	b.WriteByte('}')
-	return []byte(b.String()), nil
 }
 
 type namedPct struct {
@@ -142,14 +87,6 @@ func (m *pctMap) UnmarshalJSON(data []byte) error {
 		*m = append(*m, namedPct{k, p})
 		return err
 	})
-}
-
-func pcts(m map[string]int64, of int64) pctMap {
-	out := pctMap{}
-	for _, p := range sortedPairs(m) {
-		out = append(out, namedPct{p.Name, share(p.N, of)})
-	}
-	return out
 }
 
 // orderedStrings marshals key/value pairs as a JSON object in order.
@@ -238,8 +175,6 @@ func (s *Server) census(w http.ResponseWriter, r *http.Request) {
 
 // ---------------------------------------------------------------- realms
 
-var realmTypeRe = regexp.MustCompile(`(RP-PvP|RP|PvP|PvE)$`)
-
 type realmRow struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
@@ -267,135 +202,7 @@ type realmRow struct {
 	Path        string   `json:"path"`
 }
 
-type facAgg struct {
-	chars                  int64
-	classes, races, combos map[string]int64
-}
-
 func strp(s string) *string { return &s }
-
-// realmRows folds an edition's facets into Realm Viewer rows: one per realm, or for Forever (which has
-// no player-visible realms) one per region and realm type.
-func realmRows(ed *store.Edition, facets []store.Facet) []*realmRow {
-	group := ed.Key == "forever"
-	rows := map[string]*realmRow{}
-	facs := map[string]map[string]*facAgg{}
-	aliases := map[string]map[string]bool{}
-	for _, f := range facets {
-		if f.Realm == "" {
-			continue
-		}
-		region := strings.ToUpper(f.Region)
-		var id, name string
-		var rtype *string
-		if group {
-			t := realmTypeRe.FindString(f.Realm)
-			if t == "" || region == "" {
-				continue
-			}
-			id, name, rtype = f.Region+":"+t, region+" "+t, strp(t)
-		} else {
-			id, name = f.Region+":"+f.Realm, f.Realm
-		}
-		row := rows[id]
-		if row == nil {
-			row = &realmRow{ID: id, Name: name, DisplayName: name, RealmType: rtype, Known: region != "", Aliases: []string{},
-				Path: realmPath(ed, f.Region, name, rtype)}
-			if region != "" {
-				row.GroupRegion = strp(region)
-				if !group {
-					row.Region = strp(region)
-				}
-			}
-			rows[id], facs[id], aliases[id] = row, map[string]*facAgg{}, map[string]bool{}
-		}
-		if group {
-			aliases[id][f.Region+":"+f.Realm] = true
-		}
-		row.Seen += f.N
-		row.D7 += f.Week
-		row.D24 += f.Day
-		k := facKey(f.Faction)
-		if k == "N" {
-			continue
-		}
-		fa := facs[id][k]
-		if fa == nil {
-			fa = &facAgg{classes: map[string]int64{}, races: map[string]int64{}, combos: map[string]int64{}}
-			facs[id][k] = fa
-		}
-		fa.chars += f.N
-		if f.Class != "" {
-			fa.classes[f.Class] += f.N
-		}
-		if f.Race != "" {
-			fa.races[f.Race] += f.N
-			if f.Class != "" {
-				fa.combos[f.Race+" "+f.Class] += f.N
-			}
-		}
-	}
-	topList := func(fa *facAgg) [][3]any {
-		out := [][3]any{}
-		for i, c := range sortedPairs(fa.combos) {
-			if i == 3 {
-				break
-			}
-			out = append(out, [3]any{c.Name, c.N, share(c.N, fa.chars)})
-		}
-		return out
-	}
-	out := make([]*realmRow, 0, len(rows))
-	for id, row := range rows {
-		classes, races := map[string]int64{}, map[string]int64{}
-		for _, fa := range facs[id] {
-			for c, n := range fa.classes {
-				classes[c] += n
-			}
-			for rc, n := range fa.races {
-				races[rc] += n
-			}
-		}
-		if p := sortedPairs(classes); len(p) > 0 {
-			row.Top = p[0].Name
-		}
-		row.Cls, row.Race = pcts(classes, row.Seen), pcts(races, row.Seen)
-		row.TopA = [][3]any{}
-		if a := facs[id]["A"]; a != nil {
-			m := pcts(a.classes, a.chars)
-			row.A, row.TopA, row.ClsA = a.chars, topList(a), &m
-		}
-		if h := facs[id]["H"]; h != nil {
-			m := pcts(h.classes, h.chars)
-			row.H, row.TopH, row.ClsH = &h.chars, topList(h), &m
-		}
-		for a := range aliases[id] {
-			row.Aliases = append(row.Aliases, a)
-		}
-		sort.Strings(row.Aliases)
-		out = append(out, row)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		return out[i].Seen > out[j].Seen || out[i].Seen == out[j].Seen && out[i].ID < out[j].ID
-	})
-	return out
-}
-
-var slugRe = regexp.MustCompile(`[^a-z0-9]+`)
-
-func slug(s string) string {
-	return strings.Trim(slugRe.ReplaceAllString(strings.ToLower(s), "-"), "-")
-}
-
-func realmPath(ed *store.Edition, region, name string, rtype *string) string {
-	if region == "" {
-		region = "-"
-	}
-	if rtype != nil {
-		name = *rtype
-	}
-	return "/" + ed.Dir + "/realms/" + region + "/" + slug(name)
-}
 
 type realmsPage struct {
 	One                                         bool
@@ -523,87 +330,12 @@ func (s *Server) realms(w http.ResponseWriter, r *http.Request) {
 
 var realmPalette = []string{"#c9a050", "#8a5ac8", "#3aa060", "#4a8ad0", "#d0603a", "#3ab0b0", "#b04a8a", "#8aa030", "#a07050", "#6a6ad0"}
 
-// guildGroup is the realm a guild is listed under on the Guilds page.
-func guildGroup(ed *store.Edition, g store.Guild) string {
-	if ed.Key == "forever" {
-		if t := realmTypeRe.FindString(g.Realm); t != "" && g.Region != "" {
-			return strings.ToUpper(g.Region) + " " + t
-		}
-	}
-	if g.Region != "" {
-		return g.Realm + " (" + strings.ToUpper(g.Region) + ")"
-	}
-	return g.Realm
-}
-
-func guildID(g store.Guild) string {
-	seg := func(s string) string {
-		if s == "" {
-			return "-"
-		}
-		return url.PathEscape(s)
-	}
-	return seg(g.Region) + "/" + seg(g.Realm) + "/" + seg(g.Name)
-}
-
-type guildsPage struct {
-	Subtitle, Stamp, Updated      string
-	GuildCount, Guilded, Surveyed int64
-	InGuild                       float64
-	Raw, RealmNames, RealmColors  string
-}
-
-type guildPage struct {
-	Name, Faction, Subtitle, Stamp, AvgLevel, FirstSeen, LastSeen string
-	Members                                                       int64
-	MaxLevel                                                      int
-}
-
 func bandKey(b string) int {
 	n, _ := strconv.Atoi(strings.SplitN(b, "–", 2)[0])
 	return n
 }
 
 // ---------------------------------------------------------------- characters
-
-type cell struct {
-	Text, Href, Color string
-	Num               bool
-}
-
-type searchPage struct {
-	Title, Subtitle, Sub, Q, Placeholder string
-	Cols                                 [][2]any
-	Rows                                 [][]cell
-}
-
-func levelText(l int) string {
-	if l <= 0 {
-		return "—"
-	}
-	return strconv.Itoa(l)
-}
-
-func orDash(s string) string {
-	if s == "" {
-		return "—"
-	}
-	return s
-}
-
-func realmText(region, realm string) string {
-	if region == "" {
-		return orDash(realm)
-	}
-	return realm + " (" + strings.ToUpper(region) + ")"
-}
-
-type characterPage struct {
-	Name, Kicker, Level, Race, Class, ClassColor, ClassIcon string
-	Guild, GuildURL, Realm, Faction, FacKey                 string
-	Sightings                                               int64
-	FirstSeen, LastSeen, LastAgo                            string
-}
 
 func (s *Server) character(w http.ResponseWriter, r *http.Request) {
 	ed, err := s.edition(r)

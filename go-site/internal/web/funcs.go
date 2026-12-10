@@ -1,22 +1,11 @@
 package web
 
 import (
-	"fmt"
 	"html/template"
 	"math"
-	"net/url"
 	"strconv"
 	"strings"
-
-	"wowcensus.io/go-site/internal/store"
 )
-
-// classColors are common.js CLASS_COLOR, keyed by class name.
-var classColors = map[string]string{
-	"Druid": "#FF7D0A", "Hunter": "#ABD473", "Mage": "#69CCF0", "Paladin": "#F58CBA", "Priest": "#FFFFFF",
-	"Rogue": "#FFF569", "Shaman": "#0070DE", "Warlock": "#9482C9", "Warrior": "#C79C6E",
-	"Death Knight": "#C41E3A", "Monk": "#00FF98", "Demon Hunter": "#A330C9", "Evoker": "#33937F",
-}
 
 var funcs = template.FuncMap{
 	"commas":        commas,
@@ -72,51 +61,4 @@ func commas(n int64) string {
 		return "-" + b.String()
 	}
 	return b.String()
-}
-
-func dur(sec float64) string {
-	switch {
-	case sec < 60:
-		return fmt.Sprintf("%.0fs", sec)
-	case sec < 3600:
-		return fmt.Sprintf("%.0fm", sec/60)
-	case sec < 86400:
-		return fmt.Sprintf("%.1fh", sec/3600)
-	}
-	return fmt.Sprintf("%.1fd", sec/86400)
-}
-
-// soldWithin is the "time to sell" cell: exact when known, an upper bound when only the listing is known.
-func soldWithin(s store.Sale) string {
-	if s.SecondsToSell != nil {
-		return dur(float64(*s.SecondsToSell))
-	}
-	if s.PostedAt != nil {
-		return "≤ " + dur(s.SoldAt.Sub(*s.PostedAt).Seconds())
-	}
-	return "—"
-}
-
-func guildURL(dir, region, realm, name string) string {
-	if region == "" {
-		region = "-"
-	}
-	if realm == "" {
-		realm = "-"
-	}
-	return "/" + dir + "/guild/" + url.PathEscape(region) + "/" + url.PathEscape(realm) + "/" + url.PathEscape(name) + "/"
-}
-
-// houseLabel turns realm:us:forever:CAMWOW US1 Realm 2 PvP-Alliance into "US · CAMWOW US1 Realm 2 PvP · Alliance".
-func houseLabel(game string) string {
-	parts := strings.Split(game, ":")
-	name := parts[len(parts)-1]
-	region := ""
-	if len(parts) >= 4 {
-		region = strings.ToUpper(parts[1]) + " · "
-	}
-	if i := strings.LastIndex(name, "-"); i > 0 && (name[i+1:] == "Alliance" || name[i+1:] == "Horde") {
-		name = name[:i] + " · " + name[i+1:]
-	}
-	return region + name
 }

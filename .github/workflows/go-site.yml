@@ -1,0 +1,52 @@
+name: Go site
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-site-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Go checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: go-site
+    env:
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go-site/go.mod
+          cache-dependency-path: go-site/go.sum
+      - name: Verify dependencies
+        run: go mod download && go mod verify
+      - name: Vet
+        run: go vet ./...
+      - name: Staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: go test -count=1 -timeout=5m ./...
+      - name: Race tests
+        if: ${{ !cancelled() }}
+        run: go test -race -count=1 -timeout=5m ./...
+      - name: Race build (web and worker)
+        if: ${{ !cancelled() }}
+        run: go build -race ./cmd/...
+      - name: Vulnerability scan
+        if: ${{ !cancelled() }}
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

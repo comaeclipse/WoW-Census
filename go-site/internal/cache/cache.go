@@ -170,8 +170,8 @@ func (c *Cache) Flush(ctx context.Context) (int, error) {
 	}
 	n := 0
 	iter := c.rdb.Scan(ctx, 0, prefix+"*", 500).Iterator()
-	for iter.Next(ctx) {
-		if err := c.rdb.Del(ctx, iter.Val()).Err(); err == nil {
+	for key := range iter.Vals(ctx) {
+		if err := c.rdb.Del(ctx, key).Err(); err == nil {
 			n++
 		}
 	}
