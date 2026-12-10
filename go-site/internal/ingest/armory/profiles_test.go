@@ -61,7 +61,7 @@ func TestProfilesChangedUnchangedAndOutOfOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if calls != 4 {
+	if calls != 3 {
 		t.Fatalf("resolve calls=%d", calls)
 	}
 	var level int

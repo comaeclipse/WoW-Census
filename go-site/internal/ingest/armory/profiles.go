@@ -149,6 +149,20 @@ func prepare(_ context.Context, in staging.Submission, resolve Resolve) (ingest.
 		seen[key] = true
 		batch = append(batch, prepared{r, p, staging.Hash(canonical)})
 	}
+	// A collected batch can contain successive holders of the same public id.
+	// Only its newest current document can win, just as sequential Python upserts.
+	publicNewest := map[string]prepared{}
+	for _, v := range batch {
+		key := v.record.Source + ":" + v.record.PublicID
+		old, ok := publicNewest[key]
+		if !ok || v.record.FetchedAt.After(old.record.FetchedAt) {
+			publicNewest[key] = v
+		}
+	}
+	batch = batch[:0]
+	for _, v := range publicNewest {
+		batch = append(batch, v)
+	}
 	sort.Slice(batch, func(i, j int) bool {
 		a, b := batch[i], batch[j]
 		if a.record.Region != b.record.Region {
@@ -157,19 +171,114 @@ func prepare(_ context.Context, in staging.Submission, resolve Resolve) (ingest.
 		return a.p.ID < b.p.ID
 	})
 	return func(ctx context.Context, tx pgx.Tx) (int64, error) {
-		characters := make([]identity.Character, len(batch))
-		for i, v := range batch {
-			characters[i] = identity.Character{Edition: v.record.Source, Region: v.record.Region, Realm: v.record.Realm, Name: v.record.Name, ArmoryID: v.p.ID}
+		type collision struct {
+			index               int
+			region, realm, name string
+			armoryID            int64
+			fetched             time.Time
 		}
-		ids, err := resolve(ctx, tx, characters)
+		var collisions []collision
+		skip := map[int]bool{}
+		// Serialize public-id ownership before resolving/locking data rows. Read
+		// collision evidence without row locks, then resolve old and new identities
+		// together so the shared resolver takes its locks in the global order.
+		publicKeys := make([]string, 0, len(batch))
+		for _, v := range batch {
+			publicKeys = append(publicKeys, v.record.Source+":"+v.record.PublicID)
+		}
+		sort.Strings(publicKeys)
+		for _, key := range publicKeys {
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "wcingest:public:"+key); err != nil {
+				return 0, err
+			}
+		}
+		for i, v := range batch {
+			var checked time.Time
+			err := tx.QueryRow(ctx, `SELECT COALESCE(checked_at,fetched_at) FROM marketlens_import.character_armory_profiles WHERE source_game=$1 AND region=$2 AND character_id=$3`, v.record.Source, v.record.Region, v.p.ID).Scan(&checked)
+			if err == nil && !v.record.FetchedAt.After(checked) {
+				skip[i] = true
+				continue
+			}
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return 0, err
+			}
+			rows, err := tx.Query(ctx, `SELECT region,realm_name,name,character_id,fetched_at FROM marketlens_import.character_armory_profiles
+			 WHERE source_game=$1 AND public_id=$2 AND (region,character_id)<>($3,$4)`, v.record.Source, v.record.PublicID, v.record.Region, v.p.ID)
+			if err != nil {
+				return 0, err
+			}
+			for rows.Next() {
+				c := collision{index: i}
+				if err = rows.Scan(&c.region, &c.realm, &c.name, &c.armoryID, &c.fetched); err != nil {
+					rows.Close()
+					return 0, err
+				}
+				collisions = append(collisions, c)
+				if !v.record.FetchedAt.After(c.fetched) {
+					skip[i] = true
+				}
+			}
+			err = rows.Err()
+			rows.Close()
+			if err != nil {
+				return 0, err
+			}
+		}
+		activeCollisions := collisions[:0]
+		for _, c := range collisions {
+			if !skip[c.index] {
+				activeCollisions = append(activeCollisions, c)
+			}
+		}
+		collisions = activeCollisions
+		var characters []identity.Character
+		for _, c := range collisions {
+			characters = append(characters, identity.Character{Edition: in.Edition, Region: c.region, Realm: c.realm, Name: c.name, ArmoryID: c.armoryID})
+		}
+		var active []int
+		for i, v := range batch {
+			if skip[i] {
+				continue
+			}
+			active = append(active, i)
+			characters = append(characters, identity.Character{Edition: v.record.Source, Region: v.record.Region, Realm: v.record.Realm, Name: v.record.Name, ArmoryID: v.p.ID})
+		}
+		if len(characters) == 0 {
+			return 0, nil
+		}
+		allIDs, err := resolve(ctx, tx, characters)
 		if err != nil {
 			return 0, err
 		}
-		if len(ids) != len(batch) {
+		if len(allIDs) != len(characters) {
 			return 0, fmt.Errorf("identity result length mismatch")
 		}
+		ids := make([]int64, len(batch))
+		for j, i := range active {
+			ids[i] = allIDs[len(collisions)+j]
+		}
 		var keys []string
+		for j, c := range collisions {
+			v := batch[c.index]
+			if !v.record.FetchedAt.After(c.fetched) {
+				skip[c.index] = true
+				continue
+			}
+			oldID, newID := allIDs[j], ids[c.index]
+			if _, err = tx.Exec(ctx, `INSERT INTO marketlens_import.armory_identity_collision
+			 (edition,region,public_id,old_armory_id,new_armory_id,old_identity,new_identity,submission)
+			 VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`, in.Edition, v.record.Region, v.record.PublicID, c.armoryID, v.p.ID, oldID, newID, in.ID); err != nil {
+				return 0, err
+			}
+			if _, err = tx.Exec(ctx, `DELETE FROM marketlens_import.character_armory_profiles WHERE source_game=$1 AND region=$2 AND character_id=$3 AND public_id=$4 AND fetched_at<$5`, in.Edition, c.region, c.armoryID, v.record.PublicID, v.record.FetchedAt); err != nil {
+				return 0, err
+			}
+			keys = append(keys, strconv.FormatInt(oldID, 10), strconv.FormatInt(newID, 10))
+		}
 		for i, v := range batch {
+			if skip[i] {
+				continue
+			}
 			if ids[i] <= 0 {
 				return 0, fmt.Errorf("invalid shared identity id")
 			}
