@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Nightly: auction-house scans older than 7 days thin to one per item per realm per month
+# (tools/auction-retention-pg.sql). Plain VACUUM lets new scans reuse the freed space.
+set -euo pipefail
+nice -n 19 ionice -c 3 runuser -u postgres -- psql -Xq -v ON_ERROR_STOP=1 marketlens \
+  -c "SET statement_timeout='40min'" -c "CALL marketlens_import.auction_snapshot_retention(7, false)"
+nice -n 19 ionice -c 3 runuser -u postgres -- psql -Xq -v ON_ERROR_STOP=1 marketlens \
+  -c "VACUUM (ANALYZE) marketlens_import.local_auction_snapshots"

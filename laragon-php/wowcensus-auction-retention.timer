@@ -1,0 +1,9 @@
+[Unit]
+Description=Thin old auction-house scans nightly, before the daily auction refresh
+
+[Timer]
+OnCalendar=*-*-* 09:20:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

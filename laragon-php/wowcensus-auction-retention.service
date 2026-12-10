@@ -1,0 +1,9 @@
+[Unit]
+Description=Thin auction-house scans older than 7 days to one per item per realm per month
+After=postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/wowcensus-heavy wowcensus-auction-retention --min-free 4 --lock 1800 -- /usr/local/bin/wowcensus-auction-retention
+TimeoutStartSec=60min
