@@ -45,6 +45,7 @@ Options for this wrapper (everything else goes to the importer):
   --publish-now              start FORCE=1 wowcensus-data-refresh after a live change
   --skip-icons               don't fill and ship item icons after the live import
   --ssh                      own SSH connection instead of the wowcensus-mcp daemon
+  --no-server-lock           do not wait for the server's heavy-job lock (census refresh, wowcensus-heavy jobs)
 
 After every successful live import, the wrapper reads the item ids in live's AH
 scans through the tunnel and runs tools/update-item-icons.mjs for them. Any
@@ -59,6 +60,7 @@ import os
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -211,6 +213,53 @@ class DaemonLive:
     def close(self):
         pass
 
+    def hold_server_lock(self, wait_s=3600):
+        """Take /run/wowcensus-data-refresh.lock on the server, the lock the census refresh and every
+        wowcensus-heavy job share, so a live import never runs on top of them. A detached holder keeps
+        the lock while this PC touches its heartbeat file; it lets go when the file is removed or not
+        touched for 10 minutes (this PC died or lost the connection)."""
+        import threading
+        import uuid
+        tag = uuid.uuid4().hex[:12]
+        beat, held = f"/run/wowcensus-import-{tag}.beat", f"/run/wowcensus-import-{tag}.held"
+        holder = (f"touch {beat}; exec 9>>/run/wowcensus-data-refresh.lock; flock -w {wait_s} 9 || exit 1; "
+                  f"touch {held}; while [ -e {beat} ] && [ $(( $(date +%s) - $(stat -c %Y {beat}) )) -lt 600 ]; "
+                  f"do sleep 5; done; rm -f {beat} {held}")
+        self.call("POST", "/live/run", {"command": f"setsid nohup sh -c '{holder}' >/dev/null 2>&1 < /dev/null &",
+                                        "stdin": "", "timeout_s": 30})
+        started, last_note = time.time(), 0
+        while True:
+            out = self.call("POST", "/live/run", {"command": f"touch {beat}; [ -e {held} ] && echo held || true",
+                                                  "stdin": "", "timeout_s": 30})["output"]
+            if "held" in out:
+                break
+            if time.time() - started > wait_s + 60:
+                self.call("POST", "/live/run", {"command": f"rm -f {beat}", "stdin": "", "timeout_s": 30})
+                raise SystemExit(f"live: the server's heavy-job lock stayed busy for {wait_s // 60} min; nothing imported")
+            if time.time() - last_note > 300:
+                print("live: waiting for the server's heavy jobs (census refresh, class profiles, ...) to finish", flush=True)
+                last_note = time.time()
+            time.sleep(20)
+        print(f"live: holding the server's heavy-job lock (waited {int(time.time() - started)} s)", flush=True)
+        stop = threading.Event()
+
+        def heartbeat():
+            while not stop.wait(120):
+                try:
+                    self.call("POST", "/live/run", {"command": f"touch {beat}", "stdin": "", "timeout_s": 30})
+                except BaseException as e:
+                    print(f"live: lock heartbeat failed ({e})", flush=True)
+
+        threading.Thread(target=heartbeat, daemon=True).start()
+
+        def release():
+            stop.set()
+            try:
+                self.call("POST", "/live/run", {"command": f"rm -f {beat}", "stdin": "", "timeout_s": 30})
+            except BaseException as e:
+                print(f"live: could not remove the lock heartbeat ({e}); the server drops the lock within 10 min", flush=True)
+        return release
+
 
 def import_lock(name="live-import.lock"):
     """One live import at a time from this PC, whichever agent or task starts it. The OS drops the lock
@@ -313,6 +362,7 @@ def main():
     parser.add_argument("--publish-now", action="store_true")
     parser.add_argument("--skip-icons", action="store_true")
     parser.add_argument("--ssh", action="store_true")
+    parser.add_argument("--no-server-lock", action="store_true")
     args, rest = parser.parse_known_args()
     if any(a == "--dsn" or a.startswith("--dsn=") or a == "--archive" or a.startswith("--archive=") for a in rest):
         raise SystemExit("--dsn and --archive are set by this wrapper; leave them out")
@@ -334,6 +384,11 @@ def main():
     lock = import_lock("character-workspace-import.lock" if args.kind == "character-workspace" else "live-import.lock")
     print(f"=== live PostgreSQL via {args.host if args.ssh else 'the wowcensus-mcp daemon'}", flush=True)
     live = SshLive(args.host) if args.ssh else DaemonLive()
+    # Heavy imports wait for the server's census refresh and heavy jobs instead of running on top of them.
+    # Character-workspace pushes are short and coordinate with row locks, so they do not wait.
+    release = None
+    if not args.ssh and not args.no_server_lock and args.kind != "character-workspace" and not dry:
+        release = live.hold_server_lock()
     # Kept, not deleted: the live run's import report (with timings) and a copy of
     # every file it imported, so a live-only import can be replayed locally later.
     archive = LIVE_ARCHIVE
@@ -360,6 +415,10 @@ def main():
             except Exception as e:
                 commands = []
                 print(f"icons: skipped ({type(e).__name__}: {e})")
+        # Let go before finish(): --publish-now starts the census refresh, which takes the same lock.
+        if release:
+            release()
+            release = None
         tail = live.finish([*commands, "publish\n" if publish else "done\n"])
         if tail:
             print(tail)
@@ -368,6 +427,8 @@ def main():
         if changed and not publish:
             print("live: the hourly wowcensus-data-refresh publishes this (census rebuild, then page rollout)")
     finally:
+        if release:
+            release()
         live.close()
         lock.close()
 
