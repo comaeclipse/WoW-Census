@@ -1,4 +1,5 @@
-// Command wowcensus serves the WoWCensus site from PostgreSQL with a Redis cache.
+// Command wowcensus serves the WoWCensus site from PostgreSQL. Pages are cached
+// in memory; set WC_REDIS_URL to add Redis.
 package main
 
 import (
@@ -33,11 +34,11 @@ func main() {
 	if err := st.EnsureSiteTables(ctx); err != nil {
 		log.Printf("site tables: %v", err)
 	}
-	c := cache.New(cfg.RedisURL, cfg.CacheTTL, cfg.CacheStale)
-	log.Printf("redis: %s", c.Ping(ctx))
+	c := cache.New(cfg.RedisURL, cfg.CacheTTL, cfg.CacheStale, cfg.CacheBytes, cfg.DBLoads)
+	log.Printf("cache: %d MiB in memory, %d db loads, redis %s", cfg.CacheBytes>>20, cfg.DBLoads, c.Ping(ctx))
 
 	web.SetItemIconDir(cfg.ItemIconDir)
-	srv, err := web.New(st, c, web.Options{PublicDir: cfg.PublicDir, IconDir: cfg.IconDir})
+	srv, err := web.New(st, c, web.Options{PublicDir: cfg.PublicDir, IconDir: cfg.IconDir, IPRate: cfg.IPRate, IPBurst: cfg.IPBurst})
 	if err != nil {
 		log.Fatalf("templates: %v", err)
 	}

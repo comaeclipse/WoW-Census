@@ -1370,7 +1370,7 @@ func (s *Server) renderAdminCache(ctx context.Context, chrome, csrf, flash strin
 </style></head><body>
 ` + chrome + `
 <p class="eyebrow">Caches</p><h1>Cache stats</h1>
-<p class="intro">Rendered pages and page models are kept in Redis for an hour and rebuilt on the next request after that.</p>
+<p class="intro">Page models are kept in memory and served stale while one refresh rebuilds them. Redis is optional and off unless WC_REDIS_URL is set.</p>
 `)
 	if flash != "" {
 		b.WriteString(`<p class="flash" role="status">` + csH(flash) + "</p>")

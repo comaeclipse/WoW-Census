@@ -32,8 +32,10 @@ var templateFS embed.FS
 var pageJS embed.FS
 
 type Options struct {
-	PublicDir string // the PHP site's public/ folder (/wow2008/ assets, favicons, murloc-404.webp)
-	IconDir   string // served at /assets/images/
+	PublicDir string  // the PHP site's public/ folder (/wow2008/ assets, favicons, murloc-404.webp)
+	IconDir   string  // served at /assets/images/
+	IPRate    float64 // tokens per second for dynamic URLs; 0 uses the default
+	IPBurst   float64 // burst for that bucket; 0 uses the default
 }
 
 type Server struct {
@@ -46,10 +48,12 @@ type Server struct {
 	iconFS fs.FS
 	pubDir string
 	saved  savedNames
+	limit  *ipLimiter
 }
 
 func New(st *store.Store, c *cache.Cache, o Options) (*Server, error) {
-	s := &Server{store: st, cache: c, pages: map[string]*template.Template{}, mux: http.NewServeMux(), pubDir: o.PublicDir}
+	s := &Server{store: st, cache: c, pages: map[string]*template.Template{}, mux: http.NewServeMux(), pubDir: o.PublicDir,
+		limit: newIPLimiter(o.IPRate, o.IPBurst)}
 	names, err := fs.Glob(templateFS, "templates/*.html")
 	if err != nil {
 		return nil, err
@@ -163,6 +167,12 @@ func (s *Server) routes(eds []store.Edition) {
 
 func (s *Server) Handler() http.Handler {
 	return logRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.limit != nil && dynamicRequest(r) {
+			if retry, ok := s.limit.allow(clientIP(r)); !ok {
+				tooMany(w, retry)
+				return
+			}
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff") // index.php sends it on every response
 		if s.icons != nil && strings.HasPrefix(r.URL.Path, "/assets/images/") {
 			// nginx @wowicon: an icon we don't have goes to Wowhead's copy.
@@ -424,6 +434,12 @@ func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, store.ErrNotFound) {
 		s.notFound(w, r)
+		return
+	}
+	if errors.Is(err, cache.ErrBusy) {
+		w.Header().Set("Retry-After", strconv.Itoa(cache.RetryAfter))
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "busy, retry shortly", http.StatusServiceUnavailable)
 		return
 	}
 	log.Printf("%s %s: %v", r.Method, r.URL.Path, err)

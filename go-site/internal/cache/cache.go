@@ -1,13 +1,16 @@
-// Package cache is a cache-aside layer over Redis. Values are JSON. When Redis is down or not
-// configured every call simply runs the loader, so the site keeps working without it.
+// Package cache is a cache-aside layer. The default store is a process-local LRU
+// bounded by bytes. An entry is fresh for ttl; after that it is still served for
+// up to stale while one background load replaces it. Concurrent misses on one
+// key share a single load. Redis is optional and off unless a URL is set; when
+// it is set it is a second tier behind the local LRU.
 //
-// It behaves like live's nginx page cache (fastcgi_cache_valid 1h, use_stale updating,
-// background_update, cache_lock): an entry is fresh for ttl; after that it is still served for up
-// to stale more while one background load replaces it, and concurrent misses on one key share a
-// single load instead of each querying the database.
+// A load takes one slot from a process-wide semaphore. When every slot is taken,
+// a request that still has a copy is served that copy; a request with nothing
+// stored gets ErrBusy so the caller can answer 503 and Retry-After.
 package cache
 
 import (
+	"container/list"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,25 +28,63 @@ const prefix = "wc:v2:"
 // loadTimeout bounds one load; it runs detached from the request so a closed tab can't cancel it.
 const loadTimeout = 5 * time.Minute
 
+// RetryAfter is the Retry-After value, in seconds, for ErrBusy.
+const RetryAfter = 2
+
+// ErrBusy means every DB-load slot is taken and this key has no stored copy.
+var ErrBusy = errors.New("cache: db load limit")
+
+const (
+	defaultBytes  = 64 << 20
+	defaultLoads  = 8
+	entryOverhead = 64
+)
+
 type Cache struct {
 	rdb                     *redis.Client
 	ttl, stale              time.Duration
 	group                   singleflight.Group
-	refreshing              sync.Map      // key -> struct{}: background refreshes in flight
-	slots                   chan struct{} // caps background refreshes, so a cold sweep can't swamp the replica
+	refreshing              sync.Map
+	slots                   chan struct{} // caps background refreshes
+	loads                   chan struct{} // caps loads that hit the database
+	maxBytes                int
+	mu                      sync.Mutex
+	index                   map[string]*memEntry
+	order                   *list.List // front is newest
+	used                    int
 	Hits, Stale, Misses     atomic.Int64
 	Refreshes, RefreshFails atomic.Int64
 }
 
+type memEntry struct {
+	key  string
+	val  []byte
+	at   int64
+	size int
+	el   *list.Element
+}
+
 type entry struct {
-	At int64           `json:"t"` // unix seconds the value was loaded
+	At int64           `json:"t"`
 	V  json.RawMessage `json:"v"`
 }
 
-// New makes the cache. ttl is how long an entry is fresh; stale is how much longer it may be served
-// while a refresh runs (0: never serve stale).
-func New(url string, ttl, stale time.Duration) *Cache {
-	c := &Cache{ttl: ttl, stale: stale, slots: make(chan struct{}, 2)}
+// New makes the cache. ttl is how long an entry is fresh; stale is how much longer it may be
+// served while a refresh runs (0: a fresh entry expires immediately into a reload). maxBytes
+// bounds the local LRU (0: 64 MiB). maxLoads bounds concurrent loads (0: 8). An empty url
+// leaves Redis off.
+func New(url string, ttl, stale time.Duration, maxBytes, maxLoads int) *Cache {
+	if maxBytes <= 0 {
+		maxBytes = defaultBytes
+	}
+	if maxLoads <= 0 {
+		maxLoads = defaultLoads
+	}
+	c := &Cache{
+		ttl: ttl, stale: stale, maxBytes: maxBytes,
+		slots: make(chan struct{}, 2), loads: make(chan struct{}, maxLoads),
+		index: map[string]*memEntry{}, order: list.New(),
+	}
 	if url == "" {
 		return c
 	}
@@ -68,8 +109,8 @@ func (c *Cache) Ping(ctx context.Context) string {
 	return "ok"
 }
 
-// Get fills dst from Redis under key, or runs load, stores its result and fills dst from it.
-// It returns true when dst came from the cache (fresh or stale).
+// Get fills dst from the cache under key, or runs load, stores its result and fills dst from it.
+// It returns true when dst came from a stored copy (fresh, stale, or the last copy while loads were full).
 func Get[T any](ctx context.Context, c *Cache, key string, dst *T, load func(context.Context) (T, error)) (bool, error) {
 	run := func() ([]byte, error) {
 		lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), loadTimeout)
@@ -85,24 +126,105 @@ func Get[T any](ctx context.Context, c *Cache, key string, dst *T, load func(con
 		c.store(key, raw)
 		return raw, nil
 	}
-	if c.rdb != nil {
-		if e, ok := c.lookup(ctx, key); ok && json.Unmarshal(e.V, dst) == nil {
-			age := time.Since(time.Unix(e.At, 0))
-			if age < c.ttl {
-				c.Hits.Add(1)
-				return true, nil
-			}
+	if raw, age, ok := c.memGet(key); ok {
+		if age < c.ttl && json.Unmarshal(raw, dst) == nil {
+			c.Hits.Add(1)
+			return true, nil
+		}
+		if c.stale > 0 && age < c.ttl+c.stale && json.Unmarshal(raw, dst) == nil {
 			c.Stale.Add(1)
 			c.refresh(key, run)
 			return true, nil
 		}
 	}
+	if c.rdb != nil {
+		if e, ok := c.lookup(ctx, key); ok {
+			c.memPut(key, e.V, e.At)
+			age := time.Since(time.Unix(e.At, 0))
+			if age < c.ttl && json.Unmarshal(e.V, dst) == nil {
+				c.Hits.Add(1)
+				return true, nil
+			}
+			if c.stale > 0 && age < c.ttl+c.stale && json.Unmarshal(e.V, dst) == nil {
+				c.Stale.Add(1)
+				c.refresh(key, run)
+				return true, nil
+			}
+		}
+	}
 	c.Misses.Add(1)
-	raw, err, _ := c.group.Do(key, func() (any, error) { return run() })
+	raw, err, _ := c.group.Do(key, func() (any, error) {
+		if !c.tryAcquire() {
+			return nil, ErrBusy
+		}
+		defer c.release()
+		return run()
+	})
 	if err != nil {
+		if errors.Is(err, ErrBusy) {
+			if raw, _, ok := c.memGet(key); ok && json.Unmarshal(raw, dst) == nil {
+				c.Stale.Add(1)
+				return true, nil
+			}
+		}
 		return false, err
 	}
 	return false, json.Unmarshal(raw.([]byte), dst)
+}
+
+func (c *Cache) tryAcquire() bool {
+	select {
+	case c.loads <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *Cache) release() { <-c.loads }
+
+func (c *Cache) memGet(key string) ([]byte, time.Duration, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.index[key]
+	if !ok {
+		return nil, 0, false
+	}
+	c.order.MoveToFront(e.el)
+	return e.val, time.Since(time.Unix(e.at, 0)), true
+}
+
+func (c *Cache) memPut(key string, val []byte, at int64) {
+	size := len(key) + len(val) + entryOverhead
+	if size > c.maxBytes {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.index[key]; ok {
+		c.used += size - e.size
+		e.val, e.at, e.size = val, at, size
+		c.order.MoveToFront(e.el)
+	} else {
+		e := &memEntry{key: key, val: val, at: at, size: size}
+		e.el = c.order.PushFront(e)
+		c.index[key] = e
+		c.used += size
+	}
+	for c.used > c.maxBytes && c.order.Len() > 1 {
+		back := c.order.Back()
+		old := back.Value.(*memEntry)
+		if old.key == key {
+			back = back.Prev()
+			if back == nil {
+				break
+			}
+			old = back.Value.(*memEntry)
+		}
+		c.order.Remove(old.el)
+		delete(c.index, old.key)
+		c.used -= old.size
+	}
 }
 
 func (c *Cache) lookup(ctx context.Context, key string) (entry, bool) {
@@ -118,10 +240,12 @@ func (c *Cache) lookup(ctx context.Context, key string) (entry, bool) {
 }
 
 func (c *Cache) store(key string, v []byte) {
+	now := time.Now().Unix()
+	c.memPut(key, v, now)
 	if c.rdb == nil {
 		return
 	}
-	raw, err := json.Marshal(entry{At: time.Now().Unix(), V: v})
+	raw, err := json.Marshal(entry{At: now, V: v})
 	if err != nil {
 		return
 	}
@@ -133,7 +257,7 @@ func (c *Cache) store(key string, v []byte) {
 }
 
 // refresh reloads key in the background unless a refresh of it is already running. When every
-// slot is busy it skips; the next stale hit tries again.
+// refresh slot or load slot is busy it skips; the next stale hit tries again.
 func (c *Cache) refresh(key string, run func() ([]byte, error)) {
 	if _, busy := c.refreshing.LoadOrStore(key, struct{}{}); busy {
 		return
@@ -153,6 +277,10 @@ func (c *Cache) refresh(key string, run func() ([]byte, error)) {
 			<-c.slots
 			c.refreshing.Delete(key)
 		}()
+		if !c.tryAcquire() {
+			return
+		}
+		defer c.release()
 		start := time.Now()
 		if _, err, _ := c.group.Do(key, func() (any, error) { return run() }); err != nil {
 			c.RefreshFails.Add(1)
@@ -163,12 +291,17 @@ func (c *Cache) refresh(key string, run func() ([]byte, error)) {
 	}()
 }
 
-// Flush drops every cached page model (after an import or a view refresh).
+// Flush drops every cached page model.
 func (c *Cache) Flush(ctx context.Context) (int, error) {
+	c.mu.Lock()
+	n := len(c.index)
+	c.index = map[string]*memEntry{}
+	c.order.Init()
+	c.used = 0
+	c.mu.Unlock()
 	if c.rdb == nil {
-		return 0, nil
+		return n, nil
 	}
-	n := 0
 	iter := c.rdb.Scan(ctx, 0, prefix+"*", 500).Iterator()
 	for key := range iter.Vals(ctx) {
 		if err := c.rdb.Del(ctx, key).Err(); err == nil {
