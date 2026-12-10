@@ -4,18 +4,21 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"sort"
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"wowcensus.io/go-site/internal/store"
 )
 
-// The talents and gear pages (wow2008/pages/talents.php, gear.php): the server counts the sampled
-// builds and items, the page script draws them. Forever reads its stored, prebuilt samples; the other
-// editions classify the newest inspections and Armory builds (samples.go).
+// The talents and gear pages (wow2008/pages/talents.php, gear.php): the server counts the stored
+// talent_page_* and gear_page_* rows, and the page script draws them. Forever falls back to its
+// older forever_* tables when an edition has not been built into the shared tables yet.
 
 //go:embed data/talent-icon-fallback.json
 var talentIconFallbackJSON []byte
@@ -92,68 +95,48 @@ func foreverGearRecords(p *store.GearPacked) []sampleRecord {
 	return out
 }
 
-// talentIcons is the icon of each class's talent names as class_profile() lists them.
-func talentIcons(records []sampleRecord, source string) map[string]map[string]string {
-	modern := source == "retail" || source == "mop-classic"
-	out := map[string]map[string]string{}
-	for _, cf := range profileClassList(source) {
-		type node struct{ name, icon, tree string }
-		var nodes []node
-		seen := map[string]bool{}
-		var known []string
-		switch {
-		case modern && source == "mop-classic" && cf == "ROGUE":
-			known = []string{"Assassination", "Combat", "Subtlety"}
-		case modern && cf == "DRUID":
-			known = []string{"Balance", "Feral", "Guardian", "Restoration"}
-		case modern && cf == "ROGUE":
-			known = []string{"Assassination", "Outlaw", "Subtlety"}
-		default:
-			known = classTreeNames[cf]
-		}
-		for _, r := range records {
-			if r.ClassFile != cf {
-				continue
-			}
-			if modern && (r.Classification == "" || r.Classification == "Unknown build") || !modern && len(r.Talents) == 0 {
-				continue
-			}
-			for _, t := range r.Talents {
-				tree := t.Branch
-				key := "n" + t.Node
-				if modern {
-					tree = r.Classification
-					key = tree + ":" + t.Node
-				}
-				if seen[key] {
-					continue
-				}
-				seen[key] = true
-				icon := t.Icon
-				if icon == "" {
-					icon = "inv_misc_questionmark"
-				}
-				nodes = append(nodes, node{t.Name, icon, tree})
-			}
-		}
-		cls := className(cf)
-		for _, tree := range known {
-			for _, n := range nodes {
-				if n.tree == tree {
-					if out[cls] == nil {
-						out[cls] = map[string]string{}
-					}
-					out[cls][n.name] = n.icon
-				}
-			}
-		}
-	}
-	return out
-}
-
 type talentsBody struct {
 	Subtitle, Generated, InspectedAt string
 	InspectBuilds, ArmoryBuilds      int64
+}
+
+// talentPacked is build-talent-gear.php's talents table, or Forever's older table.
+func (s *Server) talentPacked(ctx context.Context, source string) (*store.TalentPacked, error) {
+	p, err := s.store.TalentPage(ctx, source)
+	if errors.Is(err, store.ErrNotFound) && source == "forever" {
+		return s.store.ForeverTalentPacked(ctx)
+	}
+	return p, err
+}
+
+// gearPacked is build-talent-gear.php's gear table, or Forever's older table.
+func (s *Server) gearPacked(ctx context.Context, source string) (*store.GearPacked, error) {
+	p, err := s.store.GearPage(ctx, source)
+	if errors.Is(err, store.ErrNotFound) && source == "forever" {
+		return s.store.ForeverGearPacked(ctx)
+	}
+	return p, err
+}
+
+func missingRelation(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "42P01"
+}
+
+func talentCounts(p *store.TalentPacked) (inspect, armory int64) {
+	var ok bool
+	if inspect, ok = p.Coverage["inspectUsed"]; !ok {
+		inspect = p.Coverage["inspected"]
+	}
+	return inspect, p.Coverage["armoryUsed"]
+}
+
+func gearCounts(p *store.GearPacked) (inspect, armory int64) {
+	var ok bool
+	if inspect, ok = p.Sources["inspect"]; !ok {
+		inspect = int64(len(p.Rows))
+	}
+	return inspect, p.Sources["armory"]
 }
 
 func (s *Server) talents(w http.ResponseWriter, r *http.Request) {
@@ -171,37 +154,25 @@ func (s *Server) talents(w http.ResponseWriter, r *http.Request) {
 		Data, Classes string
 	}
 	m, err := cached(s, w, r, "skin:talents:"+ed.Key, func(ctx context.Context) (model, error) {
-		var records []sampleRecord
-		var icons map[string]map[string]string
-		var lastT, inspect, armory int64
-		if ed.Key == "forever" {
-			p, err := s.store.ForeverTalentPacked(ctx)
-			if err != nil {
-				return model{}, err
-			}
-			if icons, err = s.store.ForeverTalentIcons(ctx); err != nil {
-				return model{}, err
-			}
-			byName := map[string]map[string]string{}
-			for cf, m := range icons {
-				byName[className(cf)] = m
-			}
-			icons, records, lastT = byName, foreverTalentRecords(p), p.LastT
-			inspect, armory = p.Coverage["inspectUsed"], p.Coverage["armoryUsed"]
-			if _, ok := p.Coverage["inspectUsed"]; !ok {
-				inspect = p.Coverage["inspected"]
-			}
-		} else {
-			set, err := s.samplesFor(ctx, ed.Key)
-			if err != nil {
-				return model{}, err
-			}
-			records, lastT, inspect, armory = set.Records, set.LastT, set.InspectUsed, set.ArmoryUsed
-			icons = talentIcons(records, ed.Key)
+		p, err := s.talentPacked(ctx, ed.Key)
+		if err != nil {
+			return model{}, err
 		}
-		data, classes := talentsData(records, ed.Key, icons)
+		var icons map[string]map[string]string
+		if ed.Key == "forever" {
+			byFile, err := s.store.ForeverTalentIcons(ctx)
+			if err != nil && !missingRelation(err) {
+				return model{}, err
+			}
+			icons = map[string]map[string]string{}
+			for cf, m := range byFile {
+				icons[className(cf)] = m
+			}
+		}
+		inspect, armory := talentCounts(p)
+		data, classes := talentsData(foreverTalentRecords(p), ed.Key, icons)
 		return model{
-			Body: talentsBody{Subtitle: editionSubtitle(&ed), Generated: utcStamp(time.Now()), InspectedAt: inspectTime(lastT),
+			Body: talentsBody{Subtitle: editionSubtitle(&ed), Generated: utcStamp(time.Now()), InspectedAt: inspectTime(p.LastT),
 				InspectBuilds: inspect, ArmoryBuilds: armory},
 			Data: jsData(data), Classes: jsData(classes),
 		}, nil
@@ -284,8 +255,8 @@ func talentsData(records []sampleRecord, source string, icons map[string]map[str
 	for _, key := range pickOrder {
 		pk := picks[key]
 		var icon any
-		if v := icons[pk.cls][pk.name]; v != "" {
-			icon = v
+		if icons != nil && icons[pk.cls] != nil && icons[pk.cls][pk.name] != "" {
+			icon = icons[pk.cls][pk.name]
 		} else {
 			if fallback == nil {
 				_ = json.Unmarshal(talentIconFallbackJSON, &fallback)
@@ -343,44 +314,12 @@ func (s *Server) gear(w http.ResponseWriter, r *http.Request) {
 		Data string
 	}
 	m, err := cached(s, w, r, "skin:gear:"+ed.Key, func(ctx context.Context) (model, error) {
-		var records []sampleRecord
-		var lastT, inspect, armory int64
-		if ed.Key == "forever" {
-			p, err := s.store.ForeverGearPacked(ctx)
-			if err != nil {
-				return model{}, err
-			}
-			records, lastT = foreverGearRecords(p), p.LastT
-			var ok bool
-			if inspect, ok = p.Sources["inspect"]; !ok {
-				inspect = int64(len(p.Rows))
-			}
-			armory = p.Sources["armory"]
-		} else {
-			set, err := s.samplesFor(ctx, ed.Key)
-			if err != nil {
-				return model{}, err
-			}
-			lastT, inspect, armory = set.LastT, set.InspectUsed, set.ArmoryUsed
-			branch := editionBranch[ed.Key]
-			if branch == "" {
-				branch = "retail"
-			}
-			icons := iconCache(branch)
-			for _, rec := range set.Records {
-				if len(rec.Gear) == 0 {
-					continue
-				}
-				g := make([]sampleGear, len(rec.Gear))
-				for i, it := range rec.Gear {
-					it.Icon = icons[strconv.FormatInt(it.ID, 10)]
-					g[i] = it
-				}
-				rec.Gear = g
-				records = append(records, rec)
-			}
+		p, err := s.gearPacked(ctx, ed.Key)
+		if err != nil {
+			return model{}, err
 		}
-		data := jobj{{"latest", inspectTime(lastT)}, {"generated", utcStamp(time.Now())}, {"slots", gearSlots(records)},
+		inspect, armory := gearCounts(p)
+		data := jobj{{"latest", inspectTime(p.LastT)}, {"generated", utcStamp(time.Now())}, {"slots", gearSlots(foreverGearRecords(p))},
 			{"inspectBuilds", inspect}, {"armoryBuilds", armory}, {"itemBase", "/" + ed.Dir + "/item/"}}
 		return model{Body: gearBody{Subtitle: editionSubtitle(&ed), InspectBuilds: inspect, ArmoryBuilds: armory}, Data: jsData(data)}, nil
 	})

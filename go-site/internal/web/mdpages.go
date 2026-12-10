@@ -607,18 +607,11 @@ func (s *Server) mdCombos(ctx context.Context, ed *store.Edition) (string, error
 // ---- talents (Talents.php render_talents_html, talent_markup, Markdown.php talent_summary)
 
 func (s *Server) mdTalentRecords(ctx context.Context, ed *store.Edition) ([]sampleRecord, error) {
-	if ed.Key == "forever" {
-		p, err := s.store.ForeverTalentPacked(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return foreverTalentRecords(p), nil
-	}
-	set, err := s.samplesFor(ctx, ed.Key)
+	p, err := s.talentPacked(ctx, ed.Key)
 	if err != nil {
 		return nil, err
 	}
-	return set.Records, nil
+	return foreverTalentRecords(p), nil
 }
 
 var reAnchorJunk = regexp.MustCompile(`[^a-z0-9]+`)
@@ -854,31 +847,13 @@ var mdGearGroups = []struct {
 	{"Tabard", []int{19}}}
 
 func (s *Server) mdGear(ctx context.Context, ed *store.Edition) (string, error) {
-	var records []sampleRecord
-	var lastT, inspect, armory int64
-	if ed.Key == "forever" {
-		p, err := s.store.ForeverGearPacked(ctx)
-		if err != nil {
-			return "", err
-		}
-		records, lastT = foreverGearRecords(p), p.LastT
-		var ok bool
-		if inspect, ok = p.Sources["inspect"]; !ok {
-			inspect = int64(len(p.Rows))
-		}
-		armory = p.Sources["armory"]
-	} else {
-		set, err := s.samplesFor(ctx, ed.Key)
-		if err != nil {
-			return "", err
-		}
-		lastT, inspect, armory = set.LastT, set.InspectUsed, set.ArmoryUsed
-		for _, rec := range set.Records {
-			if len(rec.Gear) > 0 {
-				records = append(records, rec)
-			}
-		}
+	p, err := s.gearPacked(ctx, ed.Key)
+	if err != nil {
+		return "", err
 	}
+	records := foreverGearRecords(p)
+	lastT := p.LastT
+	inspect, armory := gearCounts(p)
 	itemBase := "/" + ed.Dir + "/item/"
 	type item struct {
 		id      int64
