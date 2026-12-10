@@ -1,5 +1,6 @@
 // wcworker runs the incremental census work.
 //
+//	wcworker migrate   apply pending db/migrations (shared wc schema, feed, scheduler)
 //	wcworker install   create the counter tables, their index and the census_cnt_* functions
 //	wcworker sql       print what install runs (to install with psql)
 //	wcworker seed      install, then build the counters from census_characters
@@ -19,12 +20,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"wowcensus.io/go-site/db"
 	"wowcensus.io/go-site/internal/worker/census"
 )
 
 func main() {
 	if len(os.Args) < 2 {
-		log.Fatal("usage: wcworker install|sql|seed|compare|selftest [sample]")
+		log.Fatal("usage: wcworker migrate|install|sql|seed|compare|selftest [sample]")
 	}
 	if os.Args[1] == "sql" {
 		for _, q := range census.InstallStmts() {
@@ -48,6 +50,8 @@ func main() {
 	logf := func(f string, a ...any) { fmt.Printf(f+"\n", a...) }
 	start := time.Now()
 	switch os.Args[1] {
+	case "migrate":
+		err = db.Migrate(ctx, conn, logf)
 	case "install":
 		err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error { return census.Install(ctx, tx) })
 	case "seed":

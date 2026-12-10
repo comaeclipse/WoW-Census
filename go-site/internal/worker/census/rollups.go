@@ -61,7 +61,7 @@ func Rollups(lt string) []Rollup {
 	}
 	return []Rollup{
 		{
-			Name: "census_combos",
+			Name:         "census_combos",
 			FromCounters: `SELECT source_game, cgame, race, cf, n::int n FROM census_cnt_combo`,
 			FromCharacters: fmt.Sprintf(`SELECT c.source_game, c.cgame, c.race, c.class_file cf, COUNT(*)::int n
 			  %s LEFT JOIN %s m ON m.game = c.cgame

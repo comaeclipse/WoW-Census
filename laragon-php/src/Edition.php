@@ -474,10 +474,11 @@ function retail_database_specs(): ?array {
     'fetchedT' => strtotime((string)$meta['fetched_at']) ?: 0];
 }
 
-// Forever reads the talents and gear pages from build-forever-talent-gear.php's tables once they exist.
+// Every edition reads its talents and gear pages from build-talent-gear.php's tables once they exist
+// (Forever from build-forever-talent-gear.php's older ones until then).
 function talent_sample_summary(string $source): array {
   return published_page_model('talent-summary:' . $source,
-    fn() => ($source === 'forever' ? forever_talent_gear_stored('summary') : null) ?? talent_sample_summary_live($source));
+    fn() => talent_gear_stored($source, 'summary') ?? talent_sample_summary_live($source));
 }
 
 function talent_sample_summary_live(string $source): array {
@@ -488,7 +489,7 @@ function talent_sample_summary_live(string $source): array {
 
 function talent_page_model(string $source): array {
   return published_page_model('talents:' . $source,
-    fn() => ($source === 'forever' ? forever_talent_gear_stored('talents') : null) ?? talent_page_model_live($source));
+    fn() => talent_gear_stored($source, 'talents') ?? talent_page_model_live($source));
 }
 
 function talent_page_model_live(string $source): array {
@@ -498,7 +499,7 @@ function talent_page_model_live(string $source): array {
 // The gear page's packed records and inspection time.
 function gear_page_model(string $source): array {
   return published_page_model('gear:' . $source,
-    fn() => ($source === 'forever' ? forever_talent_gear_stored('gear') : null) ?? gear_page_model_live($source));
+    fn() => talent_gear_stored($source, 'gear') ?? gear_page_model_live($source));
 }
 
 function gear_page_model_live(string $source): array {
@@ -511,6 +512,64 @@ function gear_page_model_live(string $source): array {
 function pg_int_array(?string $v): array {
   if ($v === null || $v === '{}') return [];
   return array_map(fn($x) => $x === 'NULL' ? null : (int)$x, explode(',', substr($v, 1, -1)));
+}
+
+/**
+ * From build-talent-gear.php's tables, or null before its first build of $source: the talents page's packed
+ * records ('talents') and sample summary ('summary'), or the gear page's model ('gear'). Read in one
+ * read-only snapshot, so a build committing meanwhile is never half read. Forever falls back to
+ * build-forever-talent-gear.php's older tables.
+ */
+function talent_gear_stored(string $source, string $part): ?array {
+  $pdo = Db::pdo();
+  $own = !$pdo->inTransaction();
+  try {
+    if ($own) { $pdo->beginTransaction(); $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'); }
+    $page = $part === 'gear' ? 'gear' : 'talents';
+    $meta = Db::uncached('SELECT last_t,window_days,truncated FROM talent_gear_meta WHERE source_game=? AND page=?', [$source, $page]);
+    if (!$meta) {
+      if ($own && $pdo->inTransaction()) $pdo->commit();
+      return $source === 'forever' ? forever_talent_gear_stored($part) : null;
+    }
+    $keyed = fn(string $table) => array_column(Db::uncached("SELECT key,n FROM $table WHERE source_game=? AND page=? ORDER BY pos", [$source, $page]), 'n', 'key');
+    $summary = ['lastT' => $meta[0]['last_t'], 'windowDays' => $meta[0]['window_days'], 'truncated' => $meta[0]['truncated'],
+      'coverage' => $keyed('talent_gear_coverage'), 'sources' => $keyed('talent_gear_sources')];
+    if ($part === 'summary') return $summary;
+    $kind = $part === 'talents' ? 'talent' : 'gear';
+    $fields = $part === 'talents' ? TALENT_PACKED_FIELDS : GEAR_PACKED_FIELDS;
+    $values = array_fill_keys($fields, []);
+    foreach (Db::uncached("SELECT field,val,num FROM {$kind}_page_values WHERE source_game=? ORDER BY field,idx", [$source]) as $r) {
+      if (!isset($values[$r['field']])) return null;
+      $values[$r['field']][] = $r['num'] ? (int)$r['val'] : $r['val'];
+    }
+    $rows = [];
+    if ($part === 'talents') {
+      $names = array_column(Db::uncached('SELECT name FROM talent_page_names WHERE source_game=? ORDER BY idx', [$source]), 'name');
+      foreach (Db::uncached('SELECT refs,level,hybrid,talents FROM talent_page_rows WHERE source_game=? ORDER BY idx', [$source]) as $r)
+        $rows[] = [...pg_int_array($r['refs']), $r['level'], $r['hybrid'] ? 1 : 0, pg_int_array($r['talents'])];
+      return ['fields' => $fields, 'values' => $values, 'names' => $names, 'rows' => $rows];
+    }
+    $items = [];
+    foreach (Db::uncached('SELECT item_id,name,quality,icon FROM gear_page_items WHERE source_game=? ORDER BY idx', [$source]) as $r)
+      $items[] = [$r['item_id'], $r['name'], $r['quality'], $r['icon']];
+    $runes = array_column(Db::uncached('SELECT name FROM gear_page_runes WHERE source_game=? ORDER BY idx', [$source]), 'name');
+    foreach (Db::uncached('SELECT refs,level,slots,items,enchants,runes FROM gear_page_rows WHERE source_game=? ORDER BY idx', [$source]) as $r) {
+      $slots = pg_int_array($r['slots']); $its = pg_int_array($r['items']); $ench = pg_int_array($r['enchants']); $rn = pg_int_array($r['runes']);
+      $worn = [];
+      foreach ($slots as $i => $slot) $worn[] = $rn[$i] < 0 ? [$slot, $its[$i], $ench[$i]] : [$slot, $its[$i], $ench[$i], $rn[$i]];
+      $rows[] = [...pg_int_array($r['refs']), $r['level'], $worn];
+    }
+    $packed = ['fields' => $fields, 'values' => $values, 'items' => $items, 'rows' => $rows];
+    if ($runes) $packed['runes'] = $runes;
+    $packed['itemBase'] = item_page_base($source);
+    return ['lastT' => $summary['lastT'], 'packed' => $packed, 'coverage' => $summary['coverage'], 'sources' => $summary['sources']];
+  } catch (PDOException $e) {
+    if ($own && $pdo->inTransaction()) $pdo->rollBack();
+    if ($e->getCode() === '42P01') return $source === 'forever' ? forever_talent_gear_stored($part) : null;
+    throw $e;
+  } finally {
+    if ($own && $pdo->inTransaction()) $pdo->commit();
+  }
 }
 
 /**
