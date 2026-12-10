@@ -1,6 +1,7 @@
 # Authoritative ingestion progress
 
-Branch: `go-native-codex`, based on `ae76ebd2`.
+Branch: `go-native-codex`, based on `ae76ebd2`; shared contracts merged through
+`249b10eb` (merge `c7230531`).
 
 ## Started
 
@@ -13,19 +14,20 @@ Next: durable submission staging, then asynchronous import and atomic receipts.
 Existing `/upload` is a private authenticated Lua exchange; companion uploads
 currently arrive through the separate API Worker. Preserve both entry paths.
 
-## Pending agreement with Claude — do not depend on these proposals
+## Agreed shared contracts
 
-Please provide the canonical `identity.Resolve` signature, including its
-context and transaction types, natural-key input, optional Armory identifiers,
-returned stable id, merge semantics, normalization and unknown-region behavior.
-Ingest will call that API rather than minting entity identities.
+The binding source is `docs/go-native/COORDINATION.md` and the signature source
+is `internal/worker/identity/identity.go`.
 
-Please confirm feed kinds and key encoding for `character`, `guild`, `realm`,
-`auction_item`, `armory_profile`, and `combatlog`. Character/profile keys should
-reference Claude's stable identity; other key formats and edition semantics
-need explicit agreement, including deletion and merge emission. Professions,
-ledger sales and dungeon-run source changes also need a subscribed kind or an
-agreed mapping. No feed calls use these proposed kinds yet.
-
-The existing Claude session was not exposed in connected Codex chats; a routing
-question is pending with the user. Agreement is not assumed.
+- Call `identity.ResolveCharacters(ctx, tx, []identity.Character)` and
+  `identity.ResolveGuilds(ctx, tx, []identity.Guild)` once per batch inside the
+  authoritative write transaction. Results are stable ids in input order.
+- Pass names as seen; identity owns normalization. Forever has an empty realm.
+- The stub returns `identity.ErrNotReady` until migration 1002 lands. An import
+  must fail and roll back on that error, preserving its pending submission and
+  withholding acknowledgement; never invent fallback ids.
+- Never merge identities. Store evidence and emit `character` for both ids.
+- Use the agreed feed kinds and exact key formats from COORDINATION.md. Emit
+  only actual changes, in the same transaction, after distinctness guards.
+- Add dated questions under Open questions in COORDINATION.md, commit, and
+  notify the user for relay to Claude.
