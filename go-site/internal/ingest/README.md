@@ -1,94 +1,100 @@
-# Authoritative ingestion
+# Native ingestion progress
 
-Branch: `go-native-codex`. Binding contracts: `docs/go-native/ARCHITECTURE.md`
-and `docs/go-native/COORDINATION.md`.
+Binding contracts: `docs/go-native/ARCHITECTURE.md` and `COORDINATION.md`.
+Branch: `go-native-codex`. No fetcher or production cutover is included here.
 
-## Implemented slice
+## Current path
 
-- `staging`: database-free, authenticated `POST /v1/submissions` machine API.
-  Complete submissions are flushed and atomically published before HTTP 202
-  (`accepted`, never `imported`). Duplicate source/receipt ids must contain
-  identical bytes and metadata. Partial files are invisible to the worker.
-  A two-request acceptance limit bounds concurrent upload memory in the CLI.
-- `Worker`: asynchronous import, per-submission transaction lock, durable retry
-  backoff, and four-second transaction deadline. Authoritative rows, feed events,
-  receipt, and acknowledgement outbox commit together. Only committed imports
-  move from `pending` to `done`. Crashes before or after commit are retryable.
-- `armory`: `blizzard_profiles_v1` imports up to 100 collected Blizzard profiles
-  (8 MiB per batch) to the legacy authoritative profile table. Source names and
-  realms are passed as seen to one `identity.ResolveCharacters` call per batch.
-  No fallback ids, normalization, merges, or derived writes. Content hashes and
-  distinctness guards suppress unchanged feed events; successful checks advance
-  `checked_at`, preventing a stale differing response from replacing them.
-- Guards: ingestion pool at most four connections, `wc_ingest` role, 6 GiB disk
-  floor, feed backlog limit 100,000 and oldest pending age five minutes. A guard
-  pauses the pass and retries; it does not discard submissions.
-- `bundle.Check`: companion ZIP/manifest validation, matching the Python puller's
-  payload hashes, exact members, size/inflation limits, and source edition checks.
+1. `wcingest serve` exposes `/upload`, `/discord/interactions` and the internal
+   `/v1/submissions` acceptance API. Requests do no database work. `/upload`
+   uses bcrypt authentication, signed HttpOnly/SameSite session cookies and
+   CSRF checks. Discord verifies Ed25519 signatures and a five-minute replay
+   window, durably queues the interaction before returning type 5, then resumes
+   attachment storage and completion replies from that queue after restart.
+   Uploads and Discord files remain unclassified source files: receiving them
+   does not import them. This is the requested store/ack scope, not the legacy
+   private file browser's download/delete interface.
+2. `wcingest pull` reads pending companion receipts through the API/R2 facade,
+   validates exact ZIP members, manifest, ZIP/Lua SHA-256, sizes and inflation,
+   and stages the original Lua plus its original receipt. Pull never acknowledges
+   or prunes remote data. It obeys rate-limit retry responses and the disk guard.
+3. `wcingest run` asynchronously imports `wowcensus_save_v1` submissions. Parsing
+   is entirely native Go, with a data-only Lua subset and MLC1 decoding. Region,
+   edition, faction and bucket identity are checked. Forever beta/live routing
+   follows the Python session-time cutoff, retaining old beta collections and
+   rejecting collections that span launch. Blank realms require later provenance
+   recovery and currently fail closed rather than guessing a realm.
+4. A deterministic plan commits at most 100 source operations per transaction,
+   with a four-second transaction budget. Each chunk receipt commits with its
+   source rows and feed events. A crash resumes from the first unfinished chunk;
+   the file receipt and acknowledgement outbox commit with the final chunk.
+5. `identity.ResolveCharacters` and `ResolveGuilds` run once per batch, before
+   data-row locking/writes. Guild inputs include faction. Ingest never merges
+   identities. Original observed names go to identity; only the legacy source
+   columns/keys use the legacy storage-format conversions.
+6. Character, daily/location sighting and guild fact changes emit the agreed
+   stable-id kinds after distinctness guards. Unchanged imports do not emit.
+   `ingest_character_identity` maps legacy source rows to shared identity ids.
 
-Migration 2000 creates operational receipts, retry state, and the acknowledgement
-outbox. Migration 2001 preserves the legacy Blizzard profile columns and adds
-identity/hash/check metadata. Both are in Codex's owned migration range.
+Migration 2003 supplies the legacy-compatible authoritative census tables,
+identity mappings, and chunk receipts. No serving/derived tables are written.
+The ingest login/pool is restricted to `wc_ingest`, at most four connections.
+The disk floor is 6 GiB; feed backpressure pauses the pass instead of dropping
+submissions. Development database commands reject production/remote hosts and
+all database names except `wc_codex` and `wc_test_*`.
 
-## Current boundaries
+## Verified sample and boundaries
 
-The shared identity implementation still returns `identity.ErrNotReady` until
-migration 1002 lands. Real profile imports roll back and remain queued. Tests
-inject identity resolution to exercise profile writes and feed behavior; a
-separate integration test verifies the real stub's fail-closed behavior.
+Three retained real uploads (Retail EU, Forever EU, Classic Era EU) match the
+actual Python import in all eight compared source tables by count and canonical
+row hash. Source hash/size ledgers match. Replaying the same receipts from a
+fresh spool changes neither facts, import receipts nor feed versions. See
+`docs/go-native/ingest-parity-2026-12-10.md` for hashes, counts and scope.
 
-The machine API is an internal acceptance transport. It does not replace the
-existing authenticated private `/upload` Lua exchange or Discord's signed
-interaction protocol. Companion uploads currently arrive through the separate
-API Worker. Those adapters, R2 pull, SavedVariables parsing, ledger/auction,
-combat-log, dungeon, profession and discovery imports remain to be ported.
-The profile adapter rejects endpoint snapshots rather than acknowledging
-unimplemented gear/profession/etc. data. API fetching is not yet ported.
-No native/legacy parity or 2x production load claim is made yet.
+This verifies census-bearing WoWCensus saves, not every possible add-on section.
+Market/ledger, inspect, profession, combat-log, dungeon and additional captured
+sections are rejected before import if nonempty, preserving their remote receipt
+for a later supported importer. Blank realm recovery, broad mixed-source
+Forever reconciliation and legacy global realm-spelling repair remain outside
+this verified sample. Guild suffix display repair is bounded to the input's
+observed realm spellings; no global scan/rewrite is performed.
 
-The acknowledgement outbox has no remote sender yet. Queued acceptance must
-never acknowledge or prune a remote companion receipt. `done` files are retained;
-pruning needs the source acknowledgement and retention policy first.
+Collection-only samples/queries have no agreed collection feed key yet; the
+coordination question records that remaining integration boundary. The native
+source rows and their parity are verified, not downstream census/serving parity.
+The existing collected-profile adapter remains; no Armory, auction, profession
+or discovery fetcher has been added. The acknowledgement sender is implemented
+and tested, but deliberately not invoked by the development CLI: a successful
+local parity import must not mark a production player's upload live.
 
-## Local operation (PowerShell, from go-site)
-
-The local PostgreSQL 18 test admin URL is configured in the Windows user
-environment. Existing shells may need to reload it:
+## Local commands (PowerShell, from go-site)
 
 ```powershell
 $env:WC_TEST_ADMIN_URL = [Environment]::GetEnvironmentVariable('WC_TEST_ADMIN_URL', 'User')
-go test -p 1 -v -count=1 -timeout=5m ./...
+go test -count=1 -timeout=5m ./...
 go vet ./...
 go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
-```
 
-Use `-p 1` until Claude resolves concurrent cluster-role updates from migration
-1001 (reproduction committed in COORDINATION.md). PostgreSQL integration tests
-create and drop isolated `wc_test_*` databases. The shared `marketlens_local`
-snapshot is never a write target.
-
-```powershell
-# Migrations require the local admin; run uses the restricted ingest login.
 $env:WC_INGEST_DATABASE_URL = 'postgres://skarz@127.0.0.1:5433/wc_codex?sslmode=disable'
 go run ./cmd/wcingest migrate
 $env:WC_INGEST_DATABASE_URL = 'postgres://wc_ingest@127.0.0.1:5433/wc_codex?sslmode=disable'
 $env:WC_INGEST_SPOOL = "$env:USERPROFILE\Documents\MarketLensData\go-native\ingest-spool"
-go run ./cmd/wcingest stage -file submission.json
+go run ./cmd/wcingest pull -limit 20
+go run ./cmd/wcingest validate -file submission.json
+go run ./cmd/wcingest import -file submission.json
 go run ./cmd/wcingest run
 ```
 
-In another process, set `WC_INGEST_ACCEPT_TOKEN` to a locally supplied secret
-of at least 32 characters and run `go run ./cmd/wcingest serve`. The default
-listen address is `127.0.0.1:8091`; bearer authentication is required. Serve
-needs no database URL or connection. All development database commands reject
-remote hosts and databases other than `wc_codex` or `wc_test_*`.
+`pull` requires `WOWCENSUS_INGEST_TOKEN` (or `_FILE`) and optionally `WOWCENSUS_API`.
+Serve uses `UPLOAD_PASSWORD_HASH(_FILE)`, a persistent secret of at least 32 bytes
+in `WC_INGEST_SESSION_KEY(_FILE)`, and `DISCORD_PUBLIC_KEY`. The internal machine
+endpoint separately uses `WC_INGEST_ACCEPT_TOKEN`; it is disabled with no token.
+Default listen address: `127.0.0.1:8091`. Use a separate process for serve and run.
 
-A submission envelope has `source`, `id` (original source receipt id), `edition`
-(source_game), `kind` (versioned adapter), and `payload` (base64 bytes). The
-Blizzard payload is an array of `armory.Record`, retaining the collected raw
-profile JSON and existing public id. Transport adapter names are not feed kinds.
+An envelope has `source`, original receipt `id`, client `edition`, adapter `kind`,
+base64 `payload`, optional original `receipt`, `filename` and `author`. Feed
+editions always use source_game; client edition labels stay with receipt metadata.
 
-`wcingest replay -file submissions.json -rate N` accepts a streaming JSON array
-of envelopes at N submissions/second. Use distinct captured receipt ids and
-twice the measured production rate for load tests; it stages data for a separate
-worker, without changing receipt ids to defeat deduplication.
+`wcingest replay -file submissions.json -rate N` stages an array of envelopes at
+N submissions/second. Use twice the measured production rate for the later
+combined load test; staging throughput alone is not an end-to-end load result.

@@ -87,7 +87,7 @@ func TestProfilesChangedUnchangedAndOutOfOrder(t *testing.T) {
 	}
 }
 
-func TestIdentityNotReadyRetainsSubmission(t *testing.T) {
+func TestIdentityFailureRetainsSubmission(t *testing.T) {
 	d := testkit.New(t)
 	s, err := staging.Open(t.TempDir())
 	if err != nil {
@@ -97,9 +97,12 @@ func TestIdentityNotReadyRetainsSubmission(t *testing.T) {
 	if _, err = s.Put(in); err != nil {
 		t.Fatal(err)
 	}
-	w := &ingest.Worker{Pool: d.Pool, Spool: s, Adapters: map[string]ingest.Prepare{Kind: Prepare}}
-	if err = w.Process(context.Background(), in.Key()); !errors.Is(err, identity.ErrNotReady) {
-		t.Fatalf("want ErrNotReady: %v", err)
+	identityFailure := errors.New("identity resolution failed")
+	w := &ingest.Worker{Pool: d.Pool, Spool: s, Adapters: map[string]ingest.Prepare{Kind: func(ctx context.Context, in staging.Submission) (ingest.Apply, error) {
+		return prepare(ctx, in, func(context.Context, pgx.Tx, []identity.Character) ([]int64, error) { return nil, identityFailure })
+	}}}
+	if err = w.Process(context.Background(), in.Key()); !errors.Is(err, identityFailure) {
+		t.Fatalf("want identity failure: %v", err)
 	}
 	if _, err = s.Read(in.Key()); err != nil {
 		t.Fatal("submission lost", err)

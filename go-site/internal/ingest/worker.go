@@ -26,11 +26,13 @@ var (
 // change through feed.Emit in tx. Parsing/network calls belong in Prepare.
 type Apply func(context.Context, pgx.Tx) (int64, error)
 type Prepare func(context.Context, staging.Submission) (Apply, error)
+type PreparePlan func(context.Context, staging.Submission) ([]Apply, error)
 
 type Worker struct {
 	Pool     *pgxpool.Pool
 	Spool    *staging.Spool
 	Adapters map[string]Prepare
+	Plans    map[string]PreparePlan
 	Guard    func(context.Context) error
 	Logf     func(string, ...any)
 }
@@ -38,7 +40,7 @@ type Worker struct {
 // Process has a hard four-second transaction budget. The receipt, authoritative
 // changes, feed events and acknowledgement outbox row commit atomically. A
 // worker crash before commit rolls everything back; after commit it replays as
-// a no-op, even if Finish never ran. An identity stub error follows this same
+// a no-op, even if Finish never ran. An identity resolution failure follows this same
 // rollback path; there is no fallback identity or premature acknowledgement.
 func (w *Worker) Process(ctx context.Context, key string) (err error) {
 	if w.Guard != nil {
@@ -65,6 +67,16 @@ func (w *Worker) Process(ctx context.Context, key string) (err error) {
 	} // Another worker finished it.
 	if err != nil {
 		return err
+	}
+	if prepare, ok := w.Plans[in.Kind]; ok {
+		plan, err := prepare(ctx, in)
+		if err != nil {
+			return err
+		}
+		if err = w.processPlan(ctx, key, in, plan); err != nil {
+			return err
+		}
+		return w.Spool.Finish(key)
 	}
 	// Prepare is outside the write transaction, and must not acknowledge input.
 	prepare, ok := w.Adapters[in.Kind]

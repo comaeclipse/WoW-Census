@@ -66,8 +66,7 @@ type prepared struct {
 }
 type Resolve func(context.Context, pgx.Tx, []identity.Character) ([]int64, error)
 
-// Prepare uses the real shared identity API. Until migration 1002 lands an
-// attempted import returns ErrNotReady and the worker retains its submission.
+// Prepare uses the real shared identity API before any authoritative row write.
 func Prepare(ctx context.Context, in staging.Submission) (ingest.Apply, error) {
 	return prepare(ctx, in, identity.ResolveCharacters)
 }

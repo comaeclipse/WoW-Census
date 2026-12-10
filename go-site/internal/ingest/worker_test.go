@@ -217,6 +217,54 @@ func TestSameReceiptImportsSerialize(t *testing.T) {
 	count(t, d, "wc.feed_pending", 1)
 }
 
+func TestChunkCrashKeepsCheckpointWithoutFileAcknowledgement(t *testing.T) {
+	d, w, in := setup(t)
+	in.Kind = "chunk-test"
+	if _, err := w.Spool.Put(in); err == nil {
+		t.Fatal("changed adapter under same receipt must conflict")
+	}
+	in.ID = "chunked-receipt"
+	if _, err := w.Spool.Put(in); err != nil {
+		t.Fatal(err)
+	}
+	fail := true
+	firstRuns := 0
+	w.Plans = map[string]ingest.PreparePlan{in.Kind: func(context.Context, staging.Submission) ([]ingest.Apply, error) {
+		return []ingest.Apply{
+			func(ctx context.Context, tx pgx.Tx) (int64, error) {
+				firstRuns++
+				_, err := tx.Exec(ctx, `INSERT INTO import_fixture VALUES('chunk1','one')`)
+				return 1, err
+			},
+			func(ctx context.Context, tx pgx.Tx) (int64, error) {
+				if fail {
+					return 0, errors.New("crash between chunks")
+				}
+				_, err := tx.Exec(ctx, `INSERT INTO import_fixture VALUES('chunk2','two')`)
+				return 1, err
+			},
+		}, nil
+	}}
+	if err := w.Process(context.Background(), in.Key()); err == nil {
+		t.Fatal("expected crash")
+	}
+	count(t, d, "import_fixture", 1)
+	count(t, d, "marketlens_import.ingest_chunks", 1)
+	count(t, d, "marketlens_import.ingest_receipts", 0)
+	count(t, d, "marketlens_import.ingest_acknowledgements", 0)
+	d.Exec(t, `UPDATE marketlens_import.ingest_retry SET not_before=now()-interval '1 second'`)
+	fail = false
+	if err := w.Process(context.Background(), in.Key()); err != nil {
+		t.Fatal(err)
+	}
+	if firstRuns != 1 {
+		t.Fatalf("completed chunk reapplied %d times", firstRuns)
+	}
+	count(t, d, "import_fixture", 2)
+	count(t, d, "marketlens_import.ingest_receipts", 1)
+	count(t, d, "marketlens_import.ingest_acknowledgements", 1)
+}
+
 func TestCommittedReceiptSurvivesMissingSpoolFinish(t *testing.T) {
 	d, w, in := setup(t)
 	w.Adapters[in.Kind] = adapter(nil)

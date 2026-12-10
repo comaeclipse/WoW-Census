@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -23,6 +24,8 @@ import (
 	"wowcensus.io/go-site/db"
 	"wowcensus.io/go-site/internal/ingest"
 	"wowcensus.io/go-site/internal/ingest/armory"
+	"wowcensus.io/go-site/internal/ingest/companion"
+	"wowcensus.io/go-site/internal/ingest/receive"
 	"wowcensus.io/go-site/internal/ingest/staging"
 )
 
@@ -36,13 +39,14 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: wcingest serve|stage|run|migrate|replay [flags]")
+		return fmt.Errorf("usage: wcingest serve|stage|pull|validate|import|run|migrate|replay [flags]")
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	root := flags.String("spool", os.Getenv("WC_INGEST_SPOOL"), "durable local submission directory (required)")
 	listen := flags.String("listen", "127.0.0.1:8091", "acceptance API address")
 	file := flags.String("file", "", "submission JSON file; replay accepts a JSON array")
 	rate := flags.Float64("rate", 1, "replay submissions per second; set to twice measured production rate")
+	limit := flags.Int("limit", 20, "maximum companion receipts to pull (1..200)")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -63,12 +67,85 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	switch args[0] {
+	case "validate":
+		if *file == "" {
+			return fmt.Errorf("-file is required")
+		}
+		f, err := os.Open(*file)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		var in staging.Submission
+		d := json.NewDecoder(io.LimitReader(f, staging.MaxEnvelope+1))
+		d.DisallowUnknownFields()
+		if err = d.Decode(&in); err != nil {
+			return err
+		}
+		if err = d.Decode(new(any)); err != io.EOF {
+			return fmt.Errorf("trailing submission data")
+		}
+		if err = in.Validate(); err != nil {
+			return err
+		}
+		if in.Kind != companion.Kind {
+			return fmt.Errorf("validate requires a companion save")
+		}
+		plan, err := companion.Prepare(ctx, in)
+		if err != nil {
+			return err
+		}
+		log.Printf("validated %s: %d bytes, %d bounded chunks", in.ID, len(in.Payload), len(plan))
+		return nil
+	case "pull":
+		api := os.Getenv("WOWCENSUS_API")
+		if api == "" {
+			api = "https://api.wowcensus.io"
+		}
+		client := companion.Client{API: api, Token: config("WOWCENSUS_INGEST_TOKEN"), Guard: func() error { return ingest.CheckDisk(s.Root) }}
+		keys, err := client.Pull(ctx, s, *limit)
+		for _, key := range keys {
+			log.Printf("pulled and verified %s; remote receipt remains pending", key)
+		}
+		return err
 	case "serve":
 		token := os.Getenv("WC_INGEST_ACCEPT_TOKEN")
-		if len(token) < 32 {
+		if token != "" && len(token) < 32 {
 			return fmt.Errorf("WC_INGEST_ACCEPT_TOKEN must have at least 32 characters")
 		}
-		server := &http.Server{Addr: *listen, Handler: staging.Handler{Spool: s, Token: token, Slots: make(chan struct{}, 2), Guard: func() error { return ingest.CheckDisk(s.Root) }}, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+		manual, err := staging.Open(s.Root + "/manual")
+		if err != nil {
+			return err
+		}
+		events, err := staging.Open(s.Root + "/discord-events")
+		if err != nil {
+			return err
+		}
+		pub, err := hex.DecodeString(os.Getenv("DISCORD_PUBLIC_KEY"))
+		if err != nil {
+			return fmt.Errorf("invalid Discord public key")
+		}
+		receiver := &receive.Server{Files: manual, Events: events, PasswordHash: config("UPLOAD_PASSWORD_HASH"), SessionKey: []byte(config("WC_INGEST_SESSION_KEY")), DiscordPublicKey: pub, Slots: make(chan struct{}, 2), Guard: func() error { return ingest.CheckDisk(s.Root) }}
+		mux := http.NewServeMux()
+		mux.Handle("/v1/submissions", staging.Handler{Spool: s, Token: token, Slots: make(chan struct{}, 2), Guard: receiver.Guard})
+		mux.Handle("/upload", receiver)
+		mux.Handle("/upload/", receiver)
+		mux.Handle("/discord/interactions", receiver)
+		go func() {
+			for ctx.Err() == nil {
+				if err := receiver.DrainDiscord(ctx); err != nil && ctx.Err() == nil {
+					log.Printf("Discord queue retained: %v", err)
+				}
+				timer := time.NewTimer(time.Second)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			}
+		}()
+		server := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 		ended := make(chan error, 1)
 		go func() { ended <- server.ListenAndServe() }()
 		select {
@@ -140,7 +217,7 @@ func run(ctx context.Context, args []string) error {
 			return fmt.Errorf("trailing replay data")
 		}
 		return nil
-	case "run":
+	case "run", "import":
 		dsn, err := localDSN()
 		if err != nil {
 			return err
@@ -166,17 +243,53 @@ func run(ctx context.Context, args []string) error {
 		if role != "wc_ingest" {
 			return fmt.Errorf("worker requires the wc_ingest role (migration 1001); got %s", role)
 		}
-		w := &ingest.Worker{Pool: pool, Spool: s, Adapters: map[string]ingest.Prepare{armory.Kind: armory.Prepare}, Logf: log.Printf}
+		w := &ingest.Worker{Pool: pool, Spool: s, Adapters: map[string]ingest.Prepare{armory.Kind: armory.Prepare}, Plans: map[string]ingest.PreparePlan{companion.Kind: companion.Prepare}, Logf: log.Printf}
 		w.Guard = func(ctx context.Context) error {
 			if err := ingest.CheckDisk(s.Root); err != nil {
 				return err
 			}
 			return ingest.Backpressure(ctx, pool)
 		}
+		if args[0] == "import" {
+			if *file == "" {
+				return fmt.Errorf("-file is required")
+			}
+			f, err := os.Open(*file)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			var in staging.Submission
+			d := json.NewDecoder(io.LimitReader(f, staging.MaxEnvelope+1))
+			d.DisallowUnknownFields()
+			if err = d.Decode(&in); err != nil {
+				return err
+			}
+			if err = d.Decode(new(any)); err != io.EOF {
+				return fmt.Errorf("trailing submission data")
+			}
+			key, err := s.Put(in)
+			if err != nil {
+				return err
+			}
+			return w.Process(ctx, key)
+		}
 		return w.Run(ctx)
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
+}
+
+func config(name string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	if path := os.Getenv(name + "_FILE"); path != "" {
+		if b, err := os.ReadFile(path); err == nil {
+			return strings.TrimSpace(string(b))
+		}
+	}
+	return ""
 }
 
 func localDSN() (string, error) {

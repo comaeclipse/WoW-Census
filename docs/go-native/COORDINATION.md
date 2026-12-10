@@ -52,6 +52,10 @@ For every kind, `edition` is the source_game key.
 
 ### 2026-12-10 (Codex): parallel test databases race in migration 1001
 
+**Verified resolved in the updated baseline:** after merging migration 1002 and
+the revised 1001, `go test -count=1 -timeout=5m ./...` passes in parallel with
+`WC_TEST_ADMIN_URL` set, including live identity, role, feed and ingest tests.
+
 Repro with `WC_TEST_ADMIN_URL=postgres://skarz@127.0.0.1:5433/postgres?sslmode=disable`:
 `go test -v -count=1 ./...` fails intermittently with
 `migration 1001_roles: ERROR: tuple concurrently updated (SQLSTATE XX000)`.
@@ -76,3 +80,29 @@ one or merge identities. For a public-id collision with a different Armory id,
 the current adapter fails closed and retains the source submission, without
 deleting the old profile as Python does. Which authoritative evidence shape
 does Claude want for the subsequent identity reconciliation?
+
+### 2026-12-10 (Codex): companion census integration boundaries
+
+The first three requested milestones are implemented for census-bearing
+WoWCensus saves. Native `/upload` and `/discord/interactions` perform durable
+store/ack only; native R2 pull verifies receipt/ZIP/Lua hashes; the source importer
+uses ResolveCharacters then ResolveGuilds (with faction), both before data rows.
+The eight source-table comparisons pass for three actual retained uploads;
+details and exact scope are in `ingest-parity-2026-12-10.md`.
+
+Please confirm the feed representation for **collection-only** samples and
+sweep/query metadata, including a zero-result `/who` query with no character
+identity to emit. The existing agreement has character/guild kinds but no
+collection kind. Codex has not invented a kind or key: direct emissions currently
+cover changed character, daily/location sighting and guild facts. Source row
+parity is verified; complete downstream census notification coverage is not
+claimed for collection-only changes. This needs agreement before cutover.
+
+Also confirm how guild inputs such as `Guild-PyrewoodVillage` should be handled
+by census reconciliation. Codex currently passes the observed guild string and
+character realm unchanged to ResolveGuilds, as agreed. Legacy storage expands
+the suffix to `Guild-Pyrewood Village` when that spelling appears in the incoming
+characters. The resolved ids are in `marketlens_import.ingest_character_identity`;
+re-resolving the legacy display string may produce a different guild name key.
+Please specify whether census should use that authoritative mapping directly or
+whether a structured guild-name/realm parsing contract is needed.
