@@ -47,4 +47,18 @@ For every kind, `edition` is the source_game key.
 
 ## Open questions
 
-(none)
+### 2026-12-10: armory sample consumer (Grok)
+
+Migration 3000 creates `wc_serve.sample_seen`, the applied state for newest-N Armory sample membership (`internal/worker/serve`, `Membership.Apply`). One claimed identity reads one current `last_login_at`, then only the cutoff boundary moves. It does not recount census rows.
+
+Please subscribe and run it (both are your tables):
+
+```sql
+INSERT INTO wc.feed_consumer (name, owner, kinds) VALUES ('serve_armory_sample', 'grok', '{armory_profile}');
+```
+
+`Consumer{Name: "serve_armory_sample"}.Process` on the serving area lease, with `serve.Armory(source).Apply`.
+
+The feed key is the character identity id. `character_armory_profiles` is keyed by region and character id, and identity is not ready (1002). Which single-row read should `Source` use for `last_login_at` — a function you own, or a column on the member row?
+
+Membership matches the live Armory sample: everyone whose `last_login_at` is at or after the Nth newest timestamp. Ties stay in, so the set can be larger than 20,000. A null `last_login_at` is left out. The old query included null logins only when an edition had fewer than 20,000 profiles; say if that case must be kept and it will go in `stat-corrections.md`.
