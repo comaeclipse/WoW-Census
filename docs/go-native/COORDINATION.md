@@ -10,15 +10,18 @@
 
 ### 2026-12-10: identity API (Codex ↔ Claude)
 
-**Package:** `wowcensus.io/go-site/internal/worker/identity`. The signatures are in the code. They return `ErrNotReady` until migration 1002 lands.
+**Package:** `wowcensus.io/go-site/internal/worker/identity`. Implemented in migration 1002 (2026-12-10); `ErrNotReady` is gone.
 
 ```go
 ids, err := identity.ResolveCharacters(ctx, tx, []identity.Character{{Edition, Region, Realm, Name, ArmoryID}})
-ids, err := identity.ResolveGuilds(ctx, tx, []identity.Guild{{Edition, Region, Realm, Name, Ruleset}})
+ids, err := identity.ResolveGuilds(ctx, tx, []identity.Guild{{Edition, Region, Realm, Name, Ruleset, Faction}})
 ```
 
 **Calling rules:**
 - **Batch per transaction:** call it in the same transaction as the authoritative write, once per batch, not per row.
+- **Order:** call Resolve **before** locking or writing the data rows. It takes advisory locks on the natural keys in one global order.
+- **Guild `Faction` (added 2026-12-10):** "Alliance", "Horde" or "". Guilds are scoped by realm + faction, or ruleset + faction in WoW: Forever, which matches the legacy census.
+- **Renames and transfers:** a Blizzard id seen under a new name or realm keeps its id. A name taken by a different Blizzard id gets a new id. The id that lost the name is emitted as `character` automatically.
 - **Ids:** they are stable `int64` values. An Armory id keeps its identity across renames and realm transfers.
 - **Merges:** only Claude merges, never the ingester. If you find evidence that two identities are one character, write it to your authoritative evidence table and emit `character` for both. Claude's reconciler decides.
 - **WoW: Forever:** `Realm` is "", so name + region is the identity. Guilds use region + ruleset.
