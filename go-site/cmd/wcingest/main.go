@@ -1,0 +1,316 @@
+// wcingest accepts submissions without a database and imports them asynchronously.
+// This development binary deliberately permits database connections only to
+// local wc_codex / throwaway wc_test_* databases, never the shared snapshot.
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"wowcensus.io/go-site/db"
+	"wowcensus.io/go-site/internal/ingest"
+	"wowcensus.io/go-site/internal/ingest/armory"
+	"wowcensus.io/go-site/internal/ingest/companion"
+	"wowcensus.io/go-site/internal/ingest/receive"
+	"wowcensus.io/go-site/internal/ingest/staging"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if err := run(ctx, os.Args[1:]); err != nil && !errors.Is(err, context.Canceled) {
+		log.Fatal(err)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: wcingest serve|stage|pull|validate|import|run|migrate|replay [flags]")
+	}
+	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	root := flags.String("spool", os.Getenv("WC_INGEST_SPOOL"), "durable local submission directory (required)")
+	listen := flags.String("listen", "127.0.0.1:8091", "acceptance API address")
+	file := flags.String("file", "", "submission JSON file; replay accepts a JSON array")
+	rate := flags.Float64("rate", 1, "replay submissions per second; set to twice measured production rate")
+	limit := flags.Int("limit", 20, "maximum companion receipts to pull (1..200)")
+	if err := flags.Parse(args[1:]); err != nil {
+		return err
+	}
+	if args[0] == "migrate" {
+		dsn, err := localDSN()
+		if err != nil {
+			return err
+		}
+		conn, err := pgx.Connect(ctx, dsn)
+		if err != nil {
+			return err
+		}
+		defer conn.Close(ctx)
+		return db.Migrate(ctx, conn, log.Printf)
+	}
+	s, err := staging.Open(*root)
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "validate":
+		if *file == "" {
+			return fmt.Errorf("-file is required")
+		}
+		f, err := os.Open(*file)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		var in staging.Submission
+		d := json.NewDecoder(io.LimitReader(f, staging.MaxEnvelope+1))
+		d.DisallowUnknownFields()
+		if err = d.Decode(&in); err != nil {
+			return err
+		}
+		if err = d.Decode(new(any)); err != io.EOF {
+			return fmt.Errorf("trailing submission data")
+		}
+		if err = in.Validate(); err != nil {
+			return err
+		}
+		if in.Kind != companion.Kind {
+			return fmt.Errorf("validate requires a companion save")
+		}
+		plan, err := companion.Prepare(ctx, in)
+		if err != nil {
+			return err
+		}
+		log.Printf("validated %s: %d bytes, %d bounded chunks", in.ID, len(in.Payload), len(plan))
+		return nil
+	case "pull":
+		api := os.Getenv("WOWCENSUS_API")
+		if api == "" {
+			api = "https://api.wowcensus.io"
+		}
+		client := companion.Client{API: api, Token: config("WOWCENSUS_INGEST_TOKEN"), Guard: func() error { return ingest.CheckDisk(s.Root) }}
+		keys, err := client.Pull(ctx, s, *limit)
+		for _, key := range keys {
+			log.Printf("pulled and verified %s; remote receipt remains pending", key)
+		}
+		return err
+	case "serve":
+		token := os.Getenv("WC_INGEST_ACCEPT_TOKEN")
+		if token != "" && len(token) < 32 {
+			return fmt.Errorf("WC_INGEST_ACCEPT_TOKEN must have at least 32 characters")
+		}
+		manual, err := staging.Open(s.Root + "/manual")
+		if err != nil {
+			return err
+		}
+		events, err := staging.Open(s.Root + "/discord-events")
+		if err != nil {
+			return err
+		}
+		pub, err := hex.DecodeString(os.Getenv("DISCORD_PUBLIC_KEY"))
+		if err != nil {
+			return fmt.Errorf("invalid Discord public key")
+		}
+		receiver := &receive.Server{Files: manual, Events: events, PasswordHash: config("UPLOAD_PASSWORD_HASH"), SessionKey: []byte(config("WC_INGEST_SESSION_KEY")), DiscordPublicKey: pub, Slots: make(chan struct{}, 2), Guard: func() error { return ingest.CheckDisk(s.Root) }}
+		mux := http.NewServeMux()
+		mux.Handle("/v1/submissions", staging.Handler{Spool: s, Token: token, Slots: make(chan struct{}, 2), Guard: receiver.Guard})
+		mux.Handle("/upload", receiver)
+		mux.Handle("/upload/", receiver)
+		mux.Handle("/discord/interactions", receiver)
+		go func() {
+			for ctx.Err() == nil {
+				if err := receiver.DrainDiscord(ctx); err != nil && ctx.Err() == nil {
+					log.Printf("Discord queue retained: %v", err)
+				}
+				timer := time.NewTimer(time.Second)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			}
+		}()
+		server := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+		ended := make(chan error, 1)
+		go func() { ended <- server.ListenAndServe() }()
+		select {
+		case err := <-ended:
+			return err
+		case <-ctx.Done():
+			shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			return server.Shutdown(shutdown)
+		}
+	case "stage", "replay":
+		if *file == "" {
+			return fmt.Errorf("-file is required")
+		}
+		f, err := os.Open(*file)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		d := json.NewDecoder(f)
+		d.DisallowUnknownFields()
+		put := func(in staging.Submission) error {
+			if err := ingest.CheckDisk(s.Root); err != nil {
+				return err
+			}
+			key, err := s.Put(in)
+			if err == nil {
+				log.Printf("accepted %s (not yet imported)", key)
+			}
+			return err
+		}
+		if args[0] == "stage" {
+			var in staging.Submission
+			if err = d.Decode(&in); err != nil {
+				return err
+			}
+			if err = d.Decode(new(any)); err != io.EOF {
+				return fmt.Errorf("trailing submission data")
+			}
+			return put(in)
+		}
+		if *rate <= 0 || *rate > 10000 {
+			return fmt.Errorf("-rate must be in (0,10000]")
+		}
+		tok, err := d.Token()
+		if err != nil || tok != json.Delim('[') {
+			return fmt.Errorf("replay requires an array of submission envelopes")
+		}
+		ticker := time.NewTicker(time.Duration(float64(time.Second) / *rate))
+		defer ticker.Stop()
+		for d.More() {
+			var in staging.Submission
+			if err = d.Decode(&in); err != nil {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-ticker.C:
+			}
+			if err = put(in); err != nil {
+				return err
+			}
+		}
+		if _, err = d.Token(); err != nil {
+			return err
+		}
+		if err = d.Decode(new(any)); err != io.EOF {
+			return fmt.Errorf("trailing replay data")
+		}
+		return nil
+	case "run", "import":
+		dsn, err := localDSN()
+		if err != nil {
+			return err
+		}
+		cfg, err := pgxpool.ParseConfig(dsn)
+		if err != nil {
+			return err
+		}
+		cfg.MaxConns = 4
+		cfg.MinConns = 0
+		cfg.ConnConfig.RuntimeParams["statement_timeout"] = "30s"
+		cfg.ConnConfig.RuntimeParams["lock_timeout"] = "2s"
+		cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "30s"
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		defer pool.Close()
+		var role string
+		if err = pool.QueryRow(ctx, `SELECT current_user`).Scan(&role); err != nil {
+			return err
+		}
+		if role != "wc_ingest" {
+			return fmt.Errorf("worker requires the wc_ingest role (migration 1001); got %s", role)
+		}
+		w := &ingest.Worker{Pool: pool, Spool: s, Adapters: map[string]ingest.Prepare{armory.Kind: armory.Prepare}, Plans: map[string]ingest.PreparePlan{companion.Kind: companion.Prepare}, Logf: log.Printf}
+		w.Guard = func(ctx context.Context) error {
+			if err := ingest.CheckDisk(s.Root); err != nil {
+				return err
+			}
+			return ingest.Backpressure(ctx, pool)
+		}
+		if args[0] == "import" {
+			if *file == "" {
+				return fmt.Errorf("-file is required")
+			}
+			f, err := os.Open(*file)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			var in staging.Submission
+			d := json.NewDecoder(io.LimitReader(f, staging.MaxEnvelope+1))
+			d.DisallowUnknownFields()
+			if err = d.Decode(&in); err != nil {
+				return err
+			}
+			if err = d.Decode(new(any)); err != io.EOF {
+				return fmt.Errorf("trailing submission data")
+			}
+			key, err := s.Put(in)
+			if err != nil {
+				return err
+			}
+			return w.Process(ctx, key)
+		}
+		return w.Run(ctx)
+	default:
+		return fmt.Errorf("unknown command %q", args[0])
+	}
+}
+
+func config(name string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	if path := os.Getenv(name + "_FILE"); path != "" {
+		if b, err := os.ReadFile(path); err == nil {
+			return strings.TrimSpace(string(b))
+		}
+	}
+	return ""
+}
+
+func localDSN() (string, error) {
+	dsn := os.Getenv("WC_INGEST_DATABASE_URL")
+	u, err := url.Parse(dsn)
+	if err != nil || u == nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		return "", fmt.Errorf("WC_INGEST_DATABASE_URL must be a PostgreSQL URL")
+	}
+	switch u.Hostname() {
+	case "127.0.0.1", "localhost", "::1":
+	default:
+		return "", fmt.Errorf("ingest development connections must be local")
+	}
+	name := strings.TrimPrefix(u.Path, "/")
+	if name != "wc_codex" && !strings.HasPrefix(name, "wc_test_") {
+		return "", fmt.Errorf("ingest development database must be wc_codex or wc_test_*, never marketlens_local")
+	}
+	for _, field := range []string{"host", "hostaddr", "port", "dbname", "service", "servicefile", "options"} {
+		if u.Query().Has(field) {
+			return "", fmt.Errorf("database URL cannot override %s via query parameters", field)
+		}
+	}
+	return dsn, nil
+}
