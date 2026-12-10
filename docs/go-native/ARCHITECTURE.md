@@ -121,7 +121,16 @@ Implemented in `db/migrations/1000_wc_core.sql` and `internal/worker/feed` (test
 | `wc_maint` | 2 | 30 min | 10 s | 60 s |
 | superuser / replication / spare | 10 | — | — | — |
 
-Settings are applied with `ALTER ROLE … SET` (migration 1001, Claude). Pools never exceed their row, and an agent needing more asks Claude.
+**Role settings** come from migration 1001 (`db/migrations/1001_roles.sql`, Claude):
+- The roles are created without passwords. Production passwords are set separately and never committed.
+- `CONNECTION LIMIT` is the pool size plus 2, which leaves room for an operator session.
+- Each role has a `temp_file_limit`: web 256 MB, ingest and worker 1 GB, maintenance 6 GB.
+
+**Pool sizes:** application pools never exceed their row. An agent needing more asks Claude.
+
+**Access:**
+- `wc_ingest` reaches the feed only through `wc.feed_emit`, which runs with its owner's rights.
+- `wc_web` is read-only, except that it can delete drained rows from `wc.page_invalidation`.
 
 **Concurrency limits:**
 - **Heavy queries:** at most 2 concurrent heavy worker queries (semaphore in `wcworker`).
