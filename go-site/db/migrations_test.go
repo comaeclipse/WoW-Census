@@ -47,7 +47,7 @@ func TestRoleSettingsAndPrivileges(t *testing.T) {
 		INSERT INTO wc.feed_consumer (name, owner, kinds) VALUES ('census', 'claude', '{character}')`)
 
 	want := map[string]map[string]string{
-		"wc_web":    {"statement_timeout": "3s", "lock_timeout": "1s", "idle_in_transaction_session_timeout": "10s", "default_transaction_read_only": "on"},
+		"wc_web":    {"statement_timeout": "3s", "lock_timeout": "1s", "idle_in_transaction_session_timeout": "10s", "default_transaction_read_only": "on", "search_path": "wc_serve, wc, marketlens_import, public"},
 		"wc_ingest": {"statement_timeout": "30s", "lock_timeout": "2s"},
 		"wc_worker": {"statement_timeout": "30s", "lock_timeout": "5s"},
 		"wc_maint":  {"statement_timeout": "30min", "lock_timeout": "10s"},

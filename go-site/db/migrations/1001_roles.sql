@@ -12,37 +12,63 @@
 --   wc_worker     4     6    30s         5s     30s         writes wc, wc_serve
 --   wc_maint      2     4    30min      10s     60s         retention, reconcile, vacuum
 
+-- Roles are shared by every database in the cluster, so parallel test
+-- databases migrate them at the same moment. Each statement runs only when
+-- the role differs from the target, and retries on a concurrent catalog update.
+CREATE OR REPLACE FUNCTION pg_temp.role_exec(p_sql text) RETURNS void LANGUAGE plpgsql AS $f$
+BEGIN
+    FOR attempt IN 1..20 LOOP
+        BEGIN
+            EXECUTE p_sql;
+            RETURN;
+        EXCEPTION
+            WHEN duplicate_object OR unique_violation THEN RETURN; -- created concurrently
+            WHEN OTHERS THEN
+                IF SQLSTATE <> 'XX000' OR attempt = 20 THEN RAISE; END IF; -- tuple concurrently updated
+                PERFORM pg_sleep(0.02 * attempt);
+        END;
+    END LOOP;
+END $f$;
+
+CREATE OR REPLACE FUNCTION pg_temp.role_set(p_role text, p_name text, p_value text) RETURNS void LANGUAGE plpgsql AS $f$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole
+         WHERE r.rolname = p_role AND s.setdatabase = 0 AND (p_name || '=' || p_value) = ANY (s.setconfig)
+    ) THEN
+        -- search_path is a list: pass it unquoted, or it becomes one schema name.
+        PERFORM pg_temp.role_exec(format('ALTER ROLE %I SET %s = ' || CASE WHEN p_name = 'search_path' THEN '%s' ELSE '%L' END, p_role, p_name, p_value));
+    END IF;
+END $f$;
+
 DO $$
 DECLARE
     r record;
 BEGIN
     FOR r IN SELECT * FROM (VALUES
-        ('wc_web',    14, '3s',    '1s',  '10s'),
-        ('wc_ingest',  6, '30s',   '2s',  '30s'),
-        ('wc_worker',  6, '30s',   '5s',  '30s'),
-        ('wc_maint',   4, '30min', '10s', '60s')
-    ) AS t(name, lim, stmt, lck, idle)
+        ('wc_web',    14, '3s',    '1s',  '10s', '256MB'),
+        ('wc_ingest',  6, '30s',   '2s',  '30s', '1GB'),
+        ('wc_worker',  6, '30s',   '5s',  '30s', '1GB'),
+        ('wc_maint',   4, '30min', '10s', '60s', '6GB')
+    ) AS t(name, lim, stmt, lck, idle, temp)
     LOOP
-        BEGIN
-            EXECUTE format('CREATE ROLE %I LOGIN', r.name);
-        EXCEPTION WHEN duplicate_object OR unique_violation THEN
-            NULL; -- exists already, or created concurrently by another migrating database
-        END;
-        EXECUTE format('ALTER ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION CONNECTION LIMIT %s', r.name, r.lim);
-        EXECUTE format('ALTER ROLE %I SET statement_timeout = %L', r.name, r.stmt);
-        EXECUTE format('ALTER ROLE %I SET lock_timeout = %L', r.name, r.lck);
-        EXECUTE format('ALTER ROLE %I SET idle_in_transaction_session_timeout = %L', r.name, r.idle);
-        EXECUTE format('ALTER ROLE %I SET search_path = wc_serve, wc, marketlens_import, public', r.name);
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.name) THEN
+            PERFORM pg_temp.role_exec(format('CREATE ROLE %I LOGIN', r.name));
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.name AND rolcanlogin AND NOT rolsuper
+                       AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND rolconnlimit = r.lim) THEN
+            PERFORM pg_temp.role_exec(format('ALTER ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION CONNECTION LIMIT %s', r.name, r.lim));
+        END IF;
+        PERFORM pg_temp.role_set(r.name, 'statement_timeout', r.stmt);
+        PERFORM pg_temp.role_set(r.name, 'lock_timeout', r.lck);
+        PERFORM pg_temp.role_set(r.name, 'idle_in_transaction_session_timeout', r.idle);
+        -- Spill limit: a runaway query fails instead of filling the disk.
+        PERFORM pg_temp.role_set(r.name, 'temp_file_limit', r.temp);
+        PERFORM pg_temp.role_set(r.name, 'search_path', 'wc_serve, wc, marketlens_import, public');
     END LOOP;
+    PERFORM pg_temp.role_set('wc_web', 'default_transaction_read_only', 'on');
+    PERFORM pg_temp.role_set('wc_maint', 'maintenance_work_mem', '256MB');
 END $$;
-
-ALTER ROLE wc_web SET default_transaction_read_only = on;
-ALTER ROLE wc_maint SET maintenance_work_mem = '256MB';
--- Spill limits: a runaway query fails instead of filling the disk.
-ALTER ROLE wc_web SET temp_file_limit = '256MB';
-ALTER ROLE wc_ingest SET temp_file_limit = '1GB';
-ALTER ROLE wc_worker SET temp_file_limit = '1GB';
-ALTER ROLE wc_maint SET temp_file_limit = '6GB';
 
 CREATE SCHEMA IF NOT EXISTS wc_serve;
 
