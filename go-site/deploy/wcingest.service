@@ -4,7 +4,11 @@ After=postgresql@16-replica.service
 
 [Service]
 User=postgres
-EnvironmentFile=-/srv/wcstaging/wcingest.env
+EnvironmentFile=/etc/wowcensus/forever-api.env
+EnvironmentFile=/etc/wowcensus/raiderio.env
+EnvironmentFile=/etc/wowcensus/cloudflare.env
+EnvironmentFile=/etc/wowcensus/armory-worker.env
+EnvironmentFile=/srv/wcstaging/wcingest.env
 Environment=WC_INGEST_TARGET=production
 ExecStart=/srv/wcstaging/wcingest run
 Restart=on-failure
