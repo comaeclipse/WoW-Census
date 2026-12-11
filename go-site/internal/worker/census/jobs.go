@@ -14,10 +14,10 @@ import (
 // transaction and reads only the rows inside its window.
 func Jobs() []sched.Job {
 	return []sched.Job{
-		perEdition("census_seen_windows", `SELECT DISTINCT edition FROM wc.census_seen_daily
-			UNION SELECT edition FROM wc.census_seen_spans`, `SELECT wc.census_seen_windows($1)`),
-		perEdition("census_realm_windows", `SELECT DISTINCT edition FROM wc.census_cnt_realm
-			UNION SELECT DISTINCT edition FROM wc.census_realm_recent`, `SELECT wc.census_realm_windows($1)`),
+		sched.OnlyChanged(perEdition("census_seen_windows", `SELECT DISTINCT edition FROM wc.census_seen_daily
+			UNION SELECT edition FROM wc.census_seen_spans`, `SELECT wc.census_seen_windows($1)`)),
+		sched.OnlyChanged(perEdition("census_realm_windows", `SELECT DISTINCT edition FROM wc.census_cnt_realm
+			UNION SELECT DISTINCT edition FROM wc.census_realm_recent`, `SELECT wc.census_realm_windows($1)`)),
 		perEdition("home_activity_windows", `SELECT edition FROM wc.activity_tracked
 			UNION SELECT edition FROM wc.home_activity_stats`, `SELECT wc.home_activity_windows($1)`),
 	}

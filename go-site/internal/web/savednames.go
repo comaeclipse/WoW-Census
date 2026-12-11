@@ -10,21 +10,23 @@ import (
 )
 
 // savedNames keeps each edition's saved auction item names (store.SavedItemNames) in memory.
-// The query sorts every snapshot row of the edition (Retail: ~11M rows, ~50 s on the replica),
-// so it runs at startup and every 2 hours in the background, never per page.
+// The legacy fallback is loaded only when a route needs it and expires after
+// two hours. There is no timer scanning every edition without a reader. This
+// fallback still needs a serving dictionary before those routes are inexpensive.
 type savedNames struct {
 	mu      sync.Mutex
 	entries map[string]*savedNamesEntry
 }
 
 type savedNamesEntry struct {
-	ready chan struct{}
-	names map[int64]string
-	err   error
+	ready  chan struct{}
+	names  map[int64]string
+	err    error
+	loaded time.Time
 }
 
 func (sn *savedNames) load(st *store.Store, source string) *savedNamesEntry {
-	e := &savedNamesEntry{ready: make(chan struct{})}
+	e := &savedNamesEntry{ready: make(chan struct{}), loaded: time.Now()}
 	go func() {
 		t0 := time.Now()
 		e.names, e.err = st.SavedItemNames(context.Background(), source)
@@ -48,7 +50,7 @@ func (sn *savedNames) get(ctx context.Context, st *store.Store, source string) (
 		sn.entries = map[string]*savedNamesEntry{}
 	}
 	e := sn.entries[source]
-	if e == nil {
+	if e == nil || time.Since(e.loaded) >= 2*time.Hour {
 		e = sn.load(st, source)
 		sn.entries[source] = e
 	}
@@ -66,17 +68,4 @@ func (sn *savedNames) get(ctx context.Context, st *store.Store, source string) (
 		sn.mu.Unlock()
 	}
 	return e.names, e.err
-}
-
-// refresh loads every source now and then every 2 hours; a failed refresh keeps the old names.
-func (sn *savedNames) refresh(st *store.Store, sources []string) {
-	for _, src := range sources {
-		sn.get(context.Background(), st, src)
-	}
-	for range time.Tick(2 * time.Hour) {
-		for _, src := range sources {
-			e := sn.load(st, src)
-			<-e.ready
-		}
-	}
 }

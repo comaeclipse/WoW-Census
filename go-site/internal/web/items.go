@@ -781,7 +781,11 @@ func (s *Server) foreverItemModel(ctx context.Context, id int64) (*itemModel, er
 		}
 		m.Tip = itemTipFrom(armory, false)
 	}
-	if wearers == nil && raw != nil {
+	ready, err := s.store.ItemWearersReady(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	if wearers == nil && raw != nil && !ready {
 		w, err := s.store.ForeverArmoryWear(ctx, id)
 		if err != nil {
 			return nil, err
@@ -966,7 +970,11 @@ func (s *Server) armoryItemModel(ctx context.Context, source string, id int64) (
 		q = wearers.Quality
 	}
 	m.Quality = &q
-	if raw != nil {
+	ready, err := s.store.ItemWearersReady(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	if raw != nil && !ready {
 		w, err := s.store.ArmoryItemWear(ctx, source, id)
 		if err != nil {
 			return nil, err

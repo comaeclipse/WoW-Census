@@ -222,8 +222,13 @@ func (s *Scheduler) run(ctx context.Context, area string, j Job) error {
 			case <-runCtx.Done():
 				return
 			case <-t.C:
-				_, _ = s.Pool.Exec(runCtx, `UPDATE wc.job SET lease_until = now() + $3::interval
+				tag, err := s.Pool.Exec(runCtx, `UPDATE wc.job SET lease_until = now() + $3::interval
 				  WHERE name = $1 AND lease_owner = $2`, j.Name, s.Owner, s.Lease.String())
+				if err != nil || tag.RowsAffected() != 1 {
+					s.Logf("ALERT sched: job %s lease renewal lost: %v", j.Name, err)
+					cancel()
+					return
+				}
 			}
 		}
 	}()
@@ -257,20 +262,38 @@ func (s *Scheduler) finish(ctx context.Context, name string, start time.Time, ro
 		msg = &m
 	}
 	// Recorded even if the run's own context was cancelled.
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+	defer cancel()
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `
+		tag, err := tx.Exec(ctx, `
 			UPDATE wc.job SET lease_owner = NULL, lease_until = NULL, last_ms = $3, last_error = $4,
+			       consecutive_failures=CASE WHEN $4::text IS NULL THEN 0 ELSE least(consecutive_failures+1,30) END,
 			       last_ok = CASE WHEN $4::text IS NULL THEN now() ELSE last_ok END,
 			       next_run = CASE
 			         WHEN $5::bigint > 0 THEN now() + make_interval(secs => $5::bigint)
+			         WHEN $4::text IS NOT NULL THEN now()+make_interval(secs=>least(3600,30*power(2,least(consecutive_failures,7)))::integer)
 			         WHEN every IS NULL THEN 'infinity'
 			         ELSE next_run + every * greatest(1, ceil(extract(epoch FROM now() - next_run) / extract(epoch FROM every)))
 			       END
-			 WHERE name = $1 AND lease_owner = $2`, name, s.Owner, ms, msg, int64(delay/time.Second)); err != nil {
+			 WHERE name = $1 AND lease_owner = $2`, name, s.Owner, ms, msg, int64(delay/time.Second))
+		if err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO wc.job_run (job, started_at, ms, rows_in, wal_bytes, temp_bytes, ok, error)
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("job %s lease lost before completion", name)
+		}
+		if runErr == nil {
+			if _, err := tx.Exec(ctx, `DELETE FROM wc.job_alert WHERE job=$1`, name); err != nil {
+				return err
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `INSERT INTO wc.job_alert(job,last_error,failures)
+			 SELECT name,last_error,consecutive_failures FROM wc.job WHERE name=$1 AND consecutive_failures>=3
+			 ON CONFLICT(job) DO UPDATE SET last_error=excluded.last_error,failures=excluded.failures`, name); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO wc.job_run (job, started_at, ms, rows_in, wal_bytes, temp_bytes, ok, error)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING`,
 			name, start, ms, rows, wal, temp, runErr == nil, msg)
 		return err

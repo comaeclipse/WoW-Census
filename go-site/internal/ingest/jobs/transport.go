@@ -58,7 +58,10 @@ func (s Schedule) transportJobs() []sched.Job {
 				last = key
 				e := w.Process(ctx, key)
 				n++
-				if e != nil && w.Logf != nil && !errors.Is(e, ingest.ErrDeferred) {
+				if errors.Is(e, ingest.ErrYield) {
+					return stop
+				}
+				if e != nil && w.Logf != nil && !errors.Is(e, ingest.ErrDeferred) && !errors.Is(e, ingest.ErrQuarantined) {
 					w.Logf("manual submission %s retained: %v", key, e)
 				}
 				return nil

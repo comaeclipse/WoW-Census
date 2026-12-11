@@ -17,13 +17,14 @@ const Consumer = "census"
 
 // CollectionChunk bounds the identities one collection reconcile recomputes
 // per pass; a larger collection keeps its item pending and continues.
-const CollectionChunk = 5000
+const CollectionChunk = 200
 
 // Apply recomputes the census members of a claimed batch inside the feed
 // transaction (wc.census_apply), and reconciles collection-level changes in
 // bounded chunks.
 func Apply(ctx context.Context, tx pgx.Tx, items []feed.Item) error {
 	byEdition := map[string][]int64{}
+	collectionProcessed := false
 	for _, it := range items {
 		switch it.Kind {
 		case "character":
@@ -33,9 +34,18 @@ func Apply(ctx context.Context, tx pgx.Tx, items []feed.Item) error {
 			}
 			byEdition[it.Edition] = append(byEdition[it.Edition], id)
 		case "collection":
+			// One collection chunk per transaction; additional claimed collections
+			// keep their pending version and are processed on a later pass.
+			if collectionProcessed {
+				if err := feed.Emit(ctx, tx, "collection", it.Edition, []string{it.Key}); err != nil {
+					return err
+				}
+				continue
+			}
 			if err := reconcileCollection(ctx, tx, it.Edition, it.Key); err != nil {
 				return err
 			}
+			collectionProcessed = true
 		default:
 			return fmt.Errorf("census: unexpected kind %q", it.Kind)
 		}

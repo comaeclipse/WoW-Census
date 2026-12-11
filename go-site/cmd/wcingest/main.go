@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -43,11 +44,12 @@ import (
 	"wowcensus.io/go-site/internal/ingest/routing"
 	"wowcensus.io/go-site/internal/ingest/staging"
 	"wowcensus.io/go-site/internal/ingest/tw"
+	"wowcensus.io/go-site/internal/telemetry"
 	"wowcensus.io/go-site/internal/worker/sched"
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil && !errors.Is(err, context.Canceled) {
 		log.Fatal(err)
@@ -310,6 +312,9 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		defer pool.Close()
+		if err := telemetry.Start(ctx, func() any { return telemetry.Pool(pool) }); err != nil {
+			return err
+		}
 		var role string
 		if err = pool.QueryRow(ctx, `SELECT current_user`).Scan(&role); err != nil {
 			return err
@@ -321,7 +326,7 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		w := &ingest.Worker{Pool: pool, Spool: s, Adapters: map[string]ingest.Prepare{armory.Kind: armory.Prepare, armory.ResponseKind: armory.PrepareResult}, Plans: map[string]ingest.PreparePlan{routing.Kind: routing.Prepare, companion.Kind: companion.Prepare, inspects.Kind: inspects.PrepareClient, ledger.Kind: ledger.Prepare, combatlog.Kind: combatlog.Prepare, classicplus.Kind: classicplus.Prepare, tw.Kind: tw.Prepare, auctionator.Kind: auctionator.Prepare, foreverpulse.VerifiedKind: foreverpulse.PrepareVerified, foreverpulse.WhoKind: foreverpulse.PrepareWho, dungeons.Kind: dungeons.Prepare, dungeoncatalog.Kind: dungeoncatalog.Prepare, dungeoncatalog.SaveKind: dungeoncatalog.PrepareSave, discovery.Kind: discovery.Prepare, auctions.CSVKind: auctions.PrepareCSV, auctions.Kind: auctions.WithArchive(archive)}, Logf: log.Printf}
+		w := &ingest.Worker{Pool: pool, Spool: s, Adapters: map[string]ingest.Prepare{armory.Kind: armory.Prepare, armory.ResponseKind: armory.PrepareResult}, Plans: map[string]ingest.PreparePlan{routing.Kind: routing.Prepared(pool), companion.Kind: companion.Prepared(pool), inspects.Kind: inspects.PrepareClient, ledger.Kind: ledger.Prepare, combatlog.Kind: combatlog.Prepare, classicplus.Kind: classicplus.Prepare, tw.Kind: tw.Prepare, auctionator.Kind: auctionator.Prepare, foreverpulse.VerifiedKind: foreverpulse.PrepareVerified, foreverpulse.WhoKind: foreverpulse.PrepareWho, dungeons.Kind: dungeons.Prepare, dungeoncatalog.Kind: dungeoncatalog.Prepare, dungeoncatalog.SaveKind: dungeoncatalog.PrepareSave, discovery.Kind: discovery.Prepare, auctions.CSVKind: auctions.PrepareCSV, auctions.Kind: auctions.WithArchive(archive)}, Logf: log.Printf}
 		w.Guard = func(ctx context.Context) error {
 			if _, err := pool.Exec(ctx, `SELECT marketlens_import.ingest_assert_single_writer()`); err != nil {
 				return err
@@ -464,7 +469,7 @@ func run(ctx context.Context, args []string) error {
 		if dataPath == "" {
 			dataPath = s.Root
 		}
-		scheduler := sched.Scheduler{Pool: pool, Areas: []string{"ingest"}, Jobs: schedule.Jobs(), DiskPath: dataPath, MinFree: 12 << 30, Logf: log.Printf}
+		scheduler := sched.Scheduler{Pool: pool, Areas: []string{"ingest", "fetch", "transport"}, Jobs: schedule.Jobs(), DiskPath: dataPath, MinFree: 12 << 30, Logf: log.Printf}
 		return scheduler.Run(ctx)
 	default:
 		return fmt.Errorf("unknown command %q", args[0])

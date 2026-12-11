@@ -4,6 +4,7 @@ package routing
 import (
 	"context"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"strings"
 	"wowcensus.io/go-site/internal/ingest"
 	"wowcensus.io/go-site/internal/ingest/classicplus"
@@ -16,6 +17,16 @@ import (
 const Kind = "manual_file_v1"
 
 func Prepare(ctx context.Context, in staging.Submission) ([]ingest.Apply, error) {
+	return prepare(ctx, in, companion.Prepare)
+}
+
+func Prepared(pool *pgxpool.Pool) ingest.PreparePlan {
+	return func(ctx context.Context, in staging.Submission) ([]ingest.Apply, error) {
+		return prepare(ctx, in, companion.Prepared(pool))
+	}
+}
+
+func prepare(ctx context.Context, in staging.Submission, census ingest.PreparePlan) ([]ingest.Apply, error) {
 	globals, e := savedlua.Parse(in.Payload)
 	if e != nil {
 		return nil, e
@@ -45,7 +56,7 @@ func Prepare(ctx context.Context, in staging.Submission) ([]ingest.Apply, error)
 			return nil, fmt.Errorf("manual save has no collections")
 		}
 		in.Edition = edition
-		return companion.Prepare(ctx, in)
+		return census(ctx, in)
 	}
 	if _, ok := globals["NameplateInspectDB"]; ok {
 		edition := ""

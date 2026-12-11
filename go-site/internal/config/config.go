@@ -44,7 +44,7 @@ func Load() Config {
 		CacheTTL:    ttl,
 		CacheStale:  stale,
 		CacheBytes:  envInt("WC_CACHE_BYTES", 64<<20),
-		DBLoads:     envInt("WC_DB_LOADS", 8),
+		DBLoads:     envInt("WC_DB_LOADS", 4),
 		IPRate:      envFloat("WC_IP_RATE", 5),
 		IPBurst:     envFloat("WC_IP_BURST", 30),
 		PublicDir:   envDir("WC_PUBLIC_DIR", "laragon-php/public"),

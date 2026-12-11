@@ -83,15 +83,6 @@ func (s *Server) startAdminBuild() <-chan struct{} {
 	return done
 }
 
-// keepAdminModelWarm builds the model at startup and again every 10 minutes, so it never goes past
-// adminModelFresh and no admin page view waits on PostgreSQL.
-func (s *Server) keepAdminModelWarm() {
-	for {
-		<-s.startAdminBuild()
-		time.Sleep((adminModelFresh - 300) * time.Second)
-	}
-}
-
 var sharedRetailRealms = sync.OnceValue(func() string {
 	var raw map[string][]struct {
 		Realms []struct {

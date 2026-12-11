@@ -45,7 +45,7 @@ func TestBlankForeverRealmRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &ingest.Worker{Pool: d.Pool, Spool: s, Plans: map[string]ingest.PreparePlan{Kind: Prepare}}
+	w := &ingest.Worker{Pool: d.Pool, Spool: s, Plans: map[string]ingest.PreparePlan{Kind: Prepared(d.Pool)}}
 	in := staging.Submission{Source: "companion", ID: "blank", Edition: "forever", Kind: Kind, Payload: []byte(blankSave)}
 	if _, err = s.Put(in); err != nil {
 		t.Fatal(err)

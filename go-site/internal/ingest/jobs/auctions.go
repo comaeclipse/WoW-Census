@@ -207,7 +207,11 @@ func (r *Runner) Auctions(ctx context.Context, sources, regions []string, limit 
 				}
 				for start := 0; start < len(itemIDs); start += 500 {
 					end := min(start+500, len(itemIDs))
-					rows, err := r.Worker.Pool.Query(ctx, `SELECT DISTINCT ON(item_id) item_id,name FROM marketlens_import.local_auction_snapshots WHERE source_game=$1 AND item_id=ANY($2) AND name NOT LIKE 'item:%' ORDER BY item_id,captured_at DESC`, src, itemIDs[start:end])
+					rows, err := r.Worker.Pool.Query(ctx, `SELECT i.item_id,n.name
+					 FROM unnest($2::bigint[]) i(item_id) CROSS JOIN LATERAL (
+					  SELECT name FROM marketlens_import.local_auction_snapshots
+					  WHERE source_game=$1 AND item_id=i.item_id AND name NOT LIKE 'item:%'
+					  ORDER BY captured_at DESC LIMIT 1) n`, src, itemIDs[start:end])
 					if err != nil {
 						return err
 					}

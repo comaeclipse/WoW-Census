@@ -73,20 +73,10 @@ func (s Schedule) Jobs() []sched.Job {
 				return 0, err
 			}
 			r.API = api
-			// Manual local replays share this additional process lock with the scheduler.
-			for {
-				err = r.Exclusive(ctx, func() error { return run(ctx, r) })
-				if !errors.Is(err, ErrAreaBusy) {
-					break
-				}
-				timer := time.NewTimer(time.Second)
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-					return r.Rows, ctx.Err()
-				case <-timer.C:
-				}
-			}
+			// The fetch-area lease serializes source jobs. Do not hold the
+			// import-area lock while waiting on external APIs; each staged
+			// receipt and chunk already serializes its own database commits.
+			err = run(ctx, r)
 			return r.Rows, err
 		}}
 	}
@@ -143,13 +133,16 @@ func (s Schedule) Jobs() []sched.Job {
 				attempted++
 				last = key
 				err := worker.Process(ctx, key)
+				if errors.Is(err, ingest.ErrYield) {
+					return stop
+				}
 				if err == nil {
 					var changed int64
 					if err = pool.QueryRow(ctx, `SELECT rows_changed FROM marketlens_import.ingest_receipts WHERE submission_key=$1`, key).Scan(&changed); err != nil {
 						return err
 					}
 					processed += changed
-				} else if !errors.Is(err, ingest.ErrDeferred) && !errors.Is(err, ingest.ErrBusy) && worker.Logf != nil {
+				} else if !errors.Is(err, ingest.ErrDeferred) && !errors.Is(err, ingest.ErrBusy) && !errors.Is(err, ingest.ErrQuarantined) && worker.Logf != nil {
 					worker.Logf("retained submission %s: %v", key, err)
 				}
 				if errors.Is(err, ingest.ErrBackpressure) {

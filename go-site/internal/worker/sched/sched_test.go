@@ -167,9 +167,45 @@ func TestFailuresAndPanicsAreRecorded(t *testing.T) {
 	}
 	for name, want := range map[string]string{"bad": "boom", "worse": "panic: kaboom"} {
 		msg, next, owner := jobState(t, d, name)
-		if msg == nil || *msg != want || owner != nil || next < 500 {
+		if msg == nil || *msg != want || owner != nil || next < 25 || next > 31 {
 			t.Fatalf("%s: error %v owner %v next %.0f", name, msg, owner, next)
 		}
+	}
+}
+
+func TestJobFailuresBackOffAlertAndRecover(t *testing.T) {
+	d := testkit.New(t)
+	ctx := context.Background()
+	addJob(t, d, "retrying", "fetch", "1 day")
+	fail := true
+	s := &sched.Scheduler{Pool: rolePool(t, d, "wc_ingest"), Owner: "retry-test", Jobs: []sched.Job{{Name: "retrying", Run: func(context.Context, *pgxpool.Pool) (int64, error) {
+		if fail {
+			return 0, errors.New("temporary upstream failure")
+		}
+		return 1, nil
+	}}}}
+	for i := 0; i < 4; i++ {
+		d.Exec(t, `UPDATE wc.job SET next_run=now()-interval '1 second' WHERE name='retrying'`)
+		if ran, err := s.RunDue(ctx, "fetch"); err != nil || !ran {
+			t.Fatal(ran, err)
+		}
+		_, next, _ := jobState(t, d, "retrying")
+		want := float64(30 * (int64(1) << i))
+		if next < want-3 || next > want+1 {
+			t.Fatalf("retry %d delay %.1f, want %.1f", i, next, want)
+		}
+	}
+	var alerts int
+	if err := d.Pool.QueryRow(ctx, `SELECT count(*) FROM wc.job_alert WHERE job='retrying' AND failures=4`).Scan(&alerts); err != nil || alerts != 1 {
+		t.Fatal(alerts, err)
+	}
+	fail = false
+	d.Exec(t, `UPDATE wc.job SET next_run=now()-interval '1 second' WHERE name='retrying'`)
+	if _, err := s.RunDue(ctx, "fetch"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Pool.QueryRow(ctx, `SELECT count(*) FROM wc.job_alert WHERE job='retrying'`).Scan(&alerts); err != nil || alerts != 0 {
+		t.Fatal(alerts, err)
 	}
 }
 

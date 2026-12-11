@@ -85,14 +85,6 @@ func New(st *store.Store, c *cache.Cache, o Options) (*Server, error) {
 		return nil, err
 	}
 	s.routes(eds)
-	var sources []string
-	for _, e := range eds {
-		sources = append(sources, e.Key)
-	}
-	go s.saved.refresh(st, sources)
-	if passwordHash("ADMIN_PASSWORD_HASH") != "" {
-		go s.keepAdminModelWarm()
-	}
 	return s, nil
 }
 
