@@ -47,13 +47,13 @@ func (s *Store) ForeverPackedFile(ctx context.Context, page string) (*ForeverPac
 	out := &ForeverPackedFile{Values: map[string][]any{}}
 	err := s.readOnly(ctx, func(tx pgx.Tx) error {
 		var one int
-		if err := tx.QueryRow(ctx, `SELECT 1 FROM marketlens_import.forever_talent_gear_meta WHERE page=$1`, page).Scan(&one); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT 1 FROM wc.serve_talent_gear_meta WHERE source_game='forever' AND page=$1`, page).Scan(&one); err != nil {
 			if err == pgx.ErrNoRows {
 				return ErrNotFound
 			}
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT field, val, num FROM marketlens_import.forever_`+kind+`_page_values ORDER BY field, idx`)
+		rows, err := tx.Query(ctx, `SELECT field, val, num FROM wc.serve_`+kind+`_page_values WHERE source_game='forever' ORDER BY field, idx`)
 		if err != nil {
 			return err
 		}
@@ -74,7 +74,7 @@ func (s *Store) ForeverPackedFile(ctx context.Context, page string) (*ForeverPac
 			return err
 		}
 		if kind == "talent" {
-			rows, err := tx.Query(ctx, `SELECT name FROM marketlens_import.forever_talent_page_names ORDER BY idx`)
+			rows, err := tx.Query(ctx, `SELECT name FROM wc.serve_talent_page_names WHERE source_game='forever' ORDER BY idx`)
 			if err != nil {
 				return err
 			}
@@ -88,7 +88,7 @@ func (s *Store) ForeverPackedFile(ctx context.Context, page string) (*ForeverPac
 			if err := rows.Err(); err != nil {
 				return err
 			}
-			rows, err = tx.Query(ctx, `SELECT refs, level, hybrid, talents FROM marketlens_import.forever_talent_page_rows ORDER BY idx`)
+			rows, err = tx.Query(ctx, `SELECT refs, level, hybrid, talents FROM wc.serve_talent_page_rows WHERE source_game='forever' ORDER BY idx`)
 			if err != nil {
 				return err
 			}
@@ -101,7 +101,7 @@ func (s *Store) ForeverPackedFile(ctx context.Context, page string) (*ForeverPac
 			}
 			return rows.Err()
 		}
-		rows, err = tx.Query(ctx, `SELECT item_id, name, quality, icon FROM marketlens_import.forever_gear_page_items ORDER BY idx`)
+		rows, err = tx.Query(ctx, `SELECT item_id, name, quality, icon FROM wc.serve_gear_page_items WHERE source_game='forever' ORDER BY idx`)
 		if err != nil {
 			return err
 		}
@@ -115,7 +115,7 @@ func (s *Store) ForeverPackedFile(ctx context.Context, page string) (*ForeverPac
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		rows, err = tx.Query(ctx, `SELECT name FROM marketlens_import.forever_gear_page_runes ORDER BY idx`)
+		rows, err = tx.Query(ctx, `SELECT name FROM wc.serve_gear_page_runes WHERE source_game='forever' ORDER BY idx`)
 		if err != nil {
 			return err
 		}
@@ -129,7 +129,7 @@ func (s *Store) ForeverPackedFile(ctx context.Context, page string) (*ForeverPac
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		rows, err = tx.Query(ctx, `SELECT refs, level, slots, items, enchants, runes FROM marketlens_import.forever_gear_page_rows ORDER BY idx`)
+		rows, err = tx.Query(ctx, `SELECT refs, level, slots, items, enchants, runes FROM wc.serve_gear_page_rows WHERE source_game='forever' ORDER BY idx`)
 		if err != nil {
 			return err
 		}

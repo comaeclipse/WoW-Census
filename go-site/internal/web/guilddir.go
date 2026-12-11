@@ -276,6 +276,11 @@ func (s *Server) guildsIndexModel(ctx context.Context, ed *store.Edition) (*guil
 				}
 				groupLabels[key] = label
 				guilds[i].Realm = key
+			} else if region, ruleset, ok := strings.Cut(g.Realm, ":"); ok && ruleset != "" && !strings.Contains(ruleset, ":") {
+				if _, seen := groupLabels[g.Realm]; !seen {
+					groupOrder = append(groupOrder, g.Realm)
+				}
+				groupLabels[g.Realm] = strings.ToUpper(region) + " " + ruleset
 			}
 		}
 	}
@@ -437,9 +442,9 @@ func (s *Server) guildsFromCounts(ctx context.Context, source string) ([]dirGuil
 	return guilds, nil
 }
 
-// guildScope is one realm and faction of the guild list. Collections are
-// grouped by cgame until the Forever scope table exists. The header is the
-// edition totals row.
+// guildScope is one realm and faction of the guild list. WoW: Forever reads
+// wc.census_cnt_guild_scope, so each row's game is already "forever:region:ruleset:faction".
+// The header is the edition totals row.
 func (s *Server) guildScope(ctx context.Context, ed *store.Edition, realm, faction string) (*guildViewData, error) {
 	header, err := s.store.GuildCensusHeader(ctx, ed.Key)
 	if err != nil {
@@ -486,6 +491,15 @@ func (s *Server) guildScope(ctx context.Context, ed *store.Edition, realm, facti
 }
 
 func cgameMatches(cgame, realm, faction string) bool {
+	if r, f, ok := scopeParts(cgame); ok {
+		if realm != "all" && r != realm && cgame != realm {
+			return false
+		}
+		if faction != "all" && f != faction {
+			return false
+		}
+		return true
+	}
 	label := cgame
 	if strings.HasPrefix(label, "realm:") {
 		label = strings.TrimPrefix(label, "realm:")
@@ -500,7 +514,28 @@ func cgameMatches(cgame, realm, faction string) bool {
 	return true
 }
 
+// scopeParts parses a merged Forever scope ("forever:us:PvE:Horde") into the
+// realm group key ("us:PvE") and the faction. Other collection names are not scopes.
+func scopeParts(cgame string) (realm, faction string, ok bool) {
+	rest, found := strings.CutPrefix(cgame, "forever:")
+	if !found {
+		return "", "", false
+	}
+	region, rest, ok1 := strings.Cut(rest, ":")
+	ruleset, faction, ok2 := strings.Cut(rest, ":")
+	if !ok1 || !ok2 || region == "" || ruleset == "" || strings.Contains(faction, ":") {
+		return "", "", false
+	}
+	return region + ":" + ruleset, faction, true
+}
+
 func guildCountRow(row store.GuildCount) dirGuild {
+	if realm, faction, ok := scopeParts(row.CGame); ok {
+		if faction != "Alliance" && faction != "Horde" {
+			faction = ""
+		}
+		return dirGuild{Name: row.Guild, Members: row.Members, Realm: realm, Faction: faction, Game: row.CGame}
+	}
 	label := row.CGame
 	if i := strings.LastIndex(row.CGame, ":"); i >= 0 {
 		label = row.CGame[i+1:]

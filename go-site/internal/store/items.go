@@ -87,11 +87,19 @@ type WearerSplit struct {
 	N           int
 }
 
-// ItemWearersStored is item_wearers_stored(): census_item_wearers + census_item_wearer_splits.
+// ItemWearersStored reads the serving counters maintained from armory_profile emits.
+// Enchanted and slot share are percentages, which is how the item page prints them.
 func (s *Store) ItemWearersStored(ctx context.Context, source string, id int64) (*ItemWearers, error) {
 	var w ItemWearers
-	err := s.db.QueryRow(ctx, `SELECT name, quality, icon, players, inspected, enchanted, slot, slot_share, level_min, level_max, level_avg
-		FROM census_item_wearers WHERE source_game = $1 AND item_id = $2`, source, id).
+	err := s.db.QueryRow(ctx, `SELECT w.name, w.quality, w.icon, w.players, w.inspected,
+			CASE WHEN w.players > 0 THEN 100.0 * w.enchanted / w.players ELSE 0 END,
+			w.slot,
+			CASE WHEN s.n > 0 THEN 100.0 * w.players / s.n END,
+			w.level_min, w.level_max,
+			CASE WHEN w.players > 0 THEN w.level_sum::float8 / w.players END
+		FROM wc.serve_item_wear w
+		LEFT JOIN wc.serve_item_slot_n s ON s.edition = w.edition AND s.slot = w.slot
+		WHERE w.edition = $1 AND w.item_id = $2`, source, id).
 		Scan(&w.Name, &w.Quality, &w.Icon, &w.Players, &w.Inspected, &w.Enchanted, &w.Slot, &w.SlotShare, &w.LevelMin, &w.LevelMax, &w.LevelAvg)
 	if err == pgx.ErrNoRows || missingTable(err) {
 		return nil, nil
@@ -99,7 +107,8 @@ func (s *Store) ItemWearersStored(ctx context.Context, source string, id int64) 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT kind, label, color, n FROM census_item_wearer_splits WHERE source_game = $1 AND item_id = $2 ORDER BY kind, pos`, source, id)
+	rows, err := s.db.Query(ctx, `SELECT kind, label, color, n FROM wc.serve_item_split
+		WHERE edition = $1 AND item_id = $2 ORDER BY kind, n DESC, label`, source, id)
 	if err != nil {
 		return nil, err
 	}

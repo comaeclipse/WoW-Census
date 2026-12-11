@@ -2,18 +2,190 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// ForeverClassRollup is forever_class_profile_rollup.profiles, the stored class profile pages' data.
+// ForeverClassRollup is the class profile document the forever class pages used
+// to read from forever_class_profile_rollup. It is built from wc_serve.profile_*,
+// which serve_class_race keeps current.
 func (s *Store) ForeverClassRollup(ctx context.Context) ([]byte, error) {
-	var raw []byte
-	err := s.db.QueryRow(ctx, `SELECT profiles::text FROM marketlens_import.forever_class_profile_rollup WHERE singleton`).Scan(&raw)
-	if err == pgx.ErrNoRows {
+	type talent struct {
+		Name    string  `json:"name"`
+		Icon    string  `json:"icon"`
+		Max     int     `json:"max"`
+		N       int     `json:"n"`
+		Pct     int     `json:"pct"`
+		AvgRank float64 `json:"avgRank"`
+	}
+	type tree struct {
+		Tree    string   `json:"tree"`
+		N       int      `json:"n"`
+		MedLv   *int     `json:"medLv,omitempty"`
+		Talents []talent `json:"talents"`
+	}
+	type sources struct {
+		Inspect int `json:"inspect"`
+		Armory  int `json:"armory"`
+	}
+	type class struct {
+		N       int     `json:"n"`
+		Trees   []tree  `json:"trees"`
+		Hybrid  int     `json:"hybrid"`
+		Unknown int     `json:"unknown"`
+		Sources sources `json:"sources"`
+	}
+	out := map[string]*class{}
+	err := s.readOnly(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT class_file, tree, provenance, sum(n)::int
+			FROM wc_serve.profile_build
+			WHERE edition = 'forever' AND class_file <> ''
+			GROUP BY 1, 2, 3`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		type treeKey struct{ cf, tree string }
+		trees := map[treeKey]*tree{}
+		var order []treeKey
+		for rows.Next() {
+			var cf, tr, prov string
+			var n int
+			if err := rows.Scan(&cf, &tr, &prov, &n); err != nil {
+				return err
+			}
+			c := out[cf]
+			if c == nil {
+				c = &class{}
+				out[cf] = c
+			}
+			c.N += n
+			if prov == "armory" {
+				c.Sources.Armory += n
+			} else {
+				c.Sources.Inspect += n
+			}
+			switch tr {
+			case "", "unknown":
+				c.Unknown += n
+			case "hybrid":
+				c.Hybrid += n
+			default:
+				k := treeKey{cf, tr}
+				if trees[k] == nil {
+					trees[k] = &tree{Tree: tr, Talents: []talent{}}
+					order = append(order, k)
+				}
+				trees[k].N += n
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		med, err := medianLevel(ctx, tx, `SELECT class_file, tree, level, sum(n)::int
+			FROM wc_serve.profile_level
+			WHERE edition = 'forever' AND class_file <> '' AND tree <> ''
+			GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`)
+		if err != nil {
+			return err
+		}
+		for k, t := range trees {
+			if lv, ok := med[k.cf+"\t"+k.tree]; ok {
+				t.MedLv = &lv
+			}
+		}
+		trows, err := tx.Query(ctx, `SELECT class_file, tree, name, coalesce(max(icon), ''), max(max_rank),
+				sum(n)::int, coalesce(sum(rank_sum), 0)::float8
+			FROM wc_serve.profile_talent
+			WHERE edition = 'forever' AND NOT spec_only AND name <> ''
+			GROUP BY 1, 2, 3 ORDER BY 1, 2, sum(n) DESC, 3`)
+		if err != nil {
+			return err
+		}
+		defer trows.Close()
+		for trows.Next() {
+			var cf, tr, name, icon string
+			var maxR, n int
+			var rankSum float64
+			if err := trows.Scan(&cf, &tr, &name, &icon, &maxR, &n, &rankSum); err != nil {
+				return err
+			}
+			t := trees[treeKey{cf, tr}]
+			if t == nil {
+				continue
+			}
+			avg := 0.0
+			if n > 0 {
+				avg = rankSum / float64(n)
+			}
+			pct := 0
+			if t.N > 0 {
+				pct = n * 100 / t.N
+			}
+			t.Talents = append(t.Talents, talent{Name: name, Icon: icon, Max: maxR, N: n, Pct: pct, AvgRank: avg})
+		}
+		if err := trows.Err(); err != nil {
+			return err
+		}
+		for _, k := range order {
+			out[k.cf].Trees = append(out[k.cf].Trees, *trees[k])
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
 		return nil, ErrNotFound
 	}
-	return raw, err
+	return json.Marshal(out)
+}
+
+// medianLevel returns the level at which the cumulative count reaches half, keyed by "a\tb".
+func medianLevel(ctx context.Context, tx pgx.Tx, q string) (map[string]int, error) {
+	rows, err := tx.Query(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type bin struct {
+		level, n int
+	}
+	groups := map[string][]bin{}
+	var order []string
+	for rows.Next() {
+		var a, b string
+		var level, n int
+		if err := rows.Scan(&a, &b, &level, &n); err != nil {
+			return nil, err
+		}
+		k := a + "\t" + b
+		if _, ok := groups[k]; !ok {
+			order = append(order, k)
+		}
+		groups[k] = append(groups[k], bin{level, n})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := map[string]int{}
+	for _, k := range order {
+		total := 0
+		for _, b := range groups[k] {
+			total += b.n
+		}
+		run := 0
+		for _, b := range groups[k] {
+			run += b.n
+			if run*2 >= total {
+				out[k] = b.level
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 type RaceClassRow struct {
@@ -53,57 +225,129 @@ type ForeverRaceTables struct {
 func (s *Store) ForeverRaceProfileTables(ctx context.Context) (*ForeverRaceTables, error) {
 	out := &ForeverRaceTables{}
 	err := s.readOnly(ctx, func(tx pgx.Tx) error {
-		q := func(sql string, scan func(pgx.Rows) error) error {
-			rows, err := tx.Query(ctx, sql)
-			if err != nil {
+		rows, err := tx.Query(ctx, `SELECT race, class_file, sum(n)::int,
+				coalesce(sum(n) FILTER (WHERE provenance = 'inspect'), 0)::int,
+				coalesce(sum(n) FILTER (WHERE provenance = 'armory'), 0)::int
+			FROM wc_serve.profile_build
+			WHERE edition = 'forever' AND class_file <> ''
+			GROUP BY 1, 2 ORDER BY 1, sum(n) DESC, 2`)
+		if err != nil {
+			return err
+		}
+		classN := map[string]int{}
+		for rows.Next() {
+			var x RaceClassRow
+			if err := rows.Scan(&x.Race, &x.ClassFile, &x.N, &x.InspectN, &x.ArmoryN); err != nil {
+				rows.Close()
 				return err
 			}
-			defer rows.Close()
-			for rows.Next() {
-				if err := scan(rows); err != nil {
-					return err
-				}
-			}
-			return rows.Err()
-		}
-		if err := q(`SELECT race,class_file,n,median_level,coalesce(inspect_n,0),coalesce(armory_n,0) FROM marketlens_import.forever_race_profile_classes ORDER BY race,pos`, func(r pgx.Rows) error {
-			var x RaceClassRow
-			err := r.Scan(&x.Race, &x.ClassFile, &x.N, &x.MedianLevel, &x.InspectN, &x.ArmoryN)
 			out.Classes = append(out.Classes, x)
-			return err
-		}); err != nil {
+			classN[x.Race+"\t"+x.ClassFile] = x.N
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
 			return err
 		}
-		if err := q(`SELECT race,class_file,spec,n FROM marketlens_import.forever_race_profile_specs ORDER BY race,class_file,pos`, func(r pgx.Rows) error {
+		rows.Close()
+		med, err := medianLevel(ctx, tx, `SELECT race, class_file, level, sum(n)::int
+			FROM wc_serve.profile_level
+			WHERE edition = 'forever' AND class_file <> ''
+			GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`)
+		if err != nil {
+			return err
+		}
+		for i := range out.Classes {
+			if lv, ok := med[out.Classes[i].Race+"\t"+out.Classes[i].ClassFile]; ok {
+				out.Classes[i].MedianLevel = &lv
+			}
+		}
+		rows, err = tx.Query(ctx, `SELECT race, class_file, tree, sum(n)::int
+			FROM wc_serve.profile_build
+			WHERE edition = 'forever' AND class_file <> '' AND tree NOT IN ('', 'hybrid', 'unknown')
+			GROUP BY 1, 2, 3 ORDER BY 1, 2, sum(n) DESC, 3`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
 			var x RaceSpecRow
-			err := r.Scan(&x.Race, &x.ClassFile, &x.Spec, &x.N)
+			if err := rows.Scan(&x.Race, &x.ClassFile, &x.Spec, &x.N); err != nil {
+				rows.Close()
+				return err
+			}
 			out.Specs = append(out.Specs, x)
-			return err
-		}); err != nil {
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
 			return err
 		}
-		if err := q(`SELECT race,class_file,name,pct,avg_rank::float8,max_rank,coalesce(icon,''),tree FROM marketlens_import.forever_race_profile_talents ORDER BY race,class_file,pos`, func(r pgx.Rows) error {
+		rows.Close()
+		rows, err = tx.Query(ctx, `SELECT race, class_file, name, sum(n)::int,
+				CASE WHEN sum(n) > 0 THEN sum(rank_sum)::float8 / sum(n) ELSE 0 END,
+				max(max_rank), coalesce(max(icon), ''), tree
+			FROM wc_serve.profile_talent
+			WHERE edition = 'forever' AND NOT spec_only AND name <> ''
+			GROUP BY race, class_file, tree, name
+			ORDER BY race, class_file, sum(n) DESC, name`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
 			var x RaceTalentRow
-			err := r.Scan(&x.Race, &x.ClassFile, &x.Name, &x.Pct, &x.AvgRank, &x.Max, &x.Icon, &x.Tree)
+			var n int
+			if err := rows.Scan(&x.Race, &x.ClassFile, &x.Name, &n, &x.AvgRank, &x.Max, &x.Icon, &x.Tree); err != nil {
+				rows.Close()
+				return err
+			}
+			if total := classN[x.Race+"\t"+x.ClassFile]; total > 0 {
+				x.Pct = n * 100 / total
+			}
 			out.Talents = append(out.Talents, x)
-			return err
-		}); err != nil {
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
 			return err
 		}
-		if err := q(`SELECT race,class_file,tree,avg_points::float8 FROM marketlens_import.forever_race_profile_trees ORDER BY race,class_file,pos`, func(r pgx.Rows) error {
+		rows.Close()
+		rows, err = tx.Query(ctx, `SELECT p.race, p.class_file, p.tree,
+				CASE WHEN b.n > 0 THEN p.points::float8 / b.n ELSE 0 END
+			FROM wc_serve.profile_points p
+			JOIN (
+				SELECT race, class_file, tree, sum(n) AS n FROM wc_serve.profile_build
+				WHERE edition = 'forever' AND class_file <> '' GROUP BY 1, 2, 3
+			) b USING (race, class_file, tree)
+			WHERE p.edition = 'forever'
+			ORDER BY p.race, p.class_file, p.tree`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
 			var x RaceTreeRow
-			err := r.Scan(&x.Race, &x.ClassFile, &x.Tree, &x.Avg)
+			if err := rows.Scan(&x.Race, &x.ClassFile, &x.Tree, &x.Avg); err != nil {
+				rows.Close()
+				return err
+			}
 			out.Trees = append(out.Trees, x)
-			return err
-		}); err != nil {
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
 			return err
 		}
-		return q(`SELECT race,level,n FROM marketlens_import.forever_race_profile_levels ORDER BY race,level`, func(r pgx.Rows) error {
-			var x RaceLevelRow
-			err := r.Scan(&x.Race, &x.Level, &x.N)
-			out.Levels = append(out.Levels, x)
+		rows.Close()
+		rows, err = tx.Query(ctx, `SELECT race, level, sum(n)::int FROM wc_serve.profile_level
+			WHERE edition = 'forever' AND class_file = '' AND tree = ''
+			GROUP BY 1, 2 ORDER BY 1, 2`)
+		if err != nil {
 			return err
-		})
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var x RaceLevelRow
+			if err := rows.Scan(&x.Race, &x.Level, &x.N); err != nil {
+				return err
+			}
+			out.Levels = append(out.Levels, x)
+		}
+		return rows.Err()
 	})
 	return out, err
 }

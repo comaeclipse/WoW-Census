@@ -199,7 +199,11 @@ func (s *Store) armoryGear(ctx context.Context, sql string, args ...any) ([]Armo
 // ForeverGuildKnown reports whether the census has the guild with this id.
 func (s *Store) CensusGuildKnown(ctx context.Context, source, id string) (bool, error) {
 	var x int
-	err := s.db.QueryRow(ctx, `SELECT 1 FROM marketlens_import.census_guilds WHERE source_game=$1 AND id=$2 LIMIT 1`, source, id).Scan(&x)
+	err := s.db.QueryRow(ctx, `SELECT 1 FROM (
+		SELECT id FROM wc.serve_guild_id WHERE edition=$1 AND id=$2
+		UNION ALL
+		SELECT id FROM wc.serve_guild_alias WHERE edition=$1 AND legacy_id=$2
+	) g LIMIT 1`, source, id).Scan(&x)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

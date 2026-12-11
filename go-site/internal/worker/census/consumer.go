@@ -123,5 +123,15 @@ func applyIDs(ctx context.Context, tx pgx.Tx, edition string, ids []int64) error
 	if _, err := tx.Exec(ctx, `SELECT wc.census_apply_activity($1)`, edition); err != nil {
 		return fmt.Errorf("census: activity %s: %w", edition, err)
 	}
-	return nil
+	// Pages that read the counters this batch just wrote. Guild roster keys are
+	// invalidated by the trigger on wc.census_cnt_guild (migration 3004).
+	return feed.Invalidate(ctx, tx, "page", []string{
+		"skin:census3:" + edition,
+		"skin:realms2:" + edition,
+		"skin:combos:" + edition,
+		"skin:geography:" + edition,
+		"skin:guildsindex:" + edition,
+		"censusjson:" + edition,
+		"skin:home",
+	})
 }

@@ -36,6 +36,26 @@ func main() {
 	}
 	c := cache.New(cfg.RedisURL, cfg.CacheTTL, cfg.CacheStale, cfg.CacheBytes, cfg.DBLoads)
 	log.Printf("cache: %d MiB in memory, %d db loads, redis %s", cfg.CacheBytes>>20, cfg.DBLoads, c.Ping(ctx))
+	go func() {
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				keys, err := st.DrainInvalidations(ctx)
+				if err != nil {
+					if ctx.Err() != nil {
+						return
+					}
+					log.Printf("cache: invalidate: %v", err)
+					continue
+				}
+				c.Evict(ctx, keys...)
+			}
+		}
+	}()
 
 	web.SetItemIconDir(cfg.ItemIconDir)
 	srv, err := web.New(st, c, web.Options{PublicDir: cfg.PublicDir, IconDir: cfg.IconDir, IPRate: cfg.IPRate, IPBurst: cfg.IPBurst})

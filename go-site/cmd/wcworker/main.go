@@ -75,6 +75,10 @@ func run(ctx context.Context) error {
 		j.Pool = maintPool
 		jobs = append(jobs, j)
 	}
+	for _, j := range serve.Jobs() {
+		j.Pool = maintPool
+		jobs = append(jobs, j)
+	}
 	s := &sched.Scheduler{
 		Pool:      pool,
 		Areas:     strings.Split(envOr("WC_AREAS", "census,serving,maintenance"), ","),

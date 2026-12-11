@@ -14,9 +14,13 @@ import (
 type GuildMatch struct{ Game, Guild, ID string }
 
 // CensusGuildMatches resolves a guild id (current or pre-merge legacy id) to every census game it covers.
+// The id is wc.guild_hash_id(edition, scope, guild). A legacy id is wc.serve_guild_alias.
 func (s *Store) CensusGuildMatches(ctx context.Context, source, id string) ([]GuildMatch, error) {
-	rows, err := s.db.Query(ctx, `SELECT cgame, guild, id FROM marketlens_import.census_guilds WHERE source_game=$1 AND id =
-		(SELECT id FROM marketlens_import.census_guilds WHERE source_game=$1 AND (id=$2 OR legacy_id=$2) ORDER BY (id=$2) DESC LIMIT 1)`, source, id)
+	rows, err := s.db.Query(ctx, `SELECT g.cgame, g.guild, g.id
+		FROM wc.serve_guild_game g
+		WHERE g.edition = $1 AND g.id = COALESCE(
+			(SELECT id FROM wc.serve_guild_id WHERE edition = $1 AND id = $2),
+			(SELECT id FROM wc.serve_guild_alias WHERE edition = $1 AND legacy_id = $2 LIMIT 1))`, source, id)
 	return collect(rows, err, func(r pgx.Rows) (GuildMatch, error) {
 		var m GuildMatch
 		return m, r.Scan(&m.Game, &m.Guild, &m.ID)
@@ -451,13 +455,13 @@ type ActiveCount struct {
 // RosterActiveCounts is guild_roster_active_counts() (ok=false when not counted for the cutoff).
 func (s *Store) RosterActiveCounts(ctx context.Context, source string, cutoff int64) ([]ActiveCount, bool, error) {
 	var at time.Time
-	err := s.db.QueryRow(ctx, `SELECT cutoff FROM marketlens_import.guild_roster_active_meta WHERE source_game=$1`, source).Scan(&at)
+	err := s.db.QueryRow(ctx, `SELECT cutoff FROM wc.serve_guild_roster_meta WHERE edition=$1`, source).Scan(&at)
 	if err == pgx.ErrNoRows || (err != nil && missingTable(err)) || (err == nil && at.Unix() != cutoff) {
 		return nil, false, nil
 	} else if err != nil {
 		return nil, false, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT region, realm_key, name_key, faction, fetched_at, members FROM marketlens_import.guild_roster_active_counts WHERE source_game=$1`, source)
+	rows, err := s.db.Query(ctx, `SELECT region, realm_key, name_key, faction, fetched_at, members FROM wc.serve_guild_roster_active WHERE edition=$1`, source)
 	list, err := collect(rows, err, scanActiveCount)
 	return list, err == nil, err
 }
@@ -470,21 +474,24 @@ func scanActiveCount(r pgx.Rows) (ActiveCount, error) {
 // ProfileActiveCounts is guild_profile_active_counts() (ok=false when not counted for the cutoff).
 func (s *Store) ProfileActiveCounts(ctx context.Context, source string, cutoff int64) ([]ActiveCount, bool, error) {
 	var at time.Time
-	err := s.db.QueryRow(ctx, `SELECT cutoff FROM marketlens_import.guild_roster_active_meta WHERE source_game=$1`, source).Scan(&at)
+	err := s.db.QueryRow(ctx, `SELECT cutoff FROM wc.serve_guild_roster_meta WHERE edition=$1`, source).Scan(&at)
 	if err == pgx.ErrNoRows || (err != nil && missingTable(err)) || (err == nil && at.Unix() != cutoff) {
 		return nil, false, nil
 	} else if err != nil {
 		return nil, false, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT region, realm_key, name_key, faction, NULL::timestamptz, members FROM marketlens_import.guild_profile_active_counts WHERE source_game=$1`, source)
+	rows, err := s.db.Query(ctx, `SELECT region, realm_key, name_key, faction, NULL::timestamptz, members FROM wc.serve_guild_profile_active WHERE edition=$1`, source)
 	list, err := collect(rows, err, scanActiveCount)
 	return list, err == nil, err
 }
 
 // CensusGuildActive is members seen since 2026-09-23, keyed by cgame and guild.
 func (s *Store) CensusGuildActive(ctx context.Context, source string) (map[string]int, error) {
-	rows, err := s.db.Query(ctx, `SELECT cgame, guild, n FROM wc.census_cnt_guild_active
-		WHERE edition = $1 AND n > 0`, source)
+	q := `SELECT cgame, guild, n FROM wc.census_cnt_guild_active WHERE edition = $1 AND n > 0`
+	if source == "forever" {
+		q = `SELECT scope, guild, n_active FROM wc.census_cnt_guild_scope WHERE edition = $1 AND n_active > 0`
+	}
+	rows, err := s.db.Query(ctx, q, source)
 	list, err := collect(rows, err, func(r pgx.Rows) (GuildCount, error) {
 		var g GuildCount
 		return g, r.Scan(&g.CGame, &g.Guild, &g.Members)

@@ -10,50 +10,25 @@ import (
 func TestTalentAndGearPages(t *testing.T) {
 	d := testkit.New(t)
 	d.Exec(t, `
-CREATE SCHEMA IF NOT EXISTS marketlens_import;
-CREATE TABLE marketlens_import.talent_gear_meta (
-  source_game text NOT NULL, page text NOT NULL, last_t bigint NOT NULL, window_days integer NOT NULL,
-  truncated boolean NOT NULL, built_at timestamptz NOT NULL, fingerprint text NOT NULL,
-  PRIMARY KEY (source_game, page));
-CREATE TABLE marketlens_import.talent_gear_coverage (
-  source_game text NOT NULL, page text NOT NULL, pos integer NOT NULL, key text NOT NULL, n bigint NOT NULL,
-  PRIMARY KEY (source_game, page, pos));
-CREATE TABLE marketlens_import.talent_gear_sources (
-  source_game text NOT NULL, page text NOT NULL, pos integer NOT NULL, key text NOT NULL, n bigint NOT NULL,
-  PRIMARY KEY (source_game, page, pos));
-CREATE TABLE marketlens_import.talent_page_values (
-  source_game text NOT NULL, field text NOT NULL, idx integer NOT NULL, val text NOT NULL, num boolean NOT NULL,
-  PRIMARY KEY (source_game, field, idx));
-CREATE TABLE marketlens_import.talent_page_names (
-  source_game text NOT NULL, idx integer NOT NULL, name text, PRIMARY KEY (source_game, idx));
-CREATE TABLE marketlens_import.talent_page_rows (
-  source_game text NOT NULL, idx integer NOT NULL, refs integer[] NOT NULL, level integer NOT NULL,
-  hybrid boolean NOT NULL, talents integer[] NOT NULL, PRIMARY KEY (source_game, idx));
-CREATE TABLE marketlens_import.gear_page_values (
-  source_game text NOT NULL, field text NOT NULL, idx integer NOT NULL, val text NOT NULL, num boolean NOT NULL,
-  PRIMARY KEY (source_game, field, idx));
-CREATE TABLE marketlens_import.gear_page_items (
-  source_game text NOT NULL, idx integer NOT NULL, item_id bigint, name text, quality integer NOT NULL,
-  icon text NOT NULL, PRIMARY KEY (source_game, idx));
-CREATE TABLE marketlens_import.gear_page_rows (
-  source_game text NOT NULL, idx integer NOT NULL, refs integer[] NOT NULL, level integer NOT NULL,
-  slots integer[] NOT NULL, items integer[] NOT NULL, enchants integer[] NOT NULL, runes integer[] NOT NULL,
-  PRIMARY KEY (source_game, idx));
-INSERT INTO marketlens_import.talent_gear_meta VALUES
-  ('classic', 'talents', 1700000000, 14, false, now(), 't'),
-  ('classic', 'gear', 1700000001, 14, false, now(), 'g');
-INSERT INTO marketlens_import.talent_gear_coverage VALUES
+INSERT INTO wc.serve_talent_gear_meta (source_game, page, last_t) VALUES
+  ('classic', 'talents', 1700000000),
+  ('classic', 'gear', 1700000001);
+INSERT INTO wc.serve_talent_gear_coverage (source_game, page, pos, key, n) VALUES
   ('classic', 'talents', 0, 'inspectUsed', 4),
   ('classic', 'talents', 1, 'armoryUsed', 6);
-INSERT INTO marketlens_import.talent_gear_sources VALUES ('classic', 'gear', 0, 'inspect', 3), ('classic', 'gear', 1, 'armory', 1);
-INSERT INTO marketlens_import.talent_page_values VALUES
-  ('classic', 'classFile', 0, 'WARRIOR', false),
-  ('classic', 'faction', 0, 'Alliance', false),
-  ('classic', 'classification', 0, 'Arms', false);
-INSERT INTO marketlens_import.talent_page_names VALUES ('classic', 0, 'Mortal Strike');
-INSERT INTO marketlens_import.talent_page_rows VALUES ('classic', 0, '{0,-1,-1,0,0,-1}', 60, false, '{0}');
-INSERT INTO marketlens_import.gear_page_items VALUES ('classic', 0, 19019, 'Thunderfury', 5, 'inv_sword_39');
-INSERT INTO marketlens_import.gear_page_rows VALUES ('classic', 0, '{0,-1,-1,0}', 60, '{16}', '{0}', '{1}', '{-1}');
+INSERT INTO wc.serve_talent_gear_sources (source_game, page, pos, key, n) VALUES
+  ('classic', 'gear', 0, 'inspect', 3), ('classic', 'gear', 1, 'armory', 1);
+INSERT INTO wc.serve_talent_page_values (source_game, field, idx, val) VALUES
+  ('classic', 'classFile', 0, 'WARRIOR'),
+  ('classic', 'faction', 0, 'Alliance'),
+  ('classic', 'classification', 0, 'Arms');
+INSERT INTO wc.serve_talent_page_names (source_game, idx, name) VALUES ('classic', 0, 'Mortal Strike');
+INSERT INTO wc.serve_talent_page_rows (source_game, idx, refs, hybrid, talents) VALUES
+  ('classic', 0, '{0,-1,-1,0,0,-1}', false, '{0}');
+INSERT INTO wc.serve_gear_page_items (source_game, idx, item_id, name, quality, icon) VALUES
+  ('classic', 0, 19019, 'Thunderfury', 5, 'inv_sword_39');
+INSERT INTO wc.serve_gear_page_rows (source_game, idx, refs, slots, items, enchants) VALUES
+  ('classic', 0, '{0,-1,-1,0}', '{16}', '{0}', '{1}');
 `)
 	s := &Store{db: d.Pool, site: d.Pool}
 	ctx := context.Background()

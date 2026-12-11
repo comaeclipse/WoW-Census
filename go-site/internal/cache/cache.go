@@ -318,6 +318,35 @@ func (c *Cache) refresh(key string, run func() ([]byte, error)) {
 	}()
 }
 
+// Evict drops keys from the local LRU and from Redis. Missing keys are ignored.
+// The stored Redis key is the wc:v2: prefix plus the page key.
+func (c *Cache) Evict(ctx context.Context, keys ...string) {
+	if len(keys) == 0 {
+		return
+	}
+	c.mu.Lock()
+	for _, key := range keys {
+		e, ok := c.index[key]
+		if !ok {
+			continue
+		}
+		c.order.Remove(e.el)
+		delete(c.index, key)
+		c.used -= e.size
+	}
+	c.mu.Unlock()
+	if c.rdb == nil {
+		return
+	}
+	redisKeys := make([]string, len(keys))
+	for i, key := range keys {
+		redisKeys[i] = prefix + key
+	}
+	if err := c.rdb.Del(ctx, redisKeys...).Err(); err != nil {
+		log.Printf("cache: evict: %v", err)
+	}
+}
+
 // Flush drops every cached page model.
 func (c *Cache) Flush(ctx context.Context) (int, error) {
 	c.mu.Lock()
