@@ -530,6 +530,47 @@ echo "job {job} running (pid $(cat "$d/pid"))"
 
         return await call("download_file", {"remote": remote_path, "local": local_path, "server": server}, fn)
 
+    @mcp.tool(annotations=rw, structured_output=False)
+    async def copy_between_servers(src_server: str, src_path: str, dst_path: str, mode: str = "0600") -> str:
+        """Copy one file from one server to the other (live -> go or go -> live) over the two held
+        connections, streamed through this PC's memory. The content is never returned (only size and
+        sha256), so certificates and keys can move without being shown. The destination's parent dir
+        must exist; the file is written root-owned with `mode`, via a temp file and rename."""
+        import hashlib
+
+        def fn():
+            if src_server not in REMOTES:
+                return 2, 'src_server must be "live" or "go"'
+            dst_server = "go" if src_server == "live" else "live"
+            if not re.fullmatch(r"0?[0-7]{3}", mode):
+                return 2, "mode must be octal like 0600"
+            src = posixpath.normpath(src_path)
+            dst = posixpath.normpath(dst_path)
+            if not (src.startswith("/") and dst.startswith("/")):
+                return 2, "paths must be absolute"
+            a, b = remote(src_server), remote(dst_server)
+            with a.channels, b.channels:
+                sa, sb = a.sftp(), b.sftp()
+                try:
+                    with sa.open(src, "rb") as f:
+                        data = f.read()
+                    tmp = dst + ".copying"
+                    with sb.open(tmp, "wb") as f:
+                        f.write(data)
+                    sb.chmod(tmp, int(mode, 8))
+                    sb.posix_rename(tmp, dst)
+                finally:
+                    sa.close()
+                    sb.close()
+            digest = hashlib.sha256(data).hexdigest()
+            del data
+            code, out = b.run(f"sha256sum {shlex.quote(dst)} | cut -c1-64", 30)
+            ok = out.strip() == digest
+            return (0 if ok else 1), (f"{src_server}:{src} -> {dst_server}:{dst} mode {mode}, sha256 {digest[:16]}..., "
+                                      f"{'verified' if ok else 'MISMATCH on destination'}")
+
+        return await call("copy_between_servers", {"src_server": src_server, "src": src_path, "dst": dst_path}, fn)
+
     @mcp.tool(annotations=ro, structured_output=False)
     async def ssh_connection(reconnect: bool = False, server: str = "") -> str:
         """State of the SSH connections (one to live, one to the Go server). reconnect=true forces a single
