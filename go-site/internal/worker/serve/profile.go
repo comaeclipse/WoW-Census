@@ -2,7 +2,6 @@ package serve
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -151,10 +150,14 @@ func (p *Profiles) Apply(ctx context.Context, tx pgx.Tx, items []feed.Item) erro
 
 func lockSeen(ctx context.Context, tx pgx.Tx, edition, key string) (seenRow, error) {
 	var row seenRow
-	var talents, points []byte
-	err := tx.QueryRow(ctx, `SELECT class_file, race, tree, provenance, level, talents, points
+	var node, name, icon, branch, ptree []string
+	var rank, maxr, pspent []int32
+	err := tx.QueryRow(ctx, `SELECT class_file, race, tree, provenance, level,
+			talent_node, talent_name, talent_icon, talent_branch, talent_rank, talent_max,
+			point_tree, point_spent
 		FROM wc_serve.profile_seen WHERE edition = $1 AND key = $2 FOR UPDATE`, edition, key).
-		Scan(&row.c.ClassFile, &row.c.Race, &row.c.Classification, &row.c.Provenance, &row.c.Level, &talents, &points)
+		Scan(&row.c.ClassFile, &row.c.Race, &row.c.Classification, &row.c.Provenance, &row.c.Level,
+			&node, &name, &icon, &branch, &rank, &maxr, &ptree, &pspent)
 	if err == pgx.ErrNoRows {
 		return seenRow{}, nil
 	}
@@ -162,13 +165,14 @@ func lockSeen(ctx context.Context, tx pgx.Tx, edition, key string) (seenRow, err
 		return seenRow{}, err
 	}
 	row.exists = true
-	if err := json.Unmarshal(talents, &row.c.Talents); err != nil {
-		return seenRow{}, err
+	if len(node) != len(name) || len(node) != len(icon) || len(node) != len(branch) || len(node) != len(rank) || len(node) != len(maxr) || len(ptree) != len(pspent) {
+		return seenRow{}, fmt.Errorf("serve profile: stored talents for %s/%s have uneven columns", edition, key)
 	}
-	if len(points) > 0 {
-		if err := json.Unmarshal(points, &row.c.Points); err != nil {
-			return seenRow{}, err
-		}
+	for i := range node {
+		row.c.Talents = append(row.c.Talents, Talent{Node: node[i], Name: name[i], Icon: icon[i], Branch: branch[i], Rank: int(rank[i]), Max: int(maxr[i])})
+	}
+	for i := range ptree {
+		row.c.Points = append(row.c.Points, Points{Tree: ptree[i], Points: int(pspent[i])})
 	}
 	return row, nil
 }
@@ -180,9 +184,21 @@ func sameContribution(old seenRow, cur *Contribution) bool {
 	if !old.exists || cur == nil {
 		return false
 	}
-	a, _ := json.Marshal(old.c)
-	b, _ := json.Marshal(*cur)
-	return string(a) == string(b)
+	return sameSlice(old.c.Talents, cur.Talents) && sameSlice(old.c.Points, cur.Points) &&
+		old.c.ClassFile == cur.ClassFile && old.c.Race == cur.Race && old.c.Classification == cur.Classification &&
+		old.c.Provenance == cur.Provenance && old.c.Level == cur.Level
+}
+
+func sameSlice[T comparable](a, b []T) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func applyOne(ctx context.Context, tx pgx.Tx, edition, key string, old seenRow, cur *Contribution) error {
@@ -198,23 +214,46 @@ func applyOne(ctx context.Context, tx pgx.Tx, edition, key string, old seenRow, 
 	if err := addContribution(ctx, tx, edition, cur, 1); err != nil {
 		return err
 	}
-	talents, err := json.Marshal(cur.Talents)
-	if err != nil {
-		return err
-	}
-	points, err := json.Marshal(cur.Points)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO wc_serve.profile_seen
-		(edition, key, class_file, race, tree, bucket, provenance, level, talents, points)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+	node, name, icon, branch, rank, maxr := talentCols(cur.Talents)
+	ptree, pspent := pointCols(cur.Points)
+	_, err := tx.Exec(ctx, `INSERT INTO wc_serve.profile_seen
+		(edition, key, class_file, race, tree, bucket, provenance, level,
+		 talent_node, talent_name, talent_icon, talent_branch, talent_rank, talent_max,
+		 point_tree, point_spent)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		ON CONFLICT (edition, key) DO UPDATE SET
 			class_file = excluded.class_file, race = excluded.race, tree = excluded.tree,
 			bucket = excluded.bucket, provenance = excluded.provenance, level = excluded.level,
-			talents = excluded.talents, points = excluded.points`,
-		edition, key, cur.ClassFile, cur.Race, cur.Classification, cur.buildTree(), cur.Provenance, cur.Level, string(talents), string(points))
+			talent_node = excluded.talent_node, talent_name = excluded.talent_name,
+			talent_icon = excluded.talent_icon, talent_branch = excluded.talent_branch,
+			talent_rank = excluded.talent_rank, talent_max = excluded.talent_max,
+			point_tree = excluded.point_tree, point_spent = excluded.point_spent`,
+		edition, key, cur.ClassFile, cur.Race, cur.Classification, cur.buildTree(), cur.Provenance, cur.Level,
+		node, name, icon, branch, rank, maxr, ptree, pspent)
 	return err
+}
+
+func talentCols(ts []Talent) (node, name, icon, branch []string, rank, maxr []int32) {
+	node, name, icon, branch = []string{}, []string{}, []string{}, []string{}
+	rank, maxr = []int32{}, []int32{}
+	for _, t := range ts {
+		node = append(node, t.Node)
+		name = append(name, t.Name)
+		icon = append(icon, t.Icon)
+		branch = append(branch, t.Branch)
+		rank = append(rank, int32(t.Rank))
+		maxr = append(maxr, int32(t.Max))
+	}
+	return node, name, icon, branch, rank, maxr
+}
+
+func pointCols(ps []Points) (tree []string, spent []int32) {
+	tree, spent = []string{}, []int32{}
+	for _, p := range ps {
+		tree = append(tree, p.Tree)
+		spent = append(spent, int32(p.Points))
+	}
+	return tree, spent
 }
 
 func addContribution(ctx context.Context, tx pgx.Tx, edition string, c *Contribution, sign int) error {

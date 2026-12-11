@@ -32,35 +32,17 @@ type CensusRollups struct {
 func (s *Store) CensusRollups(ctx context.Context, source string) (CensusRollups, error) {
 	var out CensusRollups
 	var err error
-	rows, qerr := s.db.Query(ctx, `SELECT cgame, race, cf, n FROM marketlens_import.census_combos WHERE source_game = $1
-		ORDER BY cgame COLLATE "C", race COLLATE "C" NULLS FIRST, cf COLLATE "C" NULLS FIRST`, source)
-	if out.Combos, err = collect(rows, qerr, func(r pgx.Rows) (ComboRow, error) {
-		var x ComboRow
-		var race, cf *string
-		err := r.Scan(&x.CGame, &race, &cf, &x.N)
-		if race != nil {
-			x.Race = *race
-		}
-		if cf != nil {
-			x.ClassFile = *cf
-		}
-		return x, err
-	}); err != nil {
+	if out.Combos, err = s.CensusCombos(ctx, source); err != nil {
 		return out, err
 	}
-	rows, qerr = s.db.Query(ctx, `SELECT cgame, race, coalesce(all_count,0), coalesce(week_count,0), coalesce(day_count,0)
-		FROM marketlens_import.census_race_windows WHERE source_game = $1 ORDER BY cgame COLLATE "C", race COLLATE "C"`, source)
-	if out.RaceWindows, err = collect(rows, qerr, func(r pgx.Rows) (RaceWindowRow, error) {
-		var x RaceWindowRow
-		return x, r.Scan(&x.CGame, &x.Race, &x.All, &x.Week, &x.Day)
-	}); err != nil {
+	if out.RaceWindows, err = s.RaceWindows(ctx, source); err != nil {
 		return out, err
 	}
 	aliases, err := s.CollectionAliases(ctx)
 	if err != nil && !missingTable(err) {
 		return out, err
 	}
-	rows, qerr = s.db.Query(ctx, `SELECT p.game, count(*)::bigint, coalesce(sum(p.observed),0)::bigint, coalesce(max(p.t),0)::bigint
+	rows, qerr := s.db.Query(ctx, `SELECT p.game, count(*)::bigint, coalesce(sum(p.observed),0)::bigint, coalesce(max(p.t),0)::bigint
 		FROM marketlens_import.pop_samples p JOIN marketlens_import.datasets d ON d.game = p.game
 		WHERE d.source_game = $1 GROUP BY p.game`, source)
 	raw, err := collect(rows, qerr, func(r pgx.Rows) (ScanRow, error) {
@@ -89,7 +71,7 @@ func (s *Store) CensusRollups(ctx context.Context, source string) (CensusRollups
 		out.Scans = append(out.Scans, *m)
 	}
 	sort.Slice(out.Scans, func(i, j int) bool { return out.Scans[i].Game < out.Scans[j].Game })
-	rows, qerr = s.db.Query(ctx, `SELECT cgame FROM marketlens_import.census_guild_counts WHERE source_game = $1 GROUP BY cgame ORDER BY cgame COLLATE "C"`, source)
+	rows, qerr = s.db.Query(ctx, `SELECT cgame FROM wc.census_cnt_guild WHERE edition = $1 AND n <> 0 GROUP BY cgame ORDER BY cgame COLLATE "C"`, source)
 	if out.GuildGames, err = collect(rows, qerr, func(r pgx.Rows) (string, error) {
 		var g string
 		return g, r.Scan(&g)
@@ -198,23 +180,11 @@ type RealmRow struct {
 	N, Week, Day                 int64
 }
 
-func (s *Store) RealmRows(ctx context.Context, source string) ([]RealmRow, error) {
-	rows, err := s.db.Query(ctx, `SELECT game, coalesce(realm,''), collection_region, coalesce(race,''), coalesce(cf,''), coalesce(n,0)::bigint,
-		coalesce(week_count,0)::bigint, coalesce(day_count,0)::bigint FROM marketlens_import.census_realm_rows WHERE source_game = $1
-		ORDER BY game COLLATE "C", realm COLLATE "C", collection_region COLLATE "C" NULLS FIRST, race COLLATE "C" NULLS FIRST, cf COLLATE "C" NULLS FIRST`, source)
-	return collect(rows, err, func(r pgx.Rows) (RealmRow, error) {
-		var x RealmRow
-		return x, r.Scan(&x.Game, &x.Realm, &x.Region, &x.Race, &x.ClassFile, &x.N, &x.Week, &x.Day)
-	})
-}
-
-// SeenRows is one census_seen_rows row: seen_activity_rows()'s two results, as the census build stored them.
-func (s *Store) SeenRows(ctx context.Context, source string) (firsts, spans string, err error) {
-	err = s.db.QueryRow(ctx, `SELECT firsts::text, spans::text FROM marketlens_import.census_seen_rows WHERE source_game = $1`, source).Scan(&firsts, &spans)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", nil
-	}
-	return firsts, spans, err
+// SeenRows used to be the precomputed first-seen cohorts. Those are not a
+// wc.census_cnt_* counter, so the page stays empty instead of reading the
+// retired census_seen_rows table.
+func (s *Store) SeenRows(context.Context, string) (firsts, spans string, err error) {
+	return "", "", nil
 }
 
 // RetailSpecs is retail_database_specs(): armory_spec_meta and armory_spec_counts.

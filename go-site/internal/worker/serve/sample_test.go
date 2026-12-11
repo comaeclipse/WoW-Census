@@ -35,13 +35,13 @@ func setup(t *testing.T, limit int) (*testkit.DB, *serve.Membership, *feed.Consu
 	return d, m, c
 }
 
-func sampleSource(ctx context.Context, tx pgx.Tx, edition, key string) (*time.Time, error) {
+func sampleSource(ctx context.Context, tx pgx.Tx, edition, key string) (serve.Login, error) {
 	var seen *time.Time
 	err := tx.QueryRow(ctx, `SELECT seen_at FROM armory_src WHERE edition = $1 AND key = $2`, edition, key).Scan(&seen)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		return serve.Login{Gone: true}, nil
 	}
-	return seen, err
+	return serve.Login{At: seen}, err
 }
 
 func ts(sec int) time.Time {
@@ -216,6 +216,41 @@ func TestSampleCutoffTies(t *testing.T) {
 	process(t, c, m)
 	if got, want := members(t, d, ed), []string{"s", "t"}; !equalKeys(got, want) {
 		t.Fatalf("after cutoff rose %v, want %v", got, want)
+	}
+}
+
+func TestSampleNullLogin(t *testing.T) {
+	d, m, c := setup(t, 3)
+	ed := "classic"
+	seen := ts(10)
+	write(t, d, ed, "dated", &seen)
+	writeNull(t, d, ed, "blank")
+	process(t, c, m)
+	if got, want := members(t, d, ed), []string{"blank", "dated"}; !equalKeys(got, want) {
+		t.Fatalf("under the limit %v, want %v", got, want)
+	}
+	for _, key := range []string{"n2", "n3"} {
+		seen = ts(20)
+		write(t, d, ed, key, &seen)
+	}
+	process(t, c, m)
+	if got, want := members(t, d, ed), []string{"dated", "n2", "n3"}; !equalKeys(got, want) {
+		t.Fatalf("at the limit a null login is out: %v, want %v", got, want)
+	}
+}
+
+func writeNull(t *testing.T, d *testkit.DB, edition, key string) {
+	t.Helper()
+	ctx := context.Background()
+	err := pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO armory_src (edition, key, seen_at) VALUES ($1, $2, NULL)
+			ON CONFLICT (edition, key) DO UPDATE SET seen_at = NULL`, edition, key); err != nil {
+			return err
+		}
+		return feed.Emit(ctx, tx, serve.ArmoryKind, edition, []string{key})
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

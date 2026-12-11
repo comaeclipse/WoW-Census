@@ -114,23 +114,6 @@ type ComboRow struct {
 	N                      int64
 }
 
-func (s *Store) CensusCombos(ctx context.Context, source string) ([]ComboRow, error) {
-	rows, err := s.db.Query(ctx, `SELECT cgame, coalesce(race,''), coalesce(cf,''), n FROM marketlens_import.census_combos WHERE source_game = $1`, source)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []ComboRow
-	for rows.Next() {
-		var r ComboRow
-		if err := rows.Scan(&r.CGame, &r.Race, &r.ClassFile, &r.N); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
 // RecentInspectCount is Data.php recent_inspect_count(): players inspected in the 14 days before the newest inspect.
 func (s *Store) RecentInspectCount(ctx context.Context, source string) (int64, error) {
 	var n int64
@@ -144,24 +127,6 @@ type ZoneRow struct {
 	CGame, Zone        string
 	Characters         int64
 	AvgLevel, MaxLevel float64
-}
-
-func (s *Store) CensusZones(ctx context.Context, source string) ([]ZoneRow, error) {
-	rows, err := s.db.Query(ctx, `SELECT cgame, zone, coalesce(characters,0), coalesce(avg_level,0)::float8, coalesce(max_level,0)::float8
-		FROM marketlens_import.census_zones WHERE source_game = $1 ORDER BY cgame COLLATE "C", zone COLLATE "C"`, source)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []ZoneRow
-	for rows.Next() {
-		var r ZoneRow
-		if err := rows.Scan(&r.CGame, &r.Zone, &r.Characters, &r.AvgLevel, &r.MaxLevel); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
 }
 
 // CensusLastT is load_census()'s lastT: the newest population sample of the edition, in seconds.
