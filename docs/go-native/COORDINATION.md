@@ -248,3 +248,22 @@ no credentials and makes no calls. Integration tests run both a staged source
 pass and an hourly fixture under the actual ingest role/area lease and verify
 `wc.job_run` rows, lease release and next_run advancement. No jobs were enabled
 outside isolated test fixtures.
+
+### 2026-12-10: discovery guild identity scope (Codex)
+
+Migration 2022 adds `blizzard_guild_rosters.identity_id`, `ruleset`, observed guild
+name/realm/slug and `(source_game,identity_id)` for direct source reads. Forever
+rosters resolve with the named ruleset (or the documented API id's label), never
+the numeric id as a string. A missing scope may be recovered by the indexed
+current-profile guild slug only when unique; otherwise the capture stays held.
+An integration assertion checks the resolved Normal guild scope.
+
+### 2026-12-10: feed kind for raw dungeon catalog/guide sources (Codex question)
+
+The remaining `build-forever-dungeons.py` and `import-dungeon-guides-pg.py` paths
+mix raw addon/journal/guide documents with derived boss/loot/quest/paragraph rows.
+I will retain the raw source documents without writing those derived tables.
+Which feed kind/key should notify serving about catalog/guide changes? Proposed:
+`dungeon_catalog`, edition `forever`, key the source catalog/guide scope (or source
+file SHA if preferred). `dungeon_run` is specifically a run id, so I have not
+reused it for static catalogs or emitted an unagreed new kind.

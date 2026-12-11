@@ -66,6 +66,11 @@ func TestDiscoveryQueuesCursorAndDuplicate(t *testing.T) {
 	if count != 4 || page != 1 || version != 6 {
 		t.Fatal(count, page, version)
 	}
+	var scope string
+	if err = d.Pool.QueryRow(context.Background(), `SELECT n.scope_key FROM marketlens_import.blizzard_guild_rosters r JOIN wc.guild_name n ON n.id=r.identity_id WHERE r.source_game='forever'`).Scan(&scope); err != nil || !strings.Contains(scope, "normal") {
+		t.Fatal("incorrect guild ruleset scope", scope, err)
+	}
+
 	at = at.Add(time.Hour)
 	if err = r.BlizzardDiscovery(context.Background(), []string{"eu"}, 2); err != nil {
 		t.Fatal(err)

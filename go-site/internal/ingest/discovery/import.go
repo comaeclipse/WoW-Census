@@ -52,6 +52,9 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 	if c.Source != in.Edition || c.At.IsZero() || (c.Provider != "blizzard" && c.Provider != "raiderio") || len(c.Rows) > 30000 {
 		return nil, fmt.Errorf("invalid discovery capture")
 	}
+	if g := c.Guild; g != nil && g.Status == 200 && c.Source == "forever" && g.Ruleset == "" {
+		return nil, fmt.Errorf("Forever guild ruleset is required")
+	}
 	if c.Provider == "raiderio" && (c.Source != "retail" || c.Season == "") {
 		return nil, fmt.Errorf("invalid Raider.IO scope")
 	}
@@ -161,7 +164,7 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 				if err = tx.QueryRow(ctx, `SELECT wc.realm_key($1)`, g.Realm).Scan(&realmKey); err != nil {
 					return 0, err
 				}
-				n, err := source.Upsert(ctx, tx, "blizzard_guild_rosters", []string{"source_game", "region", "realm_key", "name_key", "faction"}, map[string]any{"source_game": c.Source, "region": g.Region, "realm_key": realmKey, "name_key": strings.ToLower(g.Name), "faction": g.Faction, "members": string(g.Members)}, "")
+				n, err := source.Upsert(ctx, tx, "blizzard_guild_rosters", []string{"source_game", "region", "realm_key", "name_key", "faction"}, map[string]any{"source_game": c.Source, "region": g.Region, "realm_key": realmKey, "name_key": strings.ToLower(g.Name), "faction": g.Faction, "members": string(g.Members), "identity_id": gid, "ruleset": g.Ruleset, "guild_name": g.Name, "realm_name": g.Realm, "guild_slug": g.Slug}, "")
 				if err != nil {
 					return 0, err
 				}

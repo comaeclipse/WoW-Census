@@ -180,6 +180,7 @@ def discovery(args):
     for source,ns,ch in [('mop-classic','profile-classic',{'id':900043,'name':'Parityguildie','realm':{'slug':'test-realm'}}),('forever','profile-forever',{'id':900044,'name':'Parityother','surname':'Hero','name_search':'Parityother Hero'})]:
         realm='test-realm' if source=='mop-classic' else ''
         guild={'id':900001,'name':'Parity Guild','faction':{'name':'Alliance'}}
+        if source=='forever':guild['ruleset']={'id':1,'name':'Normal'}
         if realm:guild['realm']={'slug':realm}
         body={'guild':guild,'members':[{'character':ch}]}
         add('guild/'+(realm+'/' if realm else '')+'parity-guild/roster',ns,body)
@@ -199,6 +200,7 @@ def discovery(args):
         q.execute("INSERT INTO marketlens_import.raiderio_discovery_cursor VALUES('eu',%s,1) ON CONFLICT(region) DO UPDATE SET season=excluded.season,next_page=1",(season,))
     f=args.inputs/'discovery-responses.json';f.write_text(json.dumps(responses,ensure_ascii=False),encoding='utf-8')
     env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
+    with connect(args.native) as c,c.cursor() as q:q.execute("UPDATE marketlens_import.ingest_discovery_guild_queue SET due_at='infinity' WHERE slug<>'parity-guild'")
     for command,extra in [('blizzard-discovery',['-limit','2']),('raiderio-discovery',['-pages','1'])]:run([args.binary,command,'-region','eu','-spool',args.inputs/'native-discovery-spool','-responses',f,'-at',AT,*extra],env)
     report=compare(args.native,args.reference,['blizzard_character_discoveries','raiderio_character_discoveries','raiderio_discovery_cursor','blizzard_guild_rosters'],exclude=('discovered_at','fetched_at'))
     (args.inputs/'discovery-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))

@@ -162,9 +162,37 @@ func (r *Runner) BlizzardDiscovery(ctx context.Context, regions []string, limit 
 					guild := source.Map(body["guild"])
 					g.Name = source.Text(guild["name"])
 					g.Faction = source.Text(source.Map(guild["faction"])["name"])
-					g.Ruleset = source.Text(source.Map(guild["ruleset"])["id"])
-					if n := source.Int(source.Map(guild["ruleset"])["id"]); n > 0 {
-						g.Ruleset = strconv.FormatInt(n, 10)
+					g.Ruleset = source.Text(source.Map(guild["ruleset"])["name"])
+					if sourceGame == "forever" {
+						if g.Ruleset == "" {
+							g.Ruleset = map[int64]string{1: "Normal", 2: "PvP", 3: "Roleplay", 4: "Roleplay PvP", 5: "Hardcore"}[source.Int(source.Map(guild["ruleset"])["id"])]
+						}
+						if g.Ruleset == "" {
+							rows, err := r.Worker.Pool.Query(ctx, `SELECT DISTINCT ruleset_name FROM marketlens_import.forever_armory_profiles WHERE region=$1 AND guild_slug=$2 AND guild_slug<>'' AND ruleset_name IS NOT NULL ORDER BY ruleset_name LIMIT 2`, region, k.slug)
+							if err != nil {
+								return err
+							}
+							var scopes []string
+							for rows.Next() {
+								var name string
+								if err = rows.Scan(&name); err != nil {
+									rows.Close()
+									return err
+								}
+								scopes = append(scopes, name)
+							}
+							err = rows.Err()
+							rows.Close()
+							if err != nil {
+								return err
+							}
+							if len(scopes) == 1 {
+								g.Ruleset = scopes[0]
+							}
+						}
+						if g.Ruleset == "" {
+							return fmt.Errorf("guild roster lacks unambiguous ruleset provenance")
+						}
 					}
 					if sourceGame != "forever" {
 						g.Realm = source.Text(source.Map(guild["realm"])["slug"])
