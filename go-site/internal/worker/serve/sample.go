@@ -33,10 +33,17 @@ const (
 	SampleScope = "sample"
 )
 
-// Source returns one character's current sample timestamp. A nil time means
-// the character has no timestamp (missing, deleted, or null login) and is
-// not a member. The lookup is one indexed read inside the apply transaction.
-type Source func(ctx context.Context, tx pgx.Tx, edition, key string) (*time.Time, error)
+// Login is one profile's last_login_at. Gone means the profile row is absent.
+// At is nil when the profile exists and the login is null. A null login is a
+// member only while the edition has fewer than N profiles.
+type Login struct {
+	Gone bool
+	At   *time.Time
+}
+
+// Source returns one character's current sample timestamp. The lookup is one
+// indexed read inside the apply transaction.
+type Source func(ctx context.Context, tx pgx.Tx, edition, key string) (Login, error)
 
 // Membership is one newest-N sample.
 type Membership struct {
@@ -54,7 +61,7 @@ func Armory(source Source) *Membership {
 
 type prior struct {
 	exists bool
-	seen   time.Time
+	seen   *time.Time
 	in     bool
 }
 
@@ -193,63 +200,87 @@ func lockPrior(ctx context.Context, tx pgx.Tx, sample, edition, key string) (pri
 }
 
 // foldOne writes this character's timestamp. False means the applied row already matched.
-func foldOne(ctx context.Context, tx pgx.Tx, sample, edition, key string, p prior, cur *time.Time) (bool, error) {
-	if cur == nil {
+// A null login is stored; rebalance decides whether it is inside the sample.
+func foldOne(ctx context.Context, tx pgx.Tx, sample, edition, key string, p prior, cur Login) (bool, error) {
+	if cur.Gone {
 		if !p.exists {
 			return false, nil
 		}
 		_, err := tx.Exec(ctx, `DELETE FROM wc_serve.sample_seen WHERE sample = $1 AND edition = $2 AND key = $3`, sample, edition, key)
 		return true, err
 	}
-	if p.exists && p.seen.Equal(*cur) {
+	if p.exists && sameInstant(p.seen, cur.At) {
 		return false, nil
 	}
 	if p.exists {
 		_, err := tx.Exec(ctx, `UPDATE wc_serve.sample_seen SET seen_at = $4
-			WHERE sample = $1 AND edition = $2 AND key = $3`, sample, edition, key, *cur)
+			WHERE sample = $1 AND edition = $2 AND key = $3`, sample, edition, key, cur.At)
 		return true, err
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO wc_serve.sample_seen (sample, edition, key, seen_at, in_sample)
-		VALUES ($1, $2, $3, $4, false)`, sample, edition, key, *cur)
+		VALUES ($1, $2, $3, $4, false)`, sample, edition, key, cur.At)
 	return true, err
 }
 
-// rebalance moves in_sample to match the Nth newest timestamp and returns keys that flipped.
+func sameInstant(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Equal(*b)
+}
+
+// rebalance moves in_sample to the legacy cutoff and returns keys that flipped.
+// Fewer than N profiles: everyone is in, including null logins.
+// N or more, and the Nth login is null: only non-null logins are in.
+// Otherwise everyone at or after that timestamp is in, and ties stay in.
 func rebalance(ctx context.Context, tx pgx.Tx, sample, edition string) ([]string, error) {
-	var lim int
+	var lim, n int
 	if err := tx.QueryRow(ctx, `SELECT lim FROM wc_serve.sample_edge WHERE sample = $1 AND edition = $2`, sample, edition).Scan(&lim); err != nil {
+		return nil, err
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM wc_serve.sample_seen WHERE sample = $1 AND edition = $2`, sample, edition).Scan(&n); err != nil {
 		return nil, err
 	}
 	var nthAt *time.Time
 	var nthKey *string
-	err := tx.QueryRow(ctx, `SELECT seen_at, key FROM wc_serve.sample_seen
-		WHERE sample = $1 AND edition = $2
-		ORDER BY seen_at DESC, key COLLATE "C" DESC
-		OFFSET $3 LIMIT 1`, sample, edition, lim-1).Scan(&nthAt, &nthKey)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return nil, err
-	}
 	var flips []string
-	if errors.Is(err, pgx.ErrNoRows) {
+	if n < lim {
 		keys, err := returningKeys(ctx, tx, `UPDATE wc_serve.sample_seen SET in_sample = true
 			WHERE sample = $1 AND edition = $2 AND NOT in_sample RETURNING key`, sample, edition)
 		if err != nil {
 			return nil, err
 		}
 		flips = keys
-		nthAt, nthKey = nil, nil
 	} else {
-		enter, err := returningKeys(ctx, tx, `UPDATE wc_serve.sample_seen SET in_sample = true
-			WHERE sample = $1 AND edition = $2 AND NOT in_sample AND seen_at >= $3 RETURNING key`, sample, edition, *nthAt)
+		err := tx.QueryRow(ctx, `SELECT seen_at, key FROM wc_serve.sample_seen
+			WHERE sample = $1 AND edition = $2
+			ORDER BY seen_at DESC NULLS LAST, key COLLATE "C" DESC
+			OFFSET $3 LIMIT 1`, sample, edition, lim-1).Scan(&nthAt, &nthKey)
 		if err != nil {
 			return nil, err
 		}
-		exit, err := returningKeys(ctx, tx, `UPDATE wc_serve.sample_seen SET in_sample = false
-			WHERE sample = $1 AND edition = $2 AND in_sample AND seen_at < $3 RETURNING key`, sample, edition, *nthAt)
-		if err != nil {
-			return nil, err
+		if nthAt == nil {
+			keys, err := returningKeys(ctx, tx, `UPDATE wc_serve.sample_seen SET in_sample = seen_at IS NOT NULL
+				WHERE sample = $1 AND edition = $2 AND in_sample IS DISTINCT FROM (seen_at IS NOT NULL)
+				RETURNING key`, sample, edition)
+			if err != nil {
+				return nil, err
+			}
+			flips = keys
+			nthKey = nil
+		} else {
+			enter, err := returningKeys(ctx, tx, `UPDATE wc_serve.sample_seen SET in_sample = true
+				WHERE sample = $1 AND edition = $2 AND NOT in_sample AND seen_at >= $3 RETURNING key`, sample, edition, *nthAt)
+			if err != nil {
+				return nil, err
+			}
+			exit, err := returningKeys(ctx, tx, `UPDATE wc_serve.sample_seen SET in_sample = false
+				WHERE sample = $1 AND edition = $2 AND in_sample AND (seen_at IS NULL OR seen_at < $3) RETURNING key`, sample, edition, *nthAt)
+			if err != nil {
+				return nil, err
+			}
+			flips = append(enter, exit...)
 		}
-		flips = append(enter, exit...)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE wc_serve.sample_edge e
 		SET nth_at = $3, nth_key = $4,

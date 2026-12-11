@@ -108,8 +108,11 @@ func (s *Store) AuctionItems(ctx context.Context, game string) ([]AuctionItem, e
 
 // CollectionAliases is Data.php collection_aliases() from census_aliases.
 func (s *Store) CollectionAliases(ctx context.Context) (map[string]string, error) {
-	rows, err := s.db.Query(ctx, `SELECT old_game, alias FROM marketlens_import.census_aliases ORDER BY seq`)
+	rows, err := s.db.Query(ctx, `SELECT old_game, alias FROM wc.collection_alias ORDER BY old_game`)
 	if err != nil {
+		if missingTable(err) {
+			return map[string]string{}, nil
+		}
 		return nil, err
 	}
 	defer rows.Close()

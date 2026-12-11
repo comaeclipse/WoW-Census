@@ -390,7 +390,7 @@ func mergeMopGuilds(guilds []dirGuild) []dirGuild {
 	return out
 }
 
-// guildsFromCounts reads census_guild_counts by index: the 100 largest guilds,
+// guildsFromCounts reads wc.census_cnt_guild by index: the 100 largest guilds,
 // plus each collection's own top 25, in member order.
 func (s *Server) guildsFromCounts(ctx context.Context, source string) ([]dirGuild, error) {
 	top, err := s.store.TopGuildCounts(ctx, source, nil, 100)
