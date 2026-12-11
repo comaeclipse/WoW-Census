@@ -61,6 +61,11 @@ func New(t testing.TB) *DB {
 		if d.Pool != nil {
 			d.Pool.Close()
 		}
+		// WC_TEST_KEEP=1 keeps the database of a failed test for inspection.
+		if os.Getenv("WC_TEST_KEEP") != "" && t.Failed() {
+			t.Logf("kept test database %s", name)
+			return
+		}
 		c, err := pgx.Connect(context.Background(), admin)
 		if err != nil {
 			t.Logf("drop %s: %v", name, err)

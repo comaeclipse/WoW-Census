@@ -48,8 +48,8 @@ func Apply(ctx context.Context, tx pgx.Tx, items []feed.Item) error {
 	for _, e := range editions {
 		ids := byEdition[e]
 		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-		if _, err := tx.Exec(ctx, `SELECT wc.census_apply($1, $2)`, e, ids); err != nil {
-			return fmt.Errorf("census: apply %s: %w", e, err)
+		if err := applyIDs(ctx, tx, e, ids); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -85,8 +85,8 @@ func reconcileCollection(ctx context.Context, tx pgx.Tx, edition, game string) e
 		return err
 	}
 	if len(ids) > 0 {
-		if _, err := tx.Exec(ctx, `SELECT wc.census_apply($1, $2)`, edition, ids); err != nil {
-			return fmt.Errorf("census: reconcile %s %s: %w", edition, game, err)
+		if err := applyIDs(ctx, tx, edition, ids); err != nil {
+			return fmt.Errorf("reconcile %s: %w", game, err)
 		}
 	}
 	if len(ids) < CollectionChunk {
@@ -98,4 +98,22 @@ func reconcileCollection(ctx context.Context, tx pgx.Tx, edition, game string) e
 		return err
 	}
 	return feed.Emit(ctx, tx, "collection", edition, []string{game})
+}
+
+// applyIDs recomputes the census members of ids (wc.census_apply), then the
+// state derived from them: realm winners, guild activity and sighting days
+// (wc.census_apply_derived, migration 1007), and the homepage activity of
+// those rows (wc.census_apply_activity, migration 1008).
+func applyIDs(ctx context.Context, tx pgx.Tx, edition string, ids []int64) error {
+	if _, err := tx.Exec(ctx, `SELECT wc.census_apply($1, $2)`, edition, ids); err != nil {
+		return fmt.Errorf("census: apply %s: %w", edition, err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT wc.census_apply_derived($1, $2)`, edition, ids); err != nil {
+		return fmt.Errorf("census: derived %s: %w", edition, err)
+	}
+	// Homepage activity from the same source rows (migration 1008).
+	if _, err := tx.Exec(ctx, `SELECT wc.census_apply_activity($1)`, edition); err != nil {
+		return fmt.Errorf("census: activity %s: %w", edition, err)
+	}
+	return nil
 }

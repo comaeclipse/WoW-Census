@@ -129,6 +129,31 @@ s.Run(ctx)
 - The guild directory reads `wc.census_cnt_guild` through the new `(edition, n DESC, cgame, guild)` and `(edition, cgame, n DESC, guild)` indexes.
 - The page header reads one `wc.census_edition_totals` row (`guilds`, `guilded`, `surveyed`, `updated_at`), which row triggers keep exact.
 
+### 2026-12-10: the rest of the census (Claude → Codex, Grok)
+
+Migrations 1007 (derived census), 1008 (activity) and 1009 (Armory spec counts). The census consumer keeps every table below in the same transaction as its members. The window jobs (`census_seen_windows`, `census_realm_windows`, `home_activity_windows`, every 15 minutes in the `census` area) only rewrite rows whose numbers changed.
+
+| Legacy | Go table | Replaces |
+|---|---|---|
+| `realm_explorer_rows_live_sql()` | `wc.census_realm_rows` (view: `n`, `week_count`, `day_count`) | realm list |
+| `guild_member_counts(source, since)` | `wc.census_cnt_guild_active` | guild active members since 2026-09-23 |
+| `seen_activity_rows()` | `wc.census_seen_spans`, `wc.census_seen_window` (`all`/`30`/`7`/`day`), `wc.census_seen_daily`, `wc.census_seen_first` | seen activity |
+| `refresh_homepage_observations()` | `wc.home_activity_stats` (`tracked`, `seen_7d`, `prior_7d`, `daily[14]` oldest first, `last_observed`) | homepage Observed 7d |
+| `refresh_armory_spec_counts()` | `wc.armory_spec_cnt`, `wc.armory_spec_totals` | Role Split, Talent Builds totals |
+
+**Grok**
+- Build the census guild views from these tables: `wc.census_cnt_guild`, `wc.census_cnt_guild_active`, `wc.census_edition_totals` and `wc.census_realm_rows`. Don't run analytical queries in HTTP.
+- WoW: Forever guild scopes (the merged collector realms) are not ported yet. Group by `cgame` until I add them.
+
+**Codex**
+- **Homepage activity:** call `wc.record_activity(edition, ids[], stamps[], active)` in the importer's transaction.
+  - `active = true` is evidence the player played: Armory `last_login_at`, inspects, /who, ClassicPlus, TW, seller stamps.
+  - `active = false` means listed only: guild rosters, leaderboards, discoveries.
+  - Census rows (`characters`, `character_observations`, sweep sightings) are recorded by the census consumer; don't record those again.
+- **`armory_profile` feed:** when a profile's `identity_id` changes, emit the old identity as well as the new one. Otherwise a move followed by a delete leaves the old contribution counted.
+- **Spec counts:** they read `character_armory_profiles.active_spec_id` and `character_armory_slim` / `character_armory_builds`. Native ingest doesn't write these yet; until it does, the spec counts stay empty.
+- **Index:** please add `(source_game, identity_id)` on `character_armory_profiles` in your range. The `armory_spec` consumer reads by it.
+
 ## Open questions
 
 ### 2026-12-10: armory sample consumer (Grok)

@@ -146,6 +146,77 @@ func checkAll(t *testing.T, d *testkit.DB) {
 	t.Helper()
 	diffCount(t, d, "members", goMembers, legacyMembers)
 	checkCounters(t, d)
+	checkDerived(t, d)
+}
+
+// identityRows maps every legacy and native source row to its identity.
+const identityRows = `(SELECT game, source_game, character_key, id FROM wc.legacy_identity) li`
+
+// checkDerived recomputes realm winners, guild activity and sighting days from
+// the source tables, runs the window jobs, and compares everything stored with
+// those recounts (and the seen spans with seen_activity_rows()'s own SQL).
+func checkDerived(t *testing.T, d *testkit.DB) {
+	t.Helper()
+	ctx := context.Background()
+	diffCount(t, d, "realm winners", `SELECT edition, identity, game, realm, region, race, cf, last_seen FROM wc.census_realm_member`,
+		`SELECT DISTINCT ON (c.source_game, li.id) c.source_game, li.id, c.game, c.realm,
+		        coalesce(marketlens_import.collection_region_at(c.game, c.last_seen), nullif(i.region, '')), c.race, c.class_file, c.last_seen
+		   FROM marketlens_import.characters c
+		   JOIN `+identityRows+` ON (li.game, li.source_game, li.character_key) = (c.game, c.source_game, c.character_key)
+		   JOIN marketlens_import.datasets d ON d.game = c.game AND d.source_game = c.source_game
+		   JOIN wc.character_identity i ON i.id = li.id
+		  WHERE coalesce(c.realm, '') <> ''
+		  ORDER BY c.source_game, li.id, c.last_seen DESC, c.game COLLATE "C"`)
+	diffCount(t, d, "realm counts", `SELECT edition, game, realm, region, race, cf, n FROM wc.census_cnt_realm`,
+		`SELECT edition, game, realm, region, race, cf, count(*) FROM wc.census_realm_member GROUP BY 1, 2, 3, 4, 5, 6`)
+	diffCount(t, d, "guild activity", `SELECT edition, cgame, guild, n FROM wc.census_cnt_guild_active`,
+		`SELECT edition, cgame, guild, count(*) FROM wc.census_member
+		  WHERE counted AND btrim(coalesce(guild, '')) <> '' AND last_seen >= 1790139600 GROUP BY 1, 2, 3`)
+	sightings := `SELECT x.source_game edition, coalesce(a.alias, x.game) cgame, x.id, x.day AS day FROM (
+		    SELECT o.game, o.source_game, li.id, (o.observed_at / 86400)::int AS day FROM marketlens_import.character_location_observations o
+		      JOIN ` + identityRows + ` ON (li.game, li.source_game, li.character_key) = (o.game, o.source_game, o.character_key)
+		    UNION SELECT c.game, c.source_game, li.id, (c.first_seen / 86400)::int FROM marketlens_import.characters c
+		      JOIN ` + identityRows + ` ON (li.game, li.source_game, li.character_key) = (c.game, c.source_game, c.character_key) WHERE c.first_seen IS NOT NULL
+		    UNION SELECT c.game, c.source_game, li.id, (c.last_seen / 86400)::int FROM marketlens_import.characters c
+		      JOIN ` + identityRows + ` ON (li.game, li.source_game, li.character_key) = (c.game, c.source_game, c.character_key) WHERE c.last_seen IS NOT NULL) x
+		  JOIN marketlens_import.datasets d ON d.game = x.game AND d.source_game = x.source_game
+		  LEFT JOIN wc.collection_alias a ON a.old_game = x.game`
+	stored := `SELECT k.edition, k.cgame, s.identity, s.day FROM wc.census_seen s JOIN wc.collection k ON k.id = s.cid`
+	diffCount(t, d, "sighting days", stored, `SELECT DISTINCT * FROM (`+sightings+`) z`)
+	diffCount(t, d, "seen daily", `SELECT edition, day, n FROM wc.census_seen_daily`,
+		`SELECT edition, day, count(*) FROM (`+stored+`) s GROUP BY 1, 2`)
+	diffCount(t, d, "seen first", `SELECT edition, day, n FROM wc.census_seen_first`,
+		`SELECT edition, f, count(*) FROM (SELECT edition, cgame, identity, min(day) f FROM (`+stored+`) s GROUP BY 1, 2, 3) x GROUP BY 1, 2`)
+
+	// The window jobs, then seen_activity_rows() computed from the same sightings.
+	for _, fn := range []string{"census_seen_windows", "census_realm_windows"} {
+		if _, err := d.Pool.Exec(ctx, `SELECT wc.`+fn+`(e) FROM (SELECT DISTINCT edition e FROM wc.collection
+			UNION SELECT DISTINCT edition FROM wc.census_seen_spans UNION SELECT DISTINCT edition FROM wc.census_realm_recent) x`); err != nil {
+			t.Fatalf("%s: %v", fn, err)
+		}
+	}
+	s := `(SELECT edition, cgame g, id k, day AS dy FROM (` + sightings + `) z) s`
+	diffCount(t, d, "seen spans", `SELECT edition, last_day, n7, p7, n30, p30, nall, pall FROM wc.census_seen_spans`,
+		`SELECT s.edition, l.dy, count(DISTINCT (s.g, s.k)) FILTER (WHERE s.dy > l.dy - 7),
+		    count(DISTINCT (s.g, s.k)) FILTER (WHERE s.dy > l.dy - 14 AND s.dy <= l.dy - 7),
+		    count(DISTINCT (s.g, s.k)) FILTER (WHERE s.dy > l.dy - 30),
+		    count(DISTINCT (s.g, s.k)) FILTER (WHERE s.dy > l.dy - 60 AND s.dy <= l.dy - 30),
+		    count(DISTINCT (s.g, s.k)), count(DISTINCT (s.g, s.k)) FILTER (WHERE s.dy <= l.dy - 30)
+		   FROM `+s+` JOIN (SELECT edition, max(dy) dy FROM `+s+` GROUP BY 1) l USING (edition) GROUP BY s.edition, l.dy`)
+	diffCount(t, d, "seen firsts", `SELECT edition, span, day, n FROM wc.census_seen_window`,
+		`WITH l AS (SELECT edition, max(dy) dy FROM `+s+` GROUP BY 1),
+		  f AS (SELECT s.edition, min(s.dy) a, min(s.dy) FILTER (WHERE s.dy > l.dy - 30) m30, min(s.dy) FILTER (WHERE s.dy > l.dy - 7) m7
+		          FROM `+s+` JOIN l USING (edition) GROUP BY s.edition, s.g, s.k)
+		 SELECT edition, 'all', a, count(*) FROM f GROUP BY 1, 3
+		 UNION ALL SELECT edition, '30', m30, count(*) FROM f WHERE m30 IS NOT NULL GROUP BY 1, 3
+		 UNION ALL SELECT edition, '7', m7, count(*) FROM f WHERE m7 IS NOT NULL GROUP BY 1, 3
+		 UNION ALL SELECT s.edition, 'day', s.dy, count(DISTINCT (s.g, s.k)) FROM `+s+` JOIN l USING (edition) WHERE s.dy > l.dy - 30 GROUP BY 1, 3`)
+	diffCount(t, d, "realm windows", `SELECT edition, game, realm, collection_region, race, cf, n, week_count, day_count FROM wc.census_realm_rows`,
+		`SELECT r.edition, r.game, r.realm, r.region, r.race, r.cf, count(*),
+		        count(*) FILTER (WHERE r.last_seen >= g.latest - 604800), count(*) FILTER (WHERE r.last_seen >= g.latest - 86400)
+		   FROM wc.census_realm_member r
+		   JOIN (SELECT edition, game, max(last_seen) latest FROM wc.census_member GROUP BY 1, 2) g USING (edition, game)
+		  GROUP BY 1, 2, 3, 4, 5, 6`)
 }
 
 // checkCounters compares every counter and census_latest with a full recount
@@ -173,8 +244,9 @@ func checkCounters(t *testing.T, d *testkit.DB) {
 
 func put(t *testing.T, d *testkit.DB, game, edition, realm, name string, level int, race, guild string, seen int64) {
 	t.Helper()
-	d.Exec(t, `INSERT INTO marketlens_import.characters (game, source_game, character_key, name, realm, level, race, class_file, guild, zone, last_seen)
-		VALUES ($1, $2, lower($2 || ':' || $3 || ':' || $4), $4, $3, $5, $6, 'WARRIOR', $7, 'Orgrimmar', $8)
+	d.Exec(t, `INSERT INTO marketlens_import.characters (game, source_game, character_key, name, realm, level, race, class_file, guild, zone,
+		  first_seen, last_seen)
+		VALUES ($1, $2, lower($2 || ':' || $3 || ':' || $4), $4, $3, $5, $6, 'WARRIOR', $7, 'Orgrimmar', $8 - 3 * 86400, $8)
 		ON CONFLICT (game, source_game, character_key) DO UPDATE SET level = excluded.level, race = excluded.race,
 		  guild = excluded.guild, last_seen = excluded.last_seen`, game, edition, realm, name, level, race, guild, seen)
 }
@@ -230,8 +302,15 @@ func TestRandomWorkloadMatchesFullRecount(t *testing.T) {
 			name := fmt.Sprint("n", rng.Intn(60))
 			switch op := rng.Intn(10); {
 			case op < 7:
+				// Days around the guild-activity cutoff, spread over 70 days for the seen windows.
 				put(t, d, c.game, c.edition, c.realm, name, 1+rng.Intn(70), races[rng.Intn(len(races))],
-					guilds[rng.Intn(len(guilds))], int64(1000+rng.Intn(5)*86400+rng.Intn(3)))
+					guilds[rng.Intn(len(guilds))], int64(1790139600-40*86400+rng.Intn(70)*86400+rng.Intn(3)))
+			case op < 8:
+				// A sweep sighting of an existing character.
+				d.Exec(t, `INSERT INTO marketlens_import.character_location_observations (game, source_game, sweep_id, character_key, query_index, observed_at)
+					SELECT game, source_game, $3, character_key, 0, $4 FROM marketlens_import.characters
+					 WHERE game = $1 AND character_key = lower($2 || ':' || $5 || ':' || $6)
+					ON CONFLICT DO NOTHING`, c.game, c.edition, fmt.Sprint("sw", rng.Intn(9)), 1790139600-60*86400+rng.Intn(80)*86400, c.realm, name)
 			case op < 9:
 				d.Exec(t, `DELETE FROM marketlens_import.characters WHERE game = $1 AND character_key = lower($2 || ':' || $3 || ':' || $4)`,
 					c.game, c.edition, c.realm, name)

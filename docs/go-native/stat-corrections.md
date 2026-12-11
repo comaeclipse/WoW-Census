@@ -23,3 +23,51 @@ Both rows rank `rn = 1`, so the character is counted twice in combos, guilds, zo
 Every other legacy `rn = 1` row is a member with identical columns. Every member is a legacy `rn = 1` row.
 
 On those 588,562 characters the combo and guild counts equal the legacy definition computed on the source, apart from that one character: 2,360 combo rows and 29,592 guild rows. The bridge and census replayed them from an empty feed in 3 min 13 s.
+
+## 2. The realm list and seen activity count only the edition's own rows
+
+**Legacy:** the census rollups count a row only when its collection is in `datasets` for the row's own edition (`d.game = c.game AND d.source_game = c.source_game`). Two other queries join on the collection alone (`d.game = c.game WHERE d.source_game = ?`):
+- `realm_explorer_rows_live_sql()`, the realm list;
+- `seen_sightings_live_sql()`, seen activity.
+
+So rows of another edition that sit in a collection count there. On the local snapshot, 5,742 Mists of Pandaria Classic rows sit in Classic Era, Hardcore and Season of Discovery collections. The realm list and seen activity count them as characters of those editions; the census combos never did.
+
+**Go:** every census statistic uses the census rule, a row of its own edition in a `datasets` collection of that edition. A Mists of Pandaria Classic character no longer appears in another edition's realm list or seen counts.
+
+**Measured** (`TestParityWithLegacySnapshot`): with the legacy queries given the census rule, Season of Discovery and Hardcore match as follows; the remaining differences are correction 1's merged character.
+
+| Output | Differences |
+|---|---|
+| Realm rows (characters, week, day) | 1 of 51,339 |
+| Seen spans | 3 of 145,173 |
+| Seen per day | 0 of 14,350 |
+
+There, 2,649 rows are of another edition.
+
+## 3. Realm-list regions in old collections
+
+`realm_explorer_rows()` gives a row of an old region-less collection no region (NULL), then `realm_explorer_from_rows()` borrows the region of the collection's alias. The Go realm rows store the region directly: `collection_region_at(game, last_seen)`, else the character identity's region, which comes from the alias. The realm list shows the same region either way.
+
+One limit: the Retail and Mists of Pandaria Classic fallbacks (verified collection regions and connected-realm home regions) are not ported. Those two editions need the comparison before cutover.
+
+## 4. Homepage activity counts census identities
+
+**Legacy:** `refresh_homepage_observations()` keyed a character by `md5(region, realm, name)`, with an `unresolved:<game>` region for unknown regions. It rebuilt a ~9M-row baseline every UTC day.
+
+**Go:** activity is keyed by the census identity (`wc.character_identity`), and each source records its stamps when it arrives.
+
+- Characters already merged as one identity (correction 1) count once.
+- A row with no resolvable region is still counted, under its identity.
+- The windows are unchanged and exact: (now−168h, now] and (now−336h, now−168h], plus 14 UTC days for the chart.
+- `TestActivityWindowsMatchBruteForce` checks this against a brute-force count.
+
+**Not yet comparable:** only the census sources are recorded so far. The Armory, roster, discovery, /who, ClassicPlus, TW and seller sources wait on Codex's importers (COORDINATION.md), so homepage numbers stay low until then.
+
+## 5. Realm winner is the newest row with a realm
+
+This is not a change from legacy. It is recorded because the first Go version differed.
+
+- Census membership picks an identity's newest row, which can have an empty realm.
+- The realm list ranks only rows that have a realm, so it can pick an older row with a realm.
+- Go follows the realm list.
+- Parity found 2 Mists of Pandaria Classic characters where the two rules disagree; the Go version now matches exactly.

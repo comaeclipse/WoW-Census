@@ -51,7 +51,8 @@ func run(ctx context.Context) error {
 	dataPath := envOr("WC_DATA_PATH", "/var/lib/postgresql")
 	minGiB, _ := strconv.Atoi(envOr("WC_MIN_FREE_GIB", "12"))
 
-	consumers := []sched.Consumer{{Name: census.Consumer, Batch: 500, Apply: census.Apply}}
+	consumers := []sched.Consumer{{Name: census.Consumer, Batch: 500, Apply: census.Apply},
+		{Name: census.ArmoryConsumer, Batch: 1000, Apply: census.ApplyArmory}}
 	// The legacy bridge only has work where the legacy feed triggers are installed (staging).
 	var bridged bool
 	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'wc_feed_ins'
@@ -68,7 +69,7 @@ func run(ctx context.Context) error {
 	s := &sched.Scheduler{
 		Pool:      pool,
 		Areas:     strings.Split(envOr("WC_AREAS", "census,serving,maintenance"), ","),
-		Jobs:      []sched.Job{health, retention},
+		Jobs:      append([]sched.Job{health, retention}, census.Jobs()...),
 		Consumers: consumers,
 		DiskPath:  dataPath,
 		MinFree:   uint64(minGiB) << 30,

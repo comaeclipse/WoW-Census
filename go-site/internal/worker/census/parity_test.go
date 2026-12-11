@@ -74,13 +74,17 @@ func TestParityWithLegacySnapshot(t *testing.T) {
 	n := copyTable(fmt.Sprintf(`SELECT game, source_game, character_key, full_name, name, realm, guild, level, race, class, class_file,
 		  zone, first_seen, last_seen, seen_count FROM marketlens_import.characters WHERE source_game IN (%s)`, quote(editions)),
 		`marketlens_import.characters`)
-	t.Logf("copied %d characters in %s", n, time.Since(start).Round(time.Millisecond))
+	no := copyTable(fmt.Sprintf(`SELECT game, source_game, sweep_id, character_key, query_index, observed_at, zone, level, class_file, race
+		  FROM marketlens_import.character_location_observations WHERE source_game IN (%s)`, quote(editions)),
+		`marketlens_import.character_location_observations`)
+	t.Logf("copied %d characters and %d sweep sightings in %s", n, no, time.Since(start).Round(time.Millisecond))
 
 	start = time.Now()
 	drainBatch(t, d, 2000, 100000)
 	t.Logf("bridge + census drained in %s", time.Since(start).Round(time.Millisecond))
 
 	checkCounters(t, d)
+	checkDerived(t, d)
 
 	// Every member is a legacy rn = 1 row; the legacy rn = 1 rows that are not
 	// members must all be identity merges (two legacy keys, one character),
@@ -147,6 +151,84 @@ func TestParityWithLegacySnapshot(t *testing.T) {
 	cmp("guilds",
 		`SELECT source_game, cg, guild, count(*) FROM (`+legacy+`) x WHERE rn = 1 AND counted AND btrim(coalesce(guild, '')) <> '' GROUP BY 1, 2, 3`,
 		`SELECT edition, cgame, guild, n FROM wc.census_cnt_guild`)
+	// seen_activity_rows() on the source (pairs are collection + character key there,
+	// collection + identity here: identity merges make the only differences).
+	srcSight := fmt.Sprintf(`SELECT d.source_game edition, coalesce(a.alias, x.game) g, x.k, x.dy FROM (
+		    SELECT o.game, o.source_game, o.character_key k, o.observed_at / 86400 dy FROM marketlens_import.character_location_observations o
+		    UNION SELECT c.game, c.source_game, c.character_key, c.first_seen / 86400 FROM marketlens_import.characters c WHERE c.first_seen IS NOT NULL
+		    UNION SELECT c.game, c.source_game, c.character_key, c.last_seen / 86400 FROM marketlens_import.characters c WHERE c.last_seen IS NOT NULL) x
+		  JOIN marketlens_import.datasets d ON d.game = x.game AND d.source_game = x.source_game /* correction 2 */
+		  LEFT JOIN marketlens_import.census_aliases a ON a.old_game = x.game
+		 WHERE d.source_game IN (%s)`, quote(editions))
+	report := func(label, srcSQL, goSQL string, tolerance float64) {
+		t.Helper()
+		want := rowsSet(t, src, srcSQL)
+		got := rowsSet(t, d.Pool, goSQL)
+		var total, diff int
+		for k, v := range want {
+			total += v
+			diff += abs(v - got[k])
+		}
+		for k, v := range got {
+			if _, ok := want[k]; !ok {
+				diff += v
+			}
+		}
+		t.Logf("%s: %d source rows, %d Go rows, %d of %d counted differ (%.4f%%)", label, len(want), len(got), diff, total, 100*float64(diff)/float64(max(total, 1)))
+		if float64(diff) > tolerance*float64(total) {
+			shown := 0
+			for k, v := range want {
+				if got[k] != v && shown < 8 {
+					t.Logf("  source %q = %d, go %d", k, v, got[k])
+					shown++
+				}
+			}
+			t.Errorf("%s differs from the source by more than %.3f%%", label, 100*tolerance)
+		}
+	}
+	report("seen spans",
+		`WITH s AS (`+srcSight+`), l AS (SELECT edition, max(dy) dy FROM s GROUP BY 1)
+		 SELECT s.edition, 'n7', count(DISTINCT (s.g, s.k)) FILTER (WHERE s.dy > l.dy - 7) FROM s JOIN l USING (edition) GROUP BY 1
+		 UNION ALL SELECT s.edition, 'p7', count(DISTINCT (s.g, s.k)) FILTER (WHERE s.dy > l.dy - 14 AND s.dy <= l.dy - 7) FROM s JOIN l USING (edition) GROUP BY 1
+		 UNION ALL SELECT s.edition, 'n30', count(DISTINCT (s.g, s.k)) FILTER (WHERE s.dy > l.dy - 30) FROM s JOIN l USING (edition) GROUP BY 1
+		 UNION ALL SELECT s.edition, 'p30', count(DISTINCT (s.g, s.k)) FILTER (WHERE s.dy > l.dy - 60 AND s.dy <= l.dy - 30) FROM s JOIN l USING (edition) GROUP BY 1
+		 UNION ALL SELECT s.edition, 'nall', count(DISTINCT (s.g, s.k)) FROM s GROUP BY 1
+		 UNION ALL SELECT s.edition, 'pall', count(DISTINCT (s.g, s.k)) FILTER (WHERE s.dy <= l.dy - 30) FROM s JOIN l USING (edition) GROUP BY 1`,
+		`SELECT edition, x.k, x.v FROM wc.census_seen_spans,
+		   LATERAL (VALUES ('n7', n7), ('p7', p7), ('n30', n30), ('p30', p30), ('nall', nall), ('pall', pall)) x(k, v)`, 0.001)
+	report("seen per day (last 30 days)",
+		`WITH s AS (`+srcSight+`), l AS (SELECT edition, max(dy) dy FROM s GROUP BY 1)
+		 SELECT s.edition, s.dy, count(DISTINCT (s.g, s.k)) FROM s JOIN l USING (edition) WHERE s.dy > l.dy - 30 GROUP BY 1, 2`,
+		`SELECT edition, day::bigint, n FROM wc.census_seen_window WHERE span = 'day'`, 0.001)
+	// realm_explorer_rows_live_sql() without the Retail / Mists of Pandaria Classic region fallbacks;
+	// a region-less collection's rows take its alias's region, as realm_explorer_from_rows() does.
+	report("realm rows (n, week, day)",
+		fmt.Sprintf(`WITH m AS (SELECT game, max(last_seen) latest FROM marketlens_import.characters GROUP BY game),
+		   c AS (SELECT d.source_game, c.game, c.realm, marketlens_import.collection_region_at(c.game, c.last_seen) rr, c.race, c.class_file cf,
+		            c.last_seen t, m.latest,
+		            row_number() OVER (PARTITION BY d.source_game, marketlens_import.collection_region_at(c.game, c.last_seen), c.character_key
+		                               ORDER BY c.last_seen DESC, c.game COLLATE "C") rn
+		           FROM marketlens_import.characters c JOIN marketlens_import.datasets d ON d.game = c.game AND d.source_game = c.source_game /* correction 2 */
+		           JOIN m ON m.game = c.game
+		          WHERE d.source_game IN (%s) AND coalesce(c.realm, '') <> '')
+		 SELECT source_game, c.game, realm, coalesce(rr, split_part(a.alias, ':', 2)), race, cf, 'n', count(*) FROM c
+		   LEFT JOIN marketlens_import.census_aliases a ON a.old_game = c.game WHERE rn = 1 GROUP BY 1, 2, 3, 4, 5, 6
+		 UNION ALL SELECT source_game, c.game, realm, coalesce(rr, split_part(a.alias, ':', 2)), race, cf, 'week',
+		   count(*) FILTER (WHERE t >= latest - 604800) FROM c
+		   LEFT JOIN marketlens_import.census_aliases a ON a.old_game = c.game WHERE rn = 1 GROUP BY 1, 2, 3, 4, 5, 6
+		 UNION ALL SELECT source_game, c.game, realm, coalesce(rr, split_part(a.alias, ':', 2)), race, cf, 'day',
+		   count(*) FILTER (WHERE t >= latest - 86400) FROM c
+		   LEFT JOIN marketlens_import.census_aliases a ON a.old_game = c.game WHERE rn = 1 GROUP BY 1, 2, 3, 4, 5, 6`, quote(editions)),
+		`SELECT edition, game, realm, collection_region, race, cf, x.k, x.v FROM wc.census_realm_rows,
+		   LATERAL (VALUES ('n', n), ('week', week_count), ('day', day_count)) x(k, v) WHERE x.v > 0`, 0.001)
+	// Correction 2's size: rows the legacy realm list and seen activity counted in another edition's collections.
+	var foreign int64
+	if err := src.QueryRow(ctx, fmt.Sprintf(`SELECT count(*) FROM marketlens_import.characters c JOIN marketlens_import.datasets d ON d.game = c.game
+		WHERE d.source_game IN (%s) AND c.source_game <> d.source_game`, quote(editions))).Scan(&foreign); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("correction 2: %d character rows of another edition sit in these editions' collections (legacy realm list and seen activity counted them)", foreign)
+
 	// census_cnt_* on the snapshot (the interim PHP counters), as of its last census build.
 	if ok := exists(t, src, "marketlens_import.census_cnt_combo"); ok {
 		want := rowsSet(t, src, fmt.Sprintf(`SELECT source_game, cgame, race, cf, n FROM marketlens_import.census_cnt_combo WHERE source_game IN (%s)`, quote(editions)))
