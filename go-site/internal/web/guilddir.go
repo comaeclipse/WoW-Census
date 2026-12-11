@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,9 +35,6 @@ type dirRow struct {
 	members *int
 	fetched time.Time
 }
-
-var reRegionLabel = regexp.MustCompile(`^(.*)\s+\((EU|US|KR|TW|CN)\)$`)
-var reRegionPrefixed = regexp.MustCompile(`^(realm:)?[a-z]{2}:`)
 
 func identKey(i *store.GuildIdentity) string {
 	return i.Region + "\t" + i.RealmKey + "\t" + i.NameKey + "\t" + i.Faction
@@ -255,26 +251,22 @@ type guildsIndexPage struct {
 
 func (s *Server) guildsIndexModel(ctx context.Context, ed *store.Edition) (*guildsIndexPage, error) {
 	source := ed.Key
-	data, version, err := s.store.GuildView(ctx, source)
+	guilds, err := s.guildsFromCounts(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	header, err := s.store.GuildCensusHeader(ctx, source)
 	if err != nil {
 		return nil, err
 	}
 	var snap guildViewData
-	if data != "" {
-		if err := json.Unmarshal([]byte(data), &snap); err != nil {
-			return nil, err
-		}
-	}
-	if source == "mop-classic" {
-		before := len(snap.Guilds)
-		snap.Guilds = mergeMopGuilds(snap.Guilds)
-		if snap.GuildCount != nil {
-			*snap.GuildCount -= before - len(snap.Guilds)
-		}
-	}
-	guilds, err := s.guildDirectory(ctx, source, version, snap.Guilds)
-	if err != nil {
-		return nil, err
+	snap.Guilded = header.Guilded
+	snap.Surveyed = header.Surveyed
+	snap.LastT = header.LastT
+	snap.Guilds = guilds
+	if header.Guilds != 0 {
+		n := int(header.Guilds)
+		snap.GuildCount = &n
 	}
 	groupLabels := map[string]string{}
 	var groupOrder []string
@@ -322,31 +314,13 @@ func (s *Server) guildsIndexModel(ctx context.Context, ed *store.Edition) (*guil
 			rest = append(rest, r)
 		}
 	}
-	_, _, namer, err := s.auctionBasics(ctx)
-	if err != nil {
-		return nil, err
-	}
 	labels := map[string]string{}
 	labelOrder := append([]string(nil), groupOrder...)
 	for k, v := range groupLabels {
 		labels[k] = v
 	}
-	distinct := map[string]bool{}
 	for _, r := range rest {
-		distinct[namer.name(r, false)] = true
-	}
-	for _, r := range rest {
-		l := namer.name(r, false)
-		if len(distinct) != len(rest) {
-			if reRegionPrefixed.MatchString(r) {
-				l = namer.name(r, true)
-			} else if t := strings.TrimSpace(reClassicBeta.ReplaceAllString(r, "")); t != "" {
-				l = t
-			} else {
-				l = r
-			}
-		}
-		labels[r] = reRegionLabel.ReplaceAllString(l, "$1 ($2)")
+		labels[r] = r
 		labelOrder = append(labelOrder, r)
 	}
 	keys := map[string]string{}
@@ -414,6 +388,67 @@ func mergeMopGuilds(guilds []dirGuild) []dirGuild {
 		return out[i].Name < out[j].Name
 	})
 	return out
+}
+
+// guildsFromCounts reads census_guild_counts by index: the 100 largest guilds,
+// plus each collection's own top 25, in member order.
+func (s *Server) guildsFromCounts(ctx context.Context, source string) ([]dirGuild, error) {
+	top, err := s.store.TopGuildCounts(ctx, source, nil, 100)
+	if err != nil {
+		return nil, err
+	}
+	var games []string
+	seenGame := map[string]bool{}
+	for _, row := range top {
+		if seenGame[row.CGame] {
+			continue
+		}
+		seenGame[row.CGame] = true
+		games = append(games, row.CGame)
+	}
+	per, err := s.store.RealmGuildCountsFor(ctx, source, games, 25)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var guilds []dirGuild
+	add := func(rows []store.GuildCount) {
+		for _, row := range rows {
+			id := row.CGame + "\n" + row.Guild
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			guilds = append(guilds, guildCountRow(row))
+		}
+	}
+	add(top)
+	add(per)
+	if source == "mop-classic" {
+		guilds = mergeMopGuilds(guilds)
+	}
+	sort.SliceStable(guilds, func(i, j int) bool {
+		if guilds[i].Members != guilds[j].Members {
+			return guilds[i].Members > guilds[j].Members
+		}
+		if guilds[i].Name != guilds[j].Name {
+			return guilds[i].Name < guilds[j].Name
+		}
+		return guilds[i].Game < guilds[j].Game
+	})
+	return guilds, nil
+}
+
+func guildCountRow(row store.GuildCount) dirGuild {
+	label := row.CGame
+	if i := strings.LastIndex(row.CGame, ":"); i >= 0 {
+		label = row.CGame[i+1:]
+	}
+	realm, faction := splitRealm(label)
+	if faction != "Alliance" && faction != "Horde" {
+		faction = ""
+	}
+	return dirGuild{Name: row.Guild, Members: row.Members, Realm: realm, Faction: faction, Game: row.CGame}
 }
 
 func (s *Server) guildsIndex(w http.ResponseWriter, r *http.Request) {
