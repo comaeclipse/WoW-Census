@@ -2,12 +2,15 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 	"wowcensus.io/go-site/internal/ingest/blizzard"
 )
 
 // ReplayAPI never falls back to a network request on a missing fixture.
+var ErrAreaBusy = errors.New("another ingest-area job is running")
+
 type ReplayAPI map[string]blizzard.Response
 
 func (r ReplayAPI) Get(_ context.Context, url string) (blizzard.Response, error) {
@@ -28,7 +31,7 @@ func (r *Runner) Exclusive(ctx context.Context, run func() error) error {
 		return err
 	}
 	if !locked {
-		return fmt.Errorf("another ingest-area job is running")
+		return ErrAreaBusy
 	}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)

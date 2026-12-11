@@ -289,6 +289,9 @@ func (r *Runner) Auctions(ctx context.Context, sources, regions []string, limit 
 				if err = r.Worker.Process(ctx, key); err != nil {
 					return err
 				}
+				if err = r.countReceipt(ctx, key); err != nil {
+					return err
+				}
 			}
 		}
 	}

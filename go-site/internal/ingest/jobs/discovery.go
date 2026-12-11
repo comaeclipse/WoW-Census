@@ -28,7 +28,10 @@ func (r *Runner) discoveryStore(ctx context.Context, c discovery.Capture, id str
 	if err != nil {
 		return err
 	}
-	return r.Worker.Process(ctx, key)
+	if err := r.Worker.Process(ctx, key); err != nil {
+		return err
+	}
+	return r.countReceipt(ctx, key)
 }
 func (r *Runner) object(ctx context.Context, raw string) (map[string]any, error) {
 	resp, err := r.get(ctx, raw)

@@ -267,3 +267,25 @@ standard endpoint responses are preserved from these indexed refs rather than
 reading cleared snapshot JSON. Direct profile batches retain the full document
 here too. The forward deduplication migration is capped at 5,000 native docs;
 larger existing inventories require a separately budgeted migration.
+
+## Ingest scheduler
+
+`wcingest run` uses `internal/worker/sched` for the `ingest` area as `wc_ingest`,
+with the same pool of at most four connections. Migration 2021 registers
+`ingest_submissions`, `hourly_armory`, `daily_auctions`, `daily_professions`,
+`blizzard_discovery` and `raiderio_discovery`, all disabled. Deployment owns
+activation. Disabled jobs never construct API clients or make requests.
+
+The shared scheduler renews the area lease and writes `wc.job_run` duration,
+rows_in, WAL and temp deltas. API jobs keep rate limits and disk/feed waits, with
+a 45-minute run budget; the source-file pass has a 45-second budget and bounded
+attempt count, rotating past retained failures. Manual local replay commands
+share an additional process lock with scheduled work. `WC_DATA_PATH` selects the
+PostgreSQL data volume for the scheduler's 12 GiB disk floor (otherwise spool
+volume). Existing job-specific guards remain enabled.
+
+`wcingest stage-file -file <save> -edition <client> -spool <path>` classifies and
+durably queues supported offline files without a database. Use `-input-region`,
+`-account-id` and `-uploaded-at` for original provenance where required, or an
+explicit versioned `-kind`. Inspect client saves retain beta/live/Hardcore source
+routing. Unknown formats remain unimported; HTTP reception still only stores.

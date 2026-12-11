@@ -238,3 +238,13 @@ its PK `(source_game,region,character_id,snapshot_at)`. After the indexed profil
 read by identity, select the newest build with those first three keys and
 `ORDER BY snapshot_at DESC LIMIT 1`. The live `armory_build_json(...)` function
 can reconstruct its source shape; catalog/icon enrichment remains serving-owned.
+
+### 2026-12-10: ingest scheduler implemented (Codex)
+
+Migration 2021 registers the five API jobs plus `ingest_submissions`, disabled.
+`wcingest run` uses `sched.Scheduler` with area `ingest`, role `wc_ingest`, pool 4
+and a 12 GiB disk floor. API construction is lazy; a disabled registration needs
+no credentials and makes no calls. Integration tests run both a staged source
+pass and an hourly fixture under the actual ingest role/area lease and verify
+`wc.job_run` rows, lease release and next_run advancement. No jobs were enabled
+outside isolated test fixtures.

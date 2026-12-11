@@ -40,6 +40,7 @@ import (
 	"wowcensus.io/go-site/internal/ingest/raiderio"
 	"wowcensus.io/go-site/internal/ingest/receive"
 	"wowcensus.io/go-site/internal/ingest/staging"
+	"wowcensus.io/go-site/internal/worker/sched"
 )
 
 func main() {
@@ -390,7 +391,45 @@ func run(ctx context.Context, args []string) error {
 			}
 			return w.Process(ctx, key)
 		}
-		return w.Run(ctx)
+		lazyAPI := func(raider bool) func() (jobs.API, error) {
+			return func() (jobs.API, error) {
+				if *responses != "" {
+					b, err := os.ReadFile(*responses)
+					if err != nil {
+						return nil, err
+					}
+					var replay jobs.ReplayAPI
+					if err = json.Unmarshal(b, &replay); err != nil {
+						return nil, err
+					}
+					return replay, nil
+				}
+				if raider {
+					return &raiderio.Client{Key: config("RAIDERIO_API_KEY")}, nil
+				}
+				client, err := blizzard.New(blizzard.CredentialsFromEnv(), *rateAPI)
+				if err != nil {
+					return nil, err
+				}
+				client.BridgeURL = config("ARMORY_WORKER_URL")
+				client.BridgeKey = config("ARMORY_WORKER_KEY")
+				return client, nil
+			}
+		}
+		schedule := jobs.Schedule{Worker: w, Blizzard: lazyAPI(false), RaiderIO: lazyAPI(true), StoragePath: s.Root, Limit: *limit, Regions: strings.Split(*regions, ","), Sources: strings.Split(*sources, ","), Pages: *pages, Expansion: *expansion}
+		if *at != "" {
+			captured, err := time.Parse(time.RFC3339Nano, *at)
+			if err != nil {
+				return err
+			}
+			schedule.Now = func() time.Time { return captured }
+		}
+		dataPath := config("WC_DATA_PATH")
+		if dataPath == "" {
+			dataPath = s.Root
+		}
+		scheduler := sched.Scheduler{Pool: pool, Areas: []string{"ingest"}, Jobs: schedule.Jobs(), DiskPath: dataPath, MinFree: 12 << 30, Logf: log.Printf}
+		return scheduler.Run(ctx)
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
