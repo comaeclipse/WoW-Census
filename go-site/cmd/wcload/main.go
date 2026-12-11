@@ -14,6 +14,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,8 +42,12 @@ func main() {
 		return nil
 	}}
 
-	seeds := []string{"/", "/forever/", "/forever/talents", "/forever/gear", "/retail/", "/retail/talents", "/retail/gear",
-		"/classic/", "/tbc/", "/sod/", "/no-such-page", "/forever/character/1", "/forever/item/1", "/?wc=1", "/forever/talents?page=2"}
+	seeds := []string{"/", "/forever/", "/forever/talents", "/forever/gear", "/forever/guilds", "/forever/paladin/", "/forever/human/",
+		"/retail/", "/retail/talents", "/retail/gear", "/retail/guilds", "/retail/paladin/", "/retail/human/",
+		"/classic/", "/classic/talents", "/classic/warrior/", "/classic/human/", "/classic/guilds",
+		"/tbc/", "/tbc/talents", "/tbc/paladin/", "/tbc/human/", "/tbc/guilds",
+		"/sod/", "/hardcore/", "/mop/", "/no-such-page", "/forever/character/1", "/forever/item/1",
+		"/?wc=1", "/forever/talents?page=2"}
 	var paths []string
 	seen := map[string]bool{}
 	add := func(raw string) {
@@ -61,15 +66,15 @@ func main() {
 		seen[key] = true
 		paths = append(paths, key)
 	}
+	for _, s := range seeds {
+		add(s)
+	}
 	if resp, err := client.Get(origin.String()); err == nil {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
 		for _, href := range extractLinks(body) {
 			add(href)
 		}
-	}
-	for _, s := range seeds {
-		add(s)
 	}
 	// A second pass: the first fetched page's links, then one more hop from
 	// the first handful, capped by -n. Keeps the crawl on this host.
@@ -97,12 +102,19 @@ func main() {
 		fmt.Fprintln(os.Stderr, "wcload: no urls")
 		os.Exit(1)
 	}
+	unique := append([]string(nil), paths...)
+	for len(paths) < *n {
+		paths = append(paths, unique...)
+	}
+	paths = paths[:*n]
 
 	type result struct {
+		url   string
 		code  int
 		lat   time.Duration
 		err   bool
 		cache string
+		db    time.Duration
 	}
 	jobs := make(chan string)
 	results := make(chan result, len(paths))
@@ -125,7 +137,7 @@ func main() {
 				}
 				io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 				resp.Body.Close()
-				results <- result{code: resp.StatusCode, lat: d, cache: resp.Header.Get("X-Cache")}
+				results <- result{url: p, code: resp.StatusCode, lat: d, cache: resp.Header.Get("X-Cache"), db: dbTime(resp)}
 			}
 		}()
 	}
@@ -136,25 +148,32 @@ func main() {
 	wg.Wait()
 	close(results)
 
-	var lat []time.Duration
+	var all, uncached, cached, db []time.Duration
 	status := map[int]int{}
 	cacheHit, cacheMiss, errs := 0, 0, 0
+	var rows []result
 	for r := range results {
-		lat = append(lat, r.lat)
+		all = append(all, r.lat)
+		rows = append(rows, r)
 		if r.err {
 			errs++
 			continue
 		}
 		status[r.code]++
 		switch {
-		case strings.Contains(r.cache, "HIT"):
-			cacheHit++
 		case strings.Contains(r.cache, "MISS"):
 			cacheMiss++
+			uncached = append(uncached, r.lat)
+			if r.db > 0 {
+				db = append(db, r.db)
+			}
+		case strings.Contains(r.cache, "HIT"):
+			cacheHit++
+			cached = append(cached, r.lat)
 		}
 	}
-	sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
-	fmt.Printf("requests %d  errors %d  cache hit %d  miss %d\n", len(lat), errs, cacheHit, cacheMiss)
+	sort.Slice(all, func(i, j int) bool { return all[i] < all[j] })
+	fmt.Printf("requests %d  errors %d  cache hit %d  miss %d\n", len(all), errs, cacheHit, cacheMiss)
 	var codes []int
 	for code := range status {
 		codes = append(codes, code)
@@ -163,10 +182,39 @@ func main() {
 	for _, code := range codes {
 		fmt.Printf("  %d  %d\n", code, status[code])
 	}
-	if len(lat) > 0 {
-		fmt.Printf("latency p50 %s  p99 %s  max %s\n",
+	printLat := func(name string, lat []time.Duration) {
+		if len(lat) == 0 {
+			fmt.Printf("%s p50 —  p99 —\n", name)
+			return
+		}
+		sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
+		fmt.Printf("%s p50 %s  p99 %s  max %s\n", name,
 			lat[len(lat)/2].Round(time.Millisecond), lat[pct(lat, 0.99)].Round(time.Millisecond), lat[len(lat)-1].Round(time.Millisecond))
 	}
+	printLat("uncached", uncached)
+	printLat("cached  ", cached)
+	printLat("db      ", db)
+	sort.Slice(rows, func(i, j int) bool { return rows[i].lat > rows[j].lat })
+	fmt.Println("slowest")
+	nSlow := 10
+	if len(rows) < nSlow {
+		nSlow = len(rows)
+	}
+	for _, r := range rows[:nSlow] {
+		fmt.Printf("  %s  %d  %s\n", r.lat.Round(time.Millisecond), r.code, r.url)
+	}
+}
+
+func dbTime(resp *http.Response) time.Duration {
+	var sum time.Duration
+	for _, v := range resp.Header.Values("X-DB-Ms") {
+		ms, err := strconv.Atoi(v)
+		if err != nil {
+			continue
+		}
+		sum += time.Duration(ms) * time.Millisecond
+	}
+	return sum
 }
 
 func pct(lat []time.Duration, p float64) int {
