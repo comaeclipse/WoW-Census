@@ -140,8 +140,8 @@ func applyOneWorn(ctx context.Context, tx pgx.Tx, edition, key string, touched m
 	return nil, nil
 }
 
-// flushWorn locks every touched item in id order and applies its net change,
-// then applies the net slot changes in slot order.
+// flushWorn applies every touched item's net change in id order (the item's
+// wear row is its lock), then the net slot changes in slot order.
 func flushWorn(ctx context.Context, tx pgx.Tx, edition string, touched map[int]*itemDelta, slots map[string]int) ([]string, error) {
 	ids := make([]int, 0, len(touched))
 	for id := range touched {
@@ -150,10 +150,6 @@ func flushWorn(ctx context.Context, tx pgx.Tx, edition string, touched map[int]*
 	sort.Ints(ids)
 	keys := make([]string, 0, len(ids))
 	for _, id := range ids {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-			fmt.Sprintf("item\n%s\n%d", edition, id)); err != nil {
-			return nil, err
-		}
 		if touched[id].zero() {
 			continue
 		}
@@ -405,10 +401,26 @@ var classColor = map[string]string{
 	"DRUID": "#FF7D0A", "DEMONHUNTER": "#A330C9", "EVOKER": "#33937F",
 }
 
-// applyItemDelta adds one item's net change to its tallies, splits and wear
-// row, then reads the level range, slot and name back from the tallies. The
+// applyItemDelta adds one item's net change to its wear row, tallies and
+// splits, then reads the level range, slot and name back from the tallies. The
 // cost depends on the change, not on how many characters wear the item.
 func applyItemDelta(ctx context.Context, tx pgx.Tx, edition string, itemID int, d *itemDelta) error {
+	// The wear row is written first: its row lock holds back any other
+	// transaction touching this item until commit, so the tallies read below
+	// include every committed change and no lock-table slot is used.
+	var players int
+	err := tx.QueryRow(ctx, `INSERT INTO wc.serve_item_wear
+		(edition, item_id, name, quality, players, inspected, enchanted, slot, level_min, level_max, level_sum)
+		VALUES ($1,$2,'',0,$3,$3,$4,'',NULL,NULL,$5)
+		ON CONFLICT (edition, item_id) DO UPDATE SET
+		  players = wc.serve_item_wear.players + EXCLUDED.players,
+		  inspected = wc.serve_item_wear.players + EXCLUDED.players,
+		  enchanted = wc.serve_item_wear.enchanted + EXCLUDED.enchanted,
+		  level_sum = wc.serve_item_wear.level_sum + EXCLUDED.level_sum
+		RETURNING players`, edition, itemID, d.players, d.enchanted, d.levelSum).Scan(&players)
+	if err != nil {
+		return err
+	}
 	tk := make([]tallyKey, 0, len(d.tally))
 	for k, n := range d.tally {
 		if n != 0 {
@@ -463,19 +475,6 @@ func applyItemDelta(ctx context.Context, tx pgx.Tx, edition string, itemID int, 
 		if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_item_split WHERE edition = $1 AND item_id = $2 AND n <= 0`, edition, itemID); err != nil {
 			return err
 		}
-	}
-	var players int
-	err := tx.QueryRow(ctx, `INSERT INTO wc.serve_item_wear
-		(edition, item_id, name, quality, players, inspected, enchanted, slot, level_min, level_max, level_sum)
-		VALUES ($1,$2,'',0,$3,$3,$4,'',NULL,NULL,$5)
-		ON CONFLICT (edition, item_id) DO UPDATE SET
-		  players = wc.serve_item_wear.players + EXCLUDED.players,
-		  inspected = wc.serve_item_wear.players + EXCLUDED.players,
-		  enchanted = wc.serve_item_wear.enchanted + EXCLUDED.enchanted,
-		  level_sum = wc.serve_item_wear.level_sum + EXCLUDED.level_sum
-		RETURNING players`, edition, itemID, d.players, d.enchanted, d.levelSum).Scan(&players)
-	if err != nil {
-		return err
 	}
 	if players <= 0 {
 		if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_item_wear WHERE edition = $1 AND item_id = $2`, edition, itemID); err != nil {
