@@ -24,6 +24,7 @@ import (
 	"wowcensus.io/go-site/db"
 	"wowcensus.io/go-site/internal/ingest"
 	"wowcensus.io/go-site/internal/ingest/armory"
+	"wowcensus.io/go-site/internal/ingest/auctionator"
 	"wowcensus.io/go-site/internal/ingest/auctions"
 	"wowcensus.io/go-site/internal/ingest/blizzard"
 	"wowcensus.io/go-site/internal/ingest/classicplus"
@@ -263,7 +264,7 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		w := &ingest.Worker{Pool: pool, Spool: s, Adapters: map[string]ingest.Prepare{armory.Kind: armory.Prepare, armory.ResponseKind: armory.PrepareResult}, Plans: map[string]ingest.PreparePlan{companion.Kind: companion.Prepare, inspects.Kind: inspects.Prepare, ledger.Kind: ledger.Prepare, combatlog.Kind: combatlog.Prepare, classicplus.Kind: classicplus.Prepare, discovery.Kind: discovery.Prepare, auctions.Kind: auctions.WithArchive(archive)}, Logf: log.Printf}
+		w := &ingest.Worker{Pool: pool, Spool: s, Adapters: map[string]ingest.Prepare{armory.Kind: armory.Prepare, armory.ResponseKind: armory.PrepareResult}, Plans: map[string]ingest.PreparePlan{companion.Kind: companion.Prepare, inspects.Kind: inspects.Prepare, ledger.Kind: ledger.Prepare, combatlog.Kind: combatlog.Prepare, classicplus.Kind: classicplus.Prepare, auctionator.Kind: auctionator.Prepare, discovery.Kind: discovery.Prepare, auctions.Kind: auctions.WithArchive(archive)}, Logf: log.Printf}
 		w.Guard = func(ctx context.Context) error {
 			if err := ingest.CheckDisk(s.Root); err != nil {
 				return err

@@ -94,3 +94,11 @@ one source row and all 7,165 character rows. Archive paths/import timestamps and
 native identity ids are excluded; all source identity, day, level, guild, count
 and version fields match. Integration tests cover alias folding, region conflicts,
 duplicates and stable-id emissions.
+
+## Auctionator parity
+
+A retained upload (SHA starting `ba32d607`) matches the full Python CLI import
+on 25,011 daily price observations and its source row. Both use explicit US
+region provenance verified against the local source ledger, the original account
+manifest and upload timestamp. Only import timestamps are excluded. Integration
+tests verify duplicate suppression and older-upload guards.

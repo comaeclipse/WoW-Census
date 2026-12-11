@@ -186,7 +186,7 @@ have daily timers. Use those cadences first, retained source counts second.
 | 2: `import-journalator-pg.py`: Journalator archives/decoded uploads, TSM CSV/decoded accounting, Auctionator posting rows, WoWCensus native auctionLog and copied `market` ledgers | `addon_ledger_events`, `addon_ledger_sources` | `addon_auction_sales`, `addon_loot_sources`, `addon_loot_items`, sale-time matching | Ported source events: copied/native logs, decoded Journalator, compressed archives and TSM CSV; one event/key pipeline |
 | 3: `import-combatlog-pg.py`, companion anonymized WoWCombatLog text | `combatlog_files` and per-file `combatlog_npc_names`, `_levels`, `_abilities`, `_places`, `_instances`, `_mechanics`; retained raw file | Cross-file bestiary, class spell summaries (`combatlog-player-stats.py`), place inference | Ported with typed content generations |
 | 4: `import-classicplus-pg.py` / `export-classicplus-savedvariables.js` | `external_classicplus_sources`, `external_classicplus_characters`, source ledger | `merge-classicplus-pg.py` census reconciliation | Ported with alias folding; day-precision source facts remain distinct |
-| 5: `import-auctionator-prices-pg.py` | `auctionator_price_sources`, `auctionator_price_days` | Auction-house matching and price summaries | Pending; requires account/region provenance |
+| 5: `import-auctionator-prices-pg.py` | `auctionator_price_sources`, `auctionator_price_days` | Auction-house matching and price summaries | Ported; requires explicit account/region provenance |
 | 6: `import-foreverpulse-verified-pg.py` | `external_verified_sources`, `external_verified_characters`, source ledger | External-to-census reconciliation | Pending; verified API evidence, not /who |
 | 7: `import-foreverpulse-who-pg.py` | `external_who_sources`, `external_who_batches`, `external_who_sightings`, source ledger | External-to-census reconciliation | Pending; preserve scope and batch conflict checks |
 | 8: `import-dungeon-runs-pg.py`, DungeonJournal character runLog uploads | `dungeon_runs`, `dungeon_run_kills`, `dungeon_run_loot` | Cross-uploader run grouping and dungeon summaries | Pending; source run/key facts only |
@@ -229,3 +229,10 @@ external source tables. Nameless realm aliases require one same-id/same-region
 named realm; overlapping copies choose the later day, sightings, then level.
 Shared identities are resolved before writes, with source rows remaining isolated
 from canonical /who/census observations. Reconciliation is worker-owned.
+
+Auctionator daily prices use `auctionator_prices_v1`, with `account_id`, `region`
+and the manifest's `uploaded_at` on the submission. Unknown-region sources stay
+staged; the parser never guesses an economy's region. Install ids match Python's
+hash, day offsets start at 2020-01-01, and older uploads cannot overwrite newer
+days. These are install/economy observations, not verified auction-house scans;
+the feed house component is `auctionator:<region>:<economy>-<faction>`.

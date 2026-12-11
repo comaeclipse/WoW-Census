@@ -278,7 +278,20 @@ def classicplus(args):
     (args.inputs/'classicplus-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
     if report['differences']:raise SystemExit(1)
 
+
+def auctionator(args):
+    f=Path(r'C:\Users\skarz\Documents\MarketLensData\companion-uploads\addons-20261126-200126\forever\auctionator\cfc5b595-f1b8-45ad-bb43-e9c93ab1080d.lua')
+    raw=f.read_bytes();m=json.loads(f.with_suffix('.json').read_text(encoding='utf-8'))
+    if hashlib.sha256(raw).hexdigest()!='ba32d607928875b40374ee7fd7283eefac542844875316a4bf5592ec28f72925':raise ValueError('retained Auctionator source changed')
+    run([sys.executable,REPO/'tools/import-auctionator-prices-pg.py',f,'--region','us','--dsn',f'host=127.0.0.1 port=5433 user=skarz dbname={args.reference}'])
+    envelope=args.inputs/'auctionator-submission.json';envelope.write_text(json.dumps({'source':'parity-auctionator','id':m['receiptId'],'edition':'forever','region':'us','account_id':m['accountId'],'uploaded_at':m.get('createdAt'),'filename':f.name,'kind':'auctionator_prices_v1','payload':base64.b64encode(raw).decode()}),encoding='utf-8')
+    env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
+    run([args.binary,'import','-file',envelope,'-spool',args.inputs/'native-auctionator-spool'],env)
+    report=compare(args.native,args.reference,['auctionator_price_sources','auctionator_price_days'],exclude=('imported_at',))
+    (args.inputs/'auctionator-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
+    if report['differences']:raise SystemExit(1)
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions','discovery','market','ledger','combatlog','classicplus']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions,'discovery':discovery,'market':market,'ledger':ledger,'combatlog':combatlog,'classicplus':classicplus}[args.job](args)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions','discovery','market','ledger','combatlog','classicplus','auctionator']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions,'discovery':discovery,'market':market,'ledger':ledger,'combatlog':combatlog,'classicplus':classicplus,'auctionator':auctionator}[args.job](args)
 
 if __name__=='__main__':main()
