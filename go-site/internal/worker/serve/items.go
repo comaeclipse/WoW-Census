@@ -42,8 +42,15 @@ func applyWorn(ctx context.Context, tx pgx.Tx, items []feed.Item) error {
 		}
 		return items[i].Key < items[j].Key
 	})
+	// Shared rows are taken once per transaction, in one global order: each
+	// character's advisory lock (sorted keys), then each touched item's lock
+	// and totals (sorted ids), then slot counts (sorted). Two batches that
+	// share items can then never wait on each other in a cycle, and an item's
+	// totals are computed only after its lock is held, so no update is lost.
 	var keys []string
 	seen := map[string]bool{}
+	touched := map[string]map[int]struct{}{}
+	slots := map[string]map[string]int{}
 	for _, it := range items {
 		if it.Kind != ArmoryKind || it.Edition == "" || it.Key == "" {
 			continue
@@ -53,7 +60,23 @@ func applyWorn(ctx context.Context, tx pgx.Tx, items []feed.Item) error {
 			continue
 		}
 		seen[id] = true
-		got, err := applyOneWorn(ctx, tx, it.Edition, it.Key)
+		if touched[it.Edition] == nil {
+			touched[it.Edition] = map[int]struct{}{}
+			slots[it.Edition] = map[string]int{}
+		}
+		got, err := applyOneWorn(ctx, tx, it.Edition, it.Key, touched[it.Edition], slots[it.Edition])
+		if err != nil {
+			return err
+		}
+		keys = append(keys, got...)
+	}
+	editions := make([]string, 0, len(touched))
+	for e := range touched {
+		editions = append(editions, e)
+	}
+	sort.Strings(editions)
+	for _, e := range editions {
+		got, err := flushWorn(ctx, tx, e, touched[e], slots[e])
 		if err != nil {
 			return err
 		}
@@ -62,7 +85,9 @@ func applyWorn(ctx context.Context, tx pgx.Tx, items []feed.Item) error {
 	return feed.Invalidate(ctx, tx, "page", keys)
 }
 
-func applyOneWorn(ctx context.Context, tx pgx.Tx, edition, key string) ([]string, error) {
+// applyOneWorn replaces one character's applied equipment and records which
+// items and slots changed; flushWorn applies those to the shared totals.
+func applyOneWorn(ctx context.Context, tx pgx.Tx, edition, key string, touched map[int]struct{}, slots map[string]int) ([]string, error) {
 	ident, err := identityID(key)
 	if err != nil {
 		return nil, err
@@ -92,32 +117,64 @@ func applyOneWorn(ctx context.Context, tx pgx.Tx, edition, key string) ([]string
 			return nil, err
 		}
 	}
-	touched := map[int]struct{}{}
 	for _, w := range old {
 		touched[w.itemID] = struct{}{}
 	}
 	for _, w := range cur {
 		touched[w.itemID] = struct{}{}
 	}
+	oldSlots, curSlots := slotSet(old), slotSet(cur)
+	for slot := range oldSlots {
+		if _, ok := curSlots[slot]; !ok {
+			slots[slot]--
+		}
+	}
+	for slot := range curSlots {
+		if _, ok := oldSlots[slot]; !ok {
+			slots[slot]++
+		}
+	}
+	if publicID != "" {
+		return []string{"armory-char:" + edition + ":" + publicID}, nil
+	}
+	return nil, nil
+}
+
+// flushWorn locks and recomputes every touched item in id order, then applies
+// the net slot changes in slot order.
+func flushWorn(ctx context.Context, tx pgx.Tx, edition string, touched map[int]struct{}, slots map[string]int) ([]string, error) {
 	ids := make([]int, 0, len(touched))
 	for id := range touched {
 		ids = append(ids, id)
 	}
 	sort.Ints(ids)
+	keys := make([]string, 0, len(ids))
 	for _, id := range ids {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+			fmt.Sprintf("item\n%s\n%d", edition, id)); err != nil {
+			return nil, err
+		}
 		if err := refreshItem(ctx, tx, edition, id); err != nil {
 			return nil, err
 		}
-	}
-	if err := adjustSlots(ctx, tx, edition, slotSet(old), slotSet(cur)); err != nil {
-		return nil, err
-	}
-	keys := make([]string, 0, len(ids)+1)
-	for _, id := range ids {
 		keys = append(keys, fmt.Sprintf("skin:itempage:%s:%d", edition, id))
 	}
-	if publicID != "" {
-		keys = append(keys, "armory-char:"+edition+":"+publicID)
+	names := make([]string, 0, len(slots))
+	for slot, d := range slots {
+		if d != 0 {
+			names = append(names, slot)
+		}
+	}
+	sort.Strings(names)
+	for _, slot := range names {
+		if err := addSlot(ctx, tx, edition, slot, slots[slot]); err != nil {
+			return nil, err
+		}
+	}
+	if len(names) > 0 {
+		if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_item_slot_n WHERE edition = $1 AND n <= 0`, edition); err != nil {
+			return nil, err
+		}
 	}
 	return keys, nil
 }
@@ -339,27 +396,6 @@ func refreshItem(ctx context.Context, tx pgx.Tx, edition string, itemID int) err
 			SELECT 'faction', faction, count(*)::int FROM wc.serve_item_applied
 			 WHERE edition = $1 AND item_id = $2 AND faction <> '' GROUP BY faction
 		) s`, edition, itemID)
-	return err
-}
-
-func adjustSlots(ctx context.Context, tx pgx.Tx, edition string, old, cur map[string]struct{}) error {
-	for slot := range old {
-		if _, ok := cur[slot]; ok {
-			continue
-		}
-		if err := addSlot(ctx, tx, edition, slot, -1); err != nil {
-			return err
-		}
-	}
-	for slot := range cur {
-		if _, ok := old[slot]; ok {
-			continue
-		}
-		if err := addSlot(ctx, tx, edition, slot, 1); err != nil {
-			return err
-		}
-	}
-	_, err := tx.Exec(ctx, `DELETE FROM wc.serve_item_slot_n WHERE edition = $1 AND n <= 0`, edition)
 	return err
 }
 
