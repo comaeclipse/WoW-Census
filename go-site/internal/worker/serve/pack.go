@@ -142,7 +142,28 @@ func packEdition(ctx context.Context, tx pgx.Tx, edition string) (int64, error) 
 	return int64(len(talents.rows) + len(gear.rows)), nil
 }
 
+func backfillDone(ctx context.Context, tx pgx.Tx, edition string) bool {
+	var done bool
+	err := tx.QueryRow(ctx, `SELECT done FROM wc.serve_item_backfill WHERE edition = $1`, edition).Scan(&done)
+	return err == nil && done
+}
+
 func readTalentBuilds(ctx context.Context, tx pgx.Tx, edition string) (talentPack, []string, error) {
+	if backfillDone(ctx, tx, edition) {
+		out, names, err := readProfileSeenTalents(ctx, tx, edition)
+		if err != nil || len(out.rows) > 0 {
+			return out, names, err
+		}
+		return readArmoryTalents(ctx, tx, edition)
+	}
+	out, names, err := readArmoryTalents(ctx, tx, edition)
+	if err != nil || len(out.rows) > 0 {
+		return out, names, err
+	}
+	return readProfileSeenTalents(ctx, tx, edition)
+}
+
+func readProfileSeenTalents(ctx context.Context, tx pgx.Tx, edition string) (talentPack, []string, error) {
 	rows, err := tx.Query(ctx, `SELECT class_file, race, tree, provenance, level, talent_name
 		FROM wc_serve.profile_seen WHERE edition = $1 ORDER BY key COLLATE "C"`, edition)
 	if err != nil {
@@ -191,14 +212,7 @@ func readTalentBuilds(ctx context.Context, tx pgx.Tx, edition string) (talentPac
 	if err := rows.Err(); err != nil {
 		return talentPack{}, nil, err
 	}
-	if len(out.rows) > 0 {
-		return out, names, nil
-	}
-	rows.Close()
-	// profile_seen stays empty where armory rows have no identity_id, because the
-	// feed and the class/race consumer key on that id. The page still packs the
-	// newest profiles directly.
-	return readArmoryTalents(ctx, tx, edition)
+	return out, names, nil
 }
 
 func writeTalents(ctx context.Context, tx pgx.Tx, edition string, now int64, pack talentPack, names []string) error {
@@ -241,11 +255,38 @@ func writeTalents(ctx context.Context, tx pgx.Tx, edition string, now int64, pac
 func readGearBuilds(ctx context.Context, tx pgx.Tx, edition string) (gearPack, error) {
 	pack := gearPack{values: newDict()}
 	itemAt := map[int]int32{}
+	if backfillDone(ctx, tx, edition) {
+		if err := readAppliedGear(ctx, tx, edition, &pack, itemAt); err != nil {
+			return gearPack{}, err
+		}
+		if pack.armory == 0 {
+			if err := readArmoryGear(ctx, tx, edition, &pack, itemAt); err != nil {
+				return gearPack{}, err
+			}
+		}
+	} else {
+		if err := readArmoryGear(ctx, tx, edition, &pack, itemAt); err != nil {
+			return gearPack{}, err
+		}
+		if pack.armory == 0 {
+			if err := readAppliedGear(ctx, tx, edition, &pack, itemAt); err != nil {
+				return gearPack{}, err
+			}
+		}
+	}
+	if err := readInspectGear(ctx, tx, edition, &pack, itemAt); err != nil {
+		return gearPack{}, err
+	}
+	return pack, nil
+}
+
+func readAppliedGear(ctx context.Context, tx pgx.Tx, edition string, pack *gearPack, itemAt map[int]int32) error {
 	rows, err := tx.Query(ctx, `SELECT identity, item_id, slot, name, quality, class_file, race, faction, level, enchanted
 		FROM wc.serve_item_applied WHERE edition = $1 ORDER BY identity, item_id`, edition)
 	if err != nil {
-		return gearPack{}, err
+		return err
 	}
+	defer rows.Close()
 	var cur string
 	var build gearBuild
 	flush := func() {
@@ -263,8 +304,7 @@ func readGearBuilds(ctx context.Context, tx pgx.Tx, edition string) (gearPack, e
 		var itemID, quality, level int
 		var ench bool
 		if err := rows.Scan(&ident, &itemID, &slot, &name, &quality, &cf, &race, &fac, &level, &ench); err != nil {
-			rows.Close()
-			return gearPack{}, err
+			return err
 		}
 		if ident != cur {
 			flush()
@@ -293,20 +333,10 @@ func readGearBuilds(ctx context.Context, tx pgx.Tx, edition string) (gearPack, e
 		}
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return gearPack{}, err
+		return err
 	}
-	rows.Close()
 	flush()
-	if pack.armory == 0 {
-		if err := readArmoryGear(ctx, tx, edition, &pack, itemAt); err != nil {
-			return gearPack{}, err
-		}
-	}
-	if err := readInspectGear(ctx, tx, edition, &pack, itemAt); err != nil {
-		return gearPack{}, err
-	}
-	return pack, nil
+	return nil
 }
 
 func writeGear(ctx context.Context, tx pgx.Tx, edition string, now int64, pack gearPack) error {

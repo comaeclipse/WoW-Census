@@ -17,7 +17,7 @@ const (
 	inspectPackLimit = 10000
 )
 
-func addPacked(out *talentPack, names *[]string, nameAt map[string]int32, c Contribution) {
+func addPacked(out *talentPack, names *[]string, nameAt map[string]int32, c Contribution, faction string) {
 	idx := make([]int32, 0, len(c.Talents))
 	for _, t := range c.Talents {
 		if t.Name == "" {
@@ -34,7 +34,7 @@ func addPacked(out *talentPack, names *[]string, nameAt map[string]int32, c Cont
 	tree := c.buildTree()
 	out.rows = append(out.rows, talentBuild{
 		refs: []int32{
-			out.values.id("classFile", c.ClassFile), out.values.id("race", c.Race), -1, -1,
+			out.values.id("classFile", c.ClassFile), out.values.id("race", c.Race), -1, out.values.id("faction", faction),
 			out.values.id("classification", tree), out.values.id("provenance", c.Provenance),
 		},
 		hybrid:  strings.EqualFold(tree, "hybrid"),
@@ -66,11 +66,11 @@ func readArmoryTalents(ctx context.Context, tx pgx.Tx, edition string) (talentPa
 }
 
 func readArmoryBuildRows(ctx context.Context, tx pgx.Tx, edition string, out *talentPack, names *[]string, nameAt map[string]int32) error {
-	rows, err := tx.Query(ctx, `SELECT s.class_id, s.race_name, s.level,
+	rows, err := tx.Query(ctx, `SELECT s.class_id, s.race_name, s.faction, s.level,
 			b.active_spec_id, b.active_spec_name, b.spec_id, b.class_tree, b.hero_tree,
 			b.trees, b.entries, b.refs, b.ranks
 		FROM (
-			SELECT class_id, race_name, level, region, character_id
+			SELECT class_id, race_name, faction, level, region, character_id
 			FROM marketlens_import.character_armory_profiles
 			WHERE source_game = $1
 			ORDER BY last_login_at DESC NULLS LAST
@@ -91,7 +91,7 @@ func readArmoryBuildRows(ctx context.Context, tx pgx.Tx, edition string, out *ta
 	}
 	type raw struct {
 		classID                         *int
-		race                            *string
+		race, faction                   *string
 		level                           *int
 		active, spec                    *int
 		activeName, classTree, heroTree *string
@@ -103,7 +103,7 @@ func readArmoryBuildRows(ctx context.Context, tx pgx.Tx, edition string, out *ta
 	var all []int32
 	for rows.Next() {
 		var r raw
-		if err := rows.Scan(&r.classID, &r.race, &r.level, &r.active, &r.activeName, &r.spec, &r.classTree, &r.heroTree,
+		if err := rows.Scan(&r.classID, &r.race, &r.faction, &r.level, &r.active, &r.activeName, &r.spec, &r.classTree, &r.heroTree,
 			&r.trees, &r.entries, &r.refs, &r.ranks); err != nil {
 			rows.Close()
 			return err
@@ -141,15 +141,15 @@ func readArmoryBuildRows(ctx context.Context, tx pgx.Tx, edition string, out *ta
 		if !c.kept(edition) {
 			continue
 		}
-		addPacked(out, names, nameAt, c)
+		addPacked(out, names, nameAt, c, textOf(r.faction))
 	}
 	return nil
 }
 
 func readInspectRows(ctx context.Context, tx pgx.Tx, edition string, out *talentPack, names *[]string, nameAt map[string]int32) error {
-	rows, err := tx.Query(ctx, `SELECT class_file, coalesce(race, ''), level, raw_spec_id, nodes_json
+	rows, err := tx.Query(ctx, `SELECT class_file, coalesce(race, ''), coalesce(faction, ''), coalesce(game, ''), level, raw_spec_id, nodes_json
 		FROM (
-			SELECT DISTINCT ON (guid) class_file, race, level, raw_spec_id, nodes_json, inspected_at
+			SELECT DISTINCT ON (guid) class_file, race, faction, game, level, raw_spec_id, nodes_json, inspected_at
 			FROM marketlens_import.character_inspects
 			WHERE source_game = $1
 			ORDER BY guid, inspected_at DESC
@@ -164,10 +164,17 @@ func readInspectRows(ctx context.Context, tx pgx.Tx, edition string, out *talent
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var cf, race, nodes string
+		var cf, race, fac, game, nodes string
 		var level, spec *int64
-		if err := rows.Scan(&cf, &race, &level, &spec, &nodes); err != nil {
+		if err := rows.Scan(&cf, &race, &fac, &game, &level, &spec, &nodes); err != nil {
 			return err
+		}
+		if fac == "" {
+			if strings.HasSuffix(game, "-Alliance") {
+				fac = "Alliance"
+			} else if strings.HasSuffix(game, "-Horde") {
+				fac = "Horde"
+			}
 		}
 		var specID *int
 		if spec != nil {
@@ -180,16 +187,16 @@ func readInspectRows(ctx context.Context, tx pgx.Tx, edition string, out *talent
 		if !c.kept(edition) {
 			continue
 		}
-		addPacked(out, names, nameAt, c)
+		addPacked(out, names, nameAt, c, fac)
 	}
 	return rows.Err()
 }
 
 func readForeverTalents(ctx context.Context, tx pgx.Tx) (talentPack, []string, error) {
-	rows, err := tx.Query(ctx, `SELECT s.region, s.character_id, coalesce(s.class_id, 0), coalesce(s.race_name, ''), coalesce(s.level, 0),
+	rows, err := tx.Query(ctx, `SELECT s.region, s.character_id, coalesce(s.class_id, 0), coalesce(s.race_name, ''), coalesce(s.faction, ''), coalesce(s.level, 0),
 			coalesce(t.specialization_name, ''), coalesce(t.talent_name, '')
 		FROM (
-			SELECT region, character_id, class_id, race_name, level
+			SELECT region, character_id, class_id, race_name, faction, level
 			FROM marketlens_import.forever_armory_profiles
 			ORDER BY last_login_at DESC NULLS LAST
 			LIMIT $1
@@ -209,30 +216,30 @@ func readForeverTalents(ctx context.Context, tx pgx.Tx) (talentPack, []string, e
 		}
 		return talentPack{}, nil, err
 	}
-	defer rows.Close()
 	d := newDict()
 	out := talentPack{values: d}
 	var names []string
 	nameAt := map[string]int32{}
-	var cur string
+	var cur, curFac string
 	var c Contribution
 	flush := func() {
 		if cur == "" || !c.kept("forever") {
 			return
 		}
-		addPacked(&out, &names, nameAt, c)
+		addPacked(&out, &names, nameAt, c, curFac)
 	}
 	for rows.Next() {
-		var region, race, spec, talent string
+		var region, race, fac, spec, talent string
 		var charID int64
 		var classID, level int
-		if err := rows.Scan(&region, &charID, &classID, &race, &level, &spec, &talent); err != nil {
+		if err := rows.Scan(&region, &charID, &classID, &race, &fac, &level, &spec, &talent); err != nil {
+			rows.Close()
 			return talentPack{}, nil, err
 		}
 		id := region + "\t" + strconv.FormatInt(charID, 10)
 		if id != cur {
 			flush()
-			cur = id
+			cur, curFac = id, fac
 			c = Contribution{ClassFile: classFile[classID], Race: race, Classification: spec, Provenance: "armory", Level: level}
 		}
 		if talent != "" {
@@ -240,9 +247,14 @@ func readForeverTalents(ctx context.Context, tx pgx.Tx) (talentPack, []string, e
 		}
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
 		return talentPack{}, nil, err
 	}
+	rows.Close()
 	flush()
+	if err := readInspectRows(ctx, tx, "forever", &out, &names, nameAt); err != nil {
+		return talentPack{}, nil, err
+	}
 	return out, names, nil
 }
 
