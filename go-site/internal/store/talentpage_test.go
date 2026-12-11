@@ -10,7 +10,7 @@ import (
 func TestTalentAndGearPages(t *testing.T) {
 	d := testkit.New(t)
 	d.Exec(t, `
-CREATE SCHEMA marketlens_import;
+CREATE SCHEMA IF NOT EXISTS marketlens_import;
 CREATE TABLE marketlens_import.talent_gear_meta (
   source_game text NOT NULL, page text NOT NULL, last_t bigint NOT NULL, window_days integer NOT NULL,
   truncated boolean NOT NULL, built_at timestamptz NOT NULL, fingerprint text NOT NULL,

@@ -12,7 +12,8 @@ import (
 
 func TestPublicIDTakeoverEvidenceAndStaleRetry(t *testing.T) {
 	d := testkit.New(t)
-	d.Exec(t, `INSERT INTO wc.feed_consumer(name,owner,kinds) VALUES('collision','claude','{character,armory_profile}')`)
+	d.Exec(t, `INSERT INTO wc.feed_consumer(name,owner,kinds) VALUES('collision','claude','{character,armory_profile}');
+	 DELETE FROM wc.feed_consumer WHERE name <> 'collision'`)
 	spool, err := staging.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
