@@ -23,7 +23,12 @@ Long work goes through job_start: setsid nohup on the server with an optional fl
 different agents never run over each other. Job files live in /var/lib/wowcensus-mcp/jobs/<id>/.
 
 Local state (token, pid, daemon log, audit log of every tool call): ~/.wowcensus-mcp/.
-Settings via env: WOWCENSUS_SSH_HOST, WOWCENSUS_SSH_USER, WOWCENSUS_SSH_KEY, WOWCENSUS_MCP_PORT.
+Settings via env: WOWCENSUS_SSH_HOST, WOWCENSUS_GO_HOST, WOWCENSUS_SSH_USER, WOWCENSUS_SSH_KEY,
+WOWCENSUS_MCP_PORT.
+
+Two servers, one SSH connection each: every tool takes `server` = "live" (default, the PHP site) or
+"go" (the Go server 107.170.47.7: staging PostgreSQL 16 cluster 16/replica on port 5433, db
+marketlens; services wowcensus, wcstaging-worker). Its sshd rate-limits too, so the same rules apply.
 """
 
 from __future__ import annotations
@@ -45,6 +50,8 @@ from pathlib import Path
 HOST = os.environ.get("WOWCENSUS_SSH_HOST", "162.243.9.180")
 USER = os.environ.get("WOWCENSUS_SSH_USER", "root")
 KEY = os.environ.get("WOWCENSUS_SSH_KEY", str(Path.home() / ".ssh" / "id_ed25519"))
+# The Go server (wowcensus-go): staging for the Go rewrite, production after cutover.
+GO_HOST = os.environ.get("WOWCENSUS_GO_HOST", "107.170.47.7")
 KNOWN_HOSTS = str(Path.home() / ".ssh" / "known_hosts")
 PORT = int(os.environ.get("WOWCENSUS_MCP_PORT", "47615"))
 PG_FWD_PORT = PORT + 1
@@ -112,7 +119,8 @@ def clip(text: str, limit: int = MAX_OUTPUT) -> str:
 class Remote:
     """The one SSH connection. Every command is a channel on it; it is never opened twice at once."""
 
-    def __init__(self) -> None:
+    def __init__(self, name: str, host: str) -> None:
+        self.name, self.host = name, host
         self.lock = threading.Lock()
         self.channels = threading.BoundedSemaphore(MAX_CHANNELS)
         self.client = None
@@ -125,11 +133,11 @@ class Remote:
         t = self.client.get_transport() if self.client else None
         if t and t.is_active():
             age = int(time.time() - (self.connected_at or time.time()))
-            return f"connected to {USER}@{HOST} for {age // 60} min {age % 60} s"
+            return f"{self.name}: connected to {USER}@{self.host} for {age // 60} min {age % 60} s"
         if self.failed_at:
             wait = max(0, int(COOLDOWN_S - (time.time() - self.failed_at)))
-            return f"NOT connected; last attempt failed: {self.last_error}; automatic retry blocked for {wait} s"
-        return "not connected yet (connects on the first tool call)"
+            return f"{self.name}: NOT connected; last attempt failed: {self.last_error}; automatic retry blocked for {wait} s"
+        return f"{self.name}: not connected yet (connects on the first tool call)"
 
     def transport(self, force: bool = False):
         import paramiko
@@ -157,18 +165,18 @@ class Remote:
             client.load_host_keys(KNOWN_HOSTS)
             client.set_missing_host_key_policy(paramiko.RejectPolicy())
             try:
-                client.connect(HOST, username=USER, key_filename=KEY, timeout=20, banner_timeout=20,
+                client.connect(self.host, username=USER, key_filename=KEY, timeout=20, banner_timeout=20,
                                auth_timeout=20, allow_agent=False, look_for_keys=False)
             except Exception as e:
                 client.close()
                 self.failed_at = time.time()
                 self.last_error = f"{type(e).__name__}: {e}"
-                log(f"connect failed: {self.last_error}")
+                log(f"{self.name}: connect failed: {self.last_error}")
                 raise RuntimeError(f"SSH connect failed: {self.last_error}") from e
             t = client.get_transport()
             t.set_keepalive(30)
             self.client, self.connected_at, self.failed_at, self.last_error = client, time.time(), None, None
-            log(f"connected to {USER}@{HOST}")
+            log(f"connected to {USER}@{self.host}")
             return t
 
     def run(self, command: str, timeout_s: int = 120, stdin: str | None = None) -> tuple[int, str]:
@@ -205,7 +213,26 @@ class Remote:
         return paramiko.SFTPClient.from_transport(self.transport())
 
 
-REMOTE = Remote()
+REMOTE = Remote("live", HOST)
+REMOTES = {"live": REMOTE, "go": Remote("go", GO_HOST)}
+# psql as the database owner on each server: live through its wowcensus role, the Go server as postgres
+# on the staging cluster.
+PSQLS = {"live": PSQL, "go": "sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 -p 5433 -d marketlens"}
+SERVICES = {"live": "nginx php8.3-fpm postgresql",
+            "go": "nginx wowcensus wcstaging-worker wcstaging-seed wcstaging-armory postgresql@16-replica redis-server"}
+GO_LOGS = {
+    "postgres": "/var/log/postgresql/postgresql-16-replica.log",
+    "nginx-error": "/var/log/nginx/error.log",
+    "nginx-access": "/var/log/nginx/access.log",
+    "syslog": "/var/log/syslog",
+    "auth": "/var/log/auth.log",
+}
+
+
+def remote(server: str) -> "Remote":
+    if server not in REMOTES:
+        raise ValueError('server must be "live" or "go"')
+    return REMOTES[server]
 
 
 def log(msg: str) -> None:
@@ -236,7 +263,12 @@ def build_daemon():
                       "marketlens, schema marketlens_import, nginx + php8.3-fpm, releases in /srv/wowcensus/releases with "
                       "/srv/wowcensus/current). All calls share one SSH connection held locally; never use "
                       "a separate ssh/scp to this server. Anything over ~2 minutes must be a job_start job. "
-                      "If SSH is down, stop and tell the user instead of retrying."))
+                      "If SSH is down, stop and tell the user instead of retrying. Every tool also takes "
+                      "server=\"go\": the Go server (107.170.47.7, wowcensus-go) with the Go rewrite's staging "
+                      "PostgreSQL 16 (cluster 16/replica, port 5433, db marketlens, schemas marketlens_import, wc, "
+                      "wc_serve), services wowcensus (web, 127.0.0.1:8090), wcstaging-worker, Redis; binaries in "
+                      "/srv/wcstaging and /srv/wowcensus/current. It has its own single connection; never ssh/scp "
+                      "to it separately either."))
     ro = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
     rw = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
 
@@ -252,20 +284,21 @@ def build_daemon():
             raise ToolError(f"[exit {code}]\n{out}")
         return out
 
-    def sh(command: str, timeout_s: int = 120, stdin: str | None = None):
-        return lambda: REMOTE.run(command, timeout_s, stdin)
+    def sh(command: str, timeout_s: int = 120, stdin: str | None = None, server: str = "live"):
+        return lambda: remote(server).run(command, timeout_s, stdin)
 
     @mcp.tool(annotations=ro, structured_output=False)
-    async def server_status() -> str:
+    async def server_status(server: str = "live") -> str:
         """Load, memory, disk, service states, current release, held wowcensus locks, busy processes and
-        running agent jobs on the live server, in one call."""
+        running agent jobs on a server, in one call. server: "live" (the PHP site, default) or "go" (the Go server 107.170.47.7)."""
+        services = SERVICES.get(server, "")
         script = f"""
 echo "== host"; uptime; free -m | sed -n 1,3p; df -h / | tail -1
-echo; echo "== services"; for s in nginx php8.3-fpm postgresql; do echo "$s $(systemctl is-active $s)"; done
+echo; echo "== services"; for s in {services}; do echo "$s $(systemctl is-active $s)"; done
 echo; echo "== release"; readlink -f /srv/wowcensus/current
 echo; echo "== held locks"; lslocks -n -o COMMAND,PID,PATH 2>/dev/null | grep -E 'wowcensus' || echo none
 echo; echo "== wowcensus work"
-pgrep -af 'wowcensus-|build-census|build-guild|build-forever|pg_dump|pg_restore|import-|rollout' \
+pgrep -af 'wowcensus-|wcworker|wcingest|seed.sh|armory-seed|build-census|build-guild|build-forever|pg_dump|pg_restore|import-|rollout' \
   | grep -v -e pgrep -e 'bash -c' | cut -c1-200 | head -20 || true
 echo; echo "== top cpu"; ps -eo pid,pcpu,pmem,etime,comm --sort=-pcpu | head -8
 echo; echo "== running agent jobs"
@@ -273,13 +306,15 @@ n=0; for d in {JOBS}/*/; do [ -f "$d/exit" ] && continue; [ -f "$d/pid" ] || con
   kill -0 "$(cat "$d/pid")" 2>/dev/null && {{ echo "$(basename "$d")  $(cat "$d/name")  since $(cat "$d/started")"; n=1; }}
 done 2>/dev/null; [ $n = 1 ] || echo none
 """
-        return await call("server_status", {}, sh(script, 60))
+        return await call("server_status", {"server": server}, sh(script, 60, server=server))
 
     @mcp.tool(annotations=ro, structured_output=False)
-    async def read_log(log: str, lines: int = 100, grep: str = "") -> str:
+    async def read_log(log: str, lines: int = 100, grep: str = "", server: str = "live") -> str:
         """Tail a server log. `log` is one of: data-refresh, nginx-error, nginx-access, php-fpm, postgres,
         syslog, auth, `unit:<systemd unit>` (journalctl), or `job:<job id>`. `grep` filters with an extended
-        regex before tailing."""
+        regex before tailing. On server="go" the named logs are postgres, nginx-error, nginx-access, syslog,
+        auth (use unit:wcstaging-worker, unit:wowcensus for the Go services). server: "live" (the PHP site, default) or "go" (the Go server 107.170.47.7)."""
+        logs = GO_LOGS if server == "go" else LOGS
         lines = max(1, min(int(lines), 2000))
         if log.startswith("unit:"):
             unit = log[5:]
@@ -291,17 +326,17 @@ done 2>/dev/null; [ $n = 1 ] || echo none
             if not re.fullmatch(r"[\w.-]+", job):
                 raise ToolError(f"bad job id")
             src = f"cat {JOBS}/{job}/out.log"
-        elif log in LOGS:
-            src = f"tail -n 200000 {LOGS[log]}"
+        elif log in logs:
+            src = f"tail -n 200000 {logs[log]}"
         else:
-            raise ToolError("unknown log; choose one of: " + ", ".join([*LOGS, "unit:<name>", "job:<id>"]))
+            raise ToolError("unknown log; choose one of: " + ", ".join([*logs, "unit:<name>", "job:<id>"]))
         filt = f" | grep -E -- {shlex.quote(grep)}" if grep else ""
-        return await call("read_log", {"log": log, "lines": lines, "grep": grep},
-                          sh(f"set -o pipefail; {src}{filt} | tail -n {lines}", 60))
+        return await call("read_log", {"log": log, "lines": lines, "grep": grep, "server": server},
+                          sh(f"set -o pipefail; {src}{filt} | tail -n {lines}", 60, server=server))
 
     @mcp.tool(annotations=ro, structured_output=False)
-    async def read_file(path: str, start_line: int = 1, lines: int = 400) -> str:
-        """Read part of a text file on the server (absolute path). Secret files are refused."""
+    async def read_file(path: str, start_line: int = 1, lines: int = 400, server: str = "live") -> str:
+        """Read part of a text file on the server (absolute path). Secret files are refused. server: "live" (the PHP site, default) or "go" (the Go server 107.170.47.7)."""
         try:
             path = safe_remote_path(path)
         except ValueError as e:
@@ -310,12 +345,14 @@ done 2>/dev/null; [ $n = 1 ] || echo none
         b = a + max(1, min(int(lines), 5000)) - 1
         q = shlex.quote(path)
         cmd = f"test -f {q} || {{ echo 'no such file'; exit 2; }}; echo \"# $(wc -l < {q}) lines\"; sed -n '{a},{b}p' {q}"
-        return await call("read_file", {"path": path, "start": a}, sh(cmd, 30))
+        return await call("read_file", {"path": path, "start": a, "server": server}, sh(cmd, 30, server=server))
 
     @mcp.tool(annotations=ro, structured_output=False)
-    async def query_db(sql: str, max_rows: int = 200, timeout_s: int = 60) -> str:
-        """Run ONE read-only SQL statement on the live marketlens database (schema marketlens_import, already
-        on the search_path) as role wowcensus, in a READ ONLY transaction (writes fail). Returns CSV with a header row. Use LIMIT; output stops at max_rows."""
+    async def query_db(sql: str, max_rows: int = 200, timeout_s: int = 60, server: str = "live") -> str:
+        """Run ONE read-only SQL statement on the marketlens database (schema marketlens_import, already
+        on the search_path) in a READ ONLY transaction (writes fail): live as role wowcensus, the Go server
+        (server="go") on its staging cluster (port 5433), where wc.* and wc_serve.* hold the Go system's
+        state. Returns CSV with a header row. Use LIMIT; output stops at max_rows."""
         stmt = sql.strip().rstrip(";").strip()
         if not stmt:
             raise ToolError(f"empty statement")
@@ -326,14 +363,15 @@ done 2>/dev/null; [ $n = 1 ] || echo none
         script = (f"BEGIN TRANSACTION READ ONLY;\nSET LOCAL statement_timeout = '{timeout_s}s';\n"
                   f"SET LOCAL lock_timeout = '5s';\nSET LOCAL search_path = {SCHEMA}, public;\n"
                   f"{stmt};\nROLLBACK;\n")
-        cmd = (f"set -o pipefail; {PSQL} --csv -P footer=off | head -n {max_rows + 1}; s=${{PIPESTATUS[0]}}; "
+        psql = PSQLS.get(server, PSQL)
+        cmd = (f"set -o pipefail; {psql} --csv -P footer=off | head -n {max_rows + 1}; s=${{PIPESTATUS[0]}}; "
                f"[ $s = 141 ] && echo '[more rows not shown]' && exit 0; exit $s")
-        return await call("query_db", {"sql": stmt}, sh(cmd, timeout_s + 15, script))
+        return await call("query_db", {"sql": stmt, "server": server}, sh(cmd, timeout_s + 15, script, server))
 
     @mcp.tool(annotations=ro, structured_output=False)
-    async def db_activity() -> str:
-        """Live PostgreSQL activity: every non-idle backend with its age and wait, plus which pids block
-        which. Use this to see running imports, slow page queries and lock waits."""
+    async def db_activity(server: str = "live") -> str:
+        """PostgreSQL activity: every non-idle backend with its age and wait, plus which pids block
+        which. Use this to see running imports, slow page queries and lock waits. server: "live" (the PHP site, default) or "go" (the Go server 107.170.47.7)."""
         script = """\\pset footer off
 SELECT pid, usename, application_name AS app, state, wait_event_type || ':' || wait_event AS wait,
        date_trunc('second', now() - xact_start) AS xact_age,
@@ -344,17 +382,18 @@ WHERE state IS DISTINCT FROM 'idle' AND pid <> pg_backend_pid() AND backend_type
 ORDER BY xact_start NULLS LAST;
 SELECT count(*) FILTER (WHERE state = 'idle') AS idle, count(*) AS total_backends FROM pg_stat_activity;
 """
-        return await call("db_activity", {}, sh(f"{PSQL} --csv", 60, script))
+        return await call("db_activity", {"server": server}, sh(f"{PSQLS.get(server, PSQL)} --csv", 60, script, server))
 
     @mcp.tool(annotations=rw, structured_output=False)
-    async def run(command: str, timeout_s: int = 120) -> str:
-        """Run a bash command on the live server as root and return its output (stdout+stderr) and exit code.
+    async def run(command: str, timeout_s: int = 120, server: str = "live") -> str:
+        """Run a bash command on a server as root and return its output (stdout+stderr) and exit code.
         Killed after timeout_s (max 600). Use job_start for anything longer or anything that must not be
-        interrupted. Never ssh/scp to the server separately."""
+        interrupted. Never ssh/scp to the server separately. server: "live" (the PHP site, default) or "go" (the Go server 107.170.47.7)."""
         timeout_s = max(1, min(int(timeout_s), 600))
-        return await call("run", {"command": command, "timeout_s": timeout_s}, sh(command, timeout_s))
+        return await call("run", {"command": command, "timeout_s": timeout_s, "server": server},
+                          sh(command, timeout_s, server=server))
 
-    def start_job(name: str, command: str, lock: str, wait_for_lock_s: int):
+    def start_job(name: str, command: str, lock: str, wait_for_lock_s: int, server: str = "live"):
         if not re.fullmatch(r"[\w.-]{1,40}", name):
             raise ValueError("name: letters, digits, . _ - only (max 40)")
         lock_path = ""
@@ -384,24 +423,25 @@ if [ -f "$d/exit" ]; then e=$(cat "$d/exit")
 fi
 echo "job {job} running (pid $(cat "$d/pid"))"
 """
-        return REMOTE.run(script, 30, command + "\n")
+        return remote(server).run(script, 30, command + "\n")
 
     @mcp.tool(annotations=rw, structured_output=False)
-    async def job_start(name: str, command: str, lock: str = "", wait_for_lock_s: int = 0) -> str:
+    async def job_start(name: str, command: str, lock: str = "", wait_for_lock_s: int = 0,
+                        server: str = "live") -> str:
         """Start a long bash job on the server detached (setsid nohup) and return at once with its id.
         `lock` makes jobs exclusive: jobs with the same lock name never overlap, from any agent. Use
         lock="data-refresh" for work that must not overlap the census refresh/rollout (DB swaps, census
         rebuilds). With wait_for_lock_s=0 a held lock refuses the job (exit 75); otherwise it waits.
-        Follow with job_status / read_log("job:<id>")."""
-        args = {"name": name, "command": command, "lock": lock, "wait": wait_for_lock_s}
+        Follow with job_status / read_log("job:<id>") on the same server. server: "live" (the PHP site, default) or "go" (the Go server 107.170.47.7)."""
+        args = {"name": name, "command": command, "lock": lock, "wait": wait_for_lock_s, "server": server}
         try:
-            fn = lambda: start_job(name, command, lock, wait_for_lock_s)
+            fn = lambda: start_job(name, command, lock, wait_for_lock_s, server)
             return await call("job_start", args, fn)
         except ValueError as e:
             raise ToolError(f"{e}")
 
     @mcp.tool(annotations=ro, structured_output=False)
-    async def job_status(job_id: str = "", lines: int = 40) -> str:
+    async def job_status(job_id: str = "", lines: int = 40, server: str = "live") -> str:
         """Without job_id: the 20 most recent agent jobs and their state. With job_id: its command, state,
         and the last `lines` of its output."""
         if job_id and not re.fullmatch(r"[\w.-]+", job_id):
@@ -418,10 +458,10 @@ echo "job {job} running (pid $(cat "$d/pid"))"
         else:
             cmd = (state + f'ls -1d {JOBS}/*/ 2>/dev/null | sort | tail -n 20 | while read d; do d=${{d%/}}; '
                    'printf "%s  %s\\n" "$(basename $d)" "$(st $d)"; done; true')
-        return await call("job_status", {"job_id": job_id}, sh(cmd, 30))
+        return await call("job_status", {"job_id": job_id, "server": server}, sh(cmd, 30, server=server))
 
     @mcp.tool(annotations=rw, structured_output=False)
-    async def job_stop(job_id: str) -> str:
+    async def job_stop(job_id: str, server: str = "live") -> str:
         """Stop a running agent job (SIGTERM to its whole process group, SIGKILL after 10 s)."""
         if not re.fullmatch(r"[\w.-]+", job_id):
             raise ToolError(f"bad job id")
@@ -429,7 +469,7 @@ echo "job {job} running (pid $(cat "$d/pid"))"
                'kill -0 $p 2>/dev/null || { echo "not running"; exit 0; }; kill -TERM -- -$p; '
                'for i in $(seq 10); do sleep 1; kill -0 $p 2>/dev/null || { echo stopped; exit 0; }; done; '
                'kill -KILL -- -$p; echo killed')
-        return await call("job_stop", {"job_id": job_id}, sh(cmd, 30))
+        return await call("job_stop", {"job_id": job_id, "server": server}, sh(cmd, 30, server=server))
 
     @mcp.tool(annotations=rw, structured_output=False)
     async def release_rollout() -> str:
@@ -448,9 +488,9 @@ echo "job {job} running (pid $(cat "$d/pid"))"
         return await call("release_rollout", {}, fn)
 
     @mcp.tool(annotations=rw, structured_output=False)
-    async def upload_file(local_path: str, remote_path: str) -> str:
+    async def upload_file(local_path: str, remote_path: str, server: str = "live") -> str:
         """Copy a local file to the server over the shared connection (SFTP). Parent dir must exist.
-        Use this instead of scp."""
+        Use this instead of scp. server: "live" (the PHP site, default) or "go" (the Go server 107.170.47.7)."""
         def fn():
             src = Path(local_path)
             if not src.is_file():
@@ -458,8 +498,9 @@ echo "job {job} running (pid $(cat "$d/pid"))"
             dst = posixpath.normpath(remote_path)
             if not dst.startswith("/"):
                 return 2, "remote path must be absolute"
-            with REMOTE.channels:
-                sftp = REMOTE.sftp()
+            r = remote(server)
+            with r.channels:
+                sftp = r.sftp()
                 try:
                     sftp.put(str(src), dst)
                     size = sftp.stat(dst).st_size
@@ -467,38 +508,42 @@ echo "job {job} running (pid $(cat "$d/pid"))"
                     sftp.close()
             return 0, f"uploaded {src.stat().st_size} bytes -> {dst} ({size} bytes on server)"
 
-        return await call("upload_file", {"local": local_path, "remote": remote_path}, fn)
+        return await call("upload_file", {"local": local_path, "remote": remote_path, "server": server}, fn)
 
     @mcp.tool(annotations=ro, structured_output=False)
-    async def download_file(remote_path: str, local_path: str) -> str:
+    async def download_file(remote_path: str, local_path: str, server: str = "live") -> str:
         """Copy a file from the server to this PC over the shared connection (SFTP). Secret files are
-        refused."""
+        refused. server: "live" (the PHP site, default) or "go" (the Go server 107.170.47.7)."""
         def fn():
             src = safe_remote_path(remote_path)
             dst = Path(local_path)
             dst.parent.mkdir(parents=True, exist_ok=True)
-            with REMOTE.channels:
-                sftp = REMOTE.sftp()
+            r = remote(server)
+            with r.channels:
+                sftp = r.sftp()
                 try:
                     sftp.get(src, str(dst))
                 finally:
                     sftp.close()
             return 0, f"downloaded {src} -> {dst} ({dst.stat().st_size} bytes)"
 
-        return await call("download_file", {"remote": remote_path, "local": local_path}, fn)
+        return await call("download_file", {"remote": remote_path, "local": local_path, "server": server}, fn)
 
     @mcp.tool(annotations=ro, structured_output=False)
-    async def ssh_connection(reconnect: bool = False) -> str:
-        """State of the one SSH connection to live. reconnect=true forces a single new attempt after a
-        failure (at most one per 2 minutes); only do that when the user says so or after waiting out a ban."""
+    async def ssh_connection(reconnect: bool = False, server: str = "") -> str:
+        """State of the SSH connections (one to live, one to the Go server). reconnect=true forces a single
+        new attempt for `server` ("live" or "go") after a failure (at most one per 2 minutes); only do that
+        when the user says so or after waiting out a ban."""
         if not reconnect:
-            return REMOTE.state()
+            return "\n".join(r.state() for r in REMOTES.values())
+        target = server or "live"
 
         def fn():
-            REMOTE.transport(force=True)
-            return 0, REMOTE.state()
+            r = remote(target)
+            r.transport(force=True)
+            return 0, r.state()
 
-        return await call("ssh_connection", {"reconnect": True}, fn)
+        return await call("ssh_connection", {"reconnect": True, "server": target}, fn)
 
     return mcp
 
