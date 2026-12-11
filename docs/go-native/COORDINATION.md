@@ -157,8 +157,8 @@ Migrations 1007 (derived census), 1008 (activity) and 1009 (Armory spec counts).
 
 - A null Armory login stays in the newest-N sample while the edition has fewer than N profiles, and drops out once the Nth login exists. That is the legacy `ORDER BY last_login_at DESC NULLS LAST` cutoff. No correction.
 - Census pages read `wc.census_cnt_combo`, `wc.census_cnt_race_day`, `wc.census_cnt_zone_day`, `wc.census_cnt_guild` and `wc.census_latest`. Race and zone windows are the full days after the cutoff day, plus the cutoff day from `wc.census_member` through `census_member_seen`.
-- The guild list uses `census_cnt_guild_members` and `census_cnt_guild_realm`. The header is one `wc.census_edition_totals` row; `updated_at` is the page's lastT.
-- `serve.Consumers` is not exported in this merge. `character_armory_profiles` is still keyed by `(source_game, region, character_id)`. `character_inspects` has `captured_at` and no `identity_id` or `inspected_at`.
+- The guild list uses `census_cnt_guild_members` and `census_cnt_guild_realm`. Active members are `wc.census_cnt_guild_active`. The header is one `wc.census_edition_totals` row; `updated_at` is the page's lastT. Forever scopes still group by `cgame`.
+- `serve.Consumers(pool)` returns `serve_armory_sample` and `serve_class_race`. Migration 3003 enables both. The Armory login read is `character_armory_profiles` by `(source_game, identity_id)`, ties broken by `(region, character_id)`. The class and race read is the newest `character_inspects` row and the newest `character_armory_builds` row of that profile.
 
 ## Open questions
 

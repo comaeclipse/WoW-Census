@@ -185,6 +185,57 @@ type treePoints struct {
 	Points int
 }
 
+// SelectedTalent is one selected node as an inspect or an Armory build reports it.
+type SelectedTalent struct {
+	Node         string
+	NodeN        int
+	Tree, Branch string
+	Name         string
+	Spell        *int
+	Rank, Max    int
+}
+
+// ClassifiedTalent is that node after describe_build, including the catalog icon.
+type ClassifiedTalent struct {
+	Node, Name, Icon, Branch string
+	Rank, Max                int
+}
+
+// ClassifiedPoints is one tree's spent points.
+type ClassifiedPoints struct {
+	Tree   string
+	Points int
+}
+
+// ClassifyBuild is describe_build(): the spec or tree name, the icon for each
+// selected talent, and the points spent in each tree.
+func ClassifyBuild(edition, classFile string, specID *int, list []SelectedTalent) (string, []ClassifiedTalent, []ClassifiedPoints) {
+	in := make([]listTalent, len(list))
+	for i, t := range list {
+		in[i] = listTalent{Node: t.Node, NodeN: t.NodeN, Tree: t.Tree, Spell: t.Spell, Branch: t.Branch, Name: t.Name, Rank: t.Rank, Max: t.Max}
+	}
+	name, _, talents, points := describeBuild(classFile, specID, in, edition)
+	out := make([]ClassifiedTalent, len(talents))
+	for i, t := range talents {
+		out[i] = ClassifiedTalent{Node: t.Node, Name: t.Name, Icon: t.Icon, Branch: t.Branch, Rank: t.Rank, Max: t.Max}
+	}
+	spent := make([]ClassifiedPoints, len(points))
+	for i, p := range points {
+		spent[i] = ClassifiedPoints{Tree: p.Tree, Points: p.Points}
+	}
+	return name, out, spent
+}
+
+// TalentsFromNodes parses an inspect nodes_json document.
+func TalentsFromNodes(raw string) []SelectedTalent {
+	list := listFromNodes(raw)
+	out := make([]SelectedTalent, len(list))
+	for i, t := range list {
+		out[i] = SelectedTalent{Node: t.Node, NodeN: t.NodeN, Tree: t.Tree, Branch: t.Branch, Name: t.Name, Spell: t.Spell, Rank: t.Rank, Max: t.Max}
+	}
+	return out
+}
+
 func describeBuild(cf string, specID *int, list []listTalent, source string) (string, bool, []sampleTalent, []treePoints) {
 	cat := loadCatalogs()
 	forever := source == "classic-beta" || source == "forever"

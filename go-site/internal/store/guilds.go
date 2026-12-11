@@ -33,11 +33,14 @@ type GuildMemberRow struct {
 
 // CensusGuildMembers is every character whose latest sighting is in one of the (game, guild) pairs.
 func (s *Store) CensusGuildMembers(ctx context.Context, source string, games, guilds []string) ([]GuildMemberRow, error) {
-	rows, err := s.db.Query(ctx, `SELECT c.cgame, c.guild, c.character_key, c.name, c.level, c.race, c.class_file, c.zone, c.realm,
-			c.first_seen, c.last_seen
-		FROM marketlens_import.census_characters c
-		WHERE c.source_game=$1 AND c.rn=1 AND c.guild <> '' AND (c.cgame, c.guild) IN (SELECT * FROM unnest($2::text[], $3::text[]))
-		ORDER BY c.level DESC NULLS LAST, c.name COLLATE "C"`, source, games, guilds)
+	rows, err := s.db.Query(ctx, `SELECT m.cgame, m.guild, m.character_key, ch.name, m.level, m.race, m.class_file, m.zone, ch.realm,
+			ch.first_seen, m.last_seen
+		FROM wc.census_member m
+		LEFT JOIN marketlens_import.characters ch
+			ON ch.game = m.game AND ch.source_game = m.edition AND ch.character_key = m.character_key
+		WHERE m.edition = $1 AND m.counted AND m.guild <> ''
+			AND (m.cgame, m.guild) IN (SELECT * FROM unnest($2::text[], $3::text[]))
+		ORDER BY m.level DESC NULLS LAST, ch.name COLLATE "C"`, source, games, guilds)
 	return collect(rows, err, func(r pgx.Rows) (GuildMemberRow, error) {
 		var m GuildMemberRow
 		return m, r.Scan(&m.Game, &m.Guild, &m.Ckey, &m.Name, &m.Level, &m.Race, &m.ClassFile, &m.Zone, &m.Realm, &m.FirstSeen, &m.LastSeen)
@@ -128,21 +131,21 @@ func (s *Store) RosterActivity(ctx context.Context, source string, req []RosterR
 		return out, nil
 	}
 	forever := source == "forever"
-	profile, profileSource, censusRealm := "character_armory_profiles", "AND p.source_game=$2", `AND regexp_replace(lower(c.realm), '[^[:alnum:]]', '', 'g')=r.realm_key`
+	profile, profileSource, nameRealm := "character_armory_profiles", "AND p.source_game=$2", `AND regexp_replace(lower(ch.realm), '[^[:alnum:]]', '', 'g')=r.realm_key`
 	if forever {
-		profile, profileSource, censusRealm = "forever_armory_profiles", "AND $2::text IS NOT NULL", ""
+		profile, profileSource, nameRealm = "forever_armory_profiles", "AND $2::text IS NOT NULL", ""
 	}
 	payload, _ := json.Marshal(req)
-	// The newest sighting per member is one hash join over the edition's census rows (the PHP original
-	// looked each member up in turn, which scans census_characters once per member without a name index).
-	// Only sightings newer than both login times can win the greatest(), so dropping that filter changes nothing.
+	// Sightings are the member rows. The name match is characters, because
+	// wc.census_member is keyed by identity and does not store the name.
 	rows, err := s.db.Query(ctx, `WITH requested AS (
 			SELECT * FROM jsonb_to_recordset($1::jsonb) r(region text, character_id bigint, name_key text, realm_key text)
 		), sighting AS (
-			SELECT r.region, r.character_id, max(c.last_seen) AS last_seen
+			SELECT r.region, r.character_id, max(m.last_seen) AS last_seen
 			FROM requested r
-			JOIN marketlens_import.census_characters c ON c.source_game=$2 AND lower(c.name)=r.name_key `+censusRealm+`
-			WHERE c.last_seen>=$3 AND marketlens_import.collection_region_at(c.game,c.last_seen)=r.region
+			JOIN marketlens_import.characters ch ON ch.source_game=$2 AND lower(ch.name)=r.name_key `+nameRealm+`
+			JOIN wc.census_member m ON m.edition=ch.source_game AND m.game=ch.game AND m.character_key=ch.character_key AND m.counted
+			WHERE m.last_seen>=$3 AND marketlens_import.collection_region_at(m.game,m.last_seen)=r.region
 			GROUP BY r.region, r.character_id
 		), activity AS (
 			SELECT r.region, r.character_id,
@@ -403,41 +406,19 @@ func (s *Store) GuildInspects(ctx context.Context, source string, keys []string)
 	return list, l, err
 }
 
-// GuildView is census_guild_views.data for the edition's first realm and faction (realm 'all', faction 'all').
-func (s *Store) GuildView(ctx context.Context, source string) (string, string, error) {
-	var data, version string
-	err := s.db.QueryRow(ctx, `SELECT v.data, v.version FROM marketlens_import.census_guild_views v
-		JOIN marketlens_import.census_cache_meta m ON m.version = v.version
-		WHERE v.source_game=$1 AND v.realm='all' AND v.faction='all'`, source).Scan(&data, &version)
-	if err == pgx.ErrNoRows || (err != nil && missingTable(err)) {
-		return "", "", nil
-	}
-	return data, version, err
+// GuildView used to return the published census_guild_views document. The guild
+// pages read wc.census_cnt_guild and wc.census_edition_totals instead.
+func (s *Store) GuildView(context.Context, string) (string, string, error) {
+	return "", "", nil
 }
 
 // GuildViewRow is one realm x faction view of census_guild_views.
 type GuildViewRow struct{ Realm, Faction, Data string }
 
-// GuildViews is every realm x faction guild view built for the published census.
-func (s *Store) GuildViews(ctx context.Context, source string) ([]GuildViewRow, error) {
-	rows, err := s.db.Query(ctx, `SELECT v.realm, v.faction, v.data FROM marketlens_import.census_guild_views v
-		JOIN marketlens_import.census_cache_meta m ON m.version = v.version WHERE v.source_game=$1`, source)
-	if err != nil {
-		if missingTable(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	defer rows.Close()
-	var out []GuildViewRow
-	for rows.Next() {
-		var r GuildViewRow
-		if err := rows.Scan(&r.Realm, &r.Faction, &r.Data); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+// GuildViews used to return every census_guild_views document. Realm and faction
+// panes are built from wc.census_cnt_guild, grouped by cgame.
+func (s *Store) GuildViews(context.Context, string) ([]GuildViewRow, error) {
+	return nil, nil
 }
 
 type RosterSnapshot struct {
@@ -500,16 +481,17 @@ func (s *Store) ProfileActiveCounts(ctx context.Context, source string, cutoff i
 	return list, err == nil, err
 }
 
-// CensusGuildActive is census_guild_active for the published census: guild id -> active members.
-func (s *Store) CensusGuildActive(ctx context.Context, source, version string) (map[string]int, error) {
-	rows, err := s.db.Query(ctx, `SELECT guild_id, members FROM marketlens_import.census_guild_active WHERE version=$1 AND source_game=$2`, version, source)
-	list, err := collect(rows, err, func(r pgx.Rows) (GuildSpec, error) {
-		var g GuildSpec
-		return g, r.Scan(&g.Class, &g.N)
+// CensusGuildActive is members seen since 2026-09-23, keyed by cgame and guild.
+func (s *Store) CensusGuildActive(ctx context.Context, source string) (map[string]int, error) {
+	rows, err := s.db.Query(ctx, `SELECT cgame, guild, n FROM wc.census_cnt_guild_active
+		WHERE edition = $1 AND n > 0`, source)
+	list, err := collect(rows, err, func(r pgx.Rows) (GuildCount, error) {
+		var g GuildCount
+		return g, r.Scan(&g.CGame, &g.Guild, &g.Members)
 	})
 	out := map[string]int{}
 	for _, g := range list {
-		out[g.Class] = g.N
+		out[g.CGame+"\n"+g.Guild] = g.Members
 	}
 	return out, err
 }

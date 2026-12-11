@@ -125,7 +125,7 @@ func (s *Store) HomeUpdateTimes(ctx context.Context, sources []string) (map[stri
 				ORDER BY fetched_at DESC NULLS LAST LIMIT 1`)
 		},
 		func() error {
-			return merge(`SELECT source_game, last_observed::bigint FROM marketlens_import.homepage_observation_stats`)
+			return merge(`SELECT edition, last_observed FROM wc.home_activity_stats`)
 		},
 	}
 	for _, f := range steps {
@@ -152,8 +152,8 @@ type HomeObservation struct {
 }
 
 func (s *Store) HomeObservations(ctx context.Context) (map[string]HomeObservation, error) {
-	rows, err := s.db.Query(ctx, `SELECT source_game, coalesce(tracked,0)::bigint, coalesce(seen_7d,0)::bigint, coalesce(prior_7d,0)::bigint,
-		coalesce(daily::bigint[], '{}'), coalesce(last_observed,0)::bigint FROM marketlens_import.homepage_observation_stats`)
+	rows, err := s.db.Query(ctx, `SELECT edition, tracked, seen_7d, prior_7d, daily, last_observed
+		FROM wc.home_activity_stats`)
 	if err != nil {
 		if missingTable(err) {
 			return map[string]HomeObservation{}, nil
@@ -180,11 +180,41 @@ type RealmRow struct {
 	N, Week, Day                 int64
 }
 
-// SeenRows used to be the precomputed first-seen cohorts. Those are not a
-// wc.census_cnt_* counter, so the page stays empty instead of reading the
-// retired census_seen_rows table.
-func (s *Store) SeenRows(context.Context, string) (firsts, spans string, err error) {
-	return "", "", nil
+// SeenSpan is one edition's seen_activity_rows() summary.
+type SeenSpan struct {
+	LastDay                      int64
+	N7, P7, N30, P30, Nall, Pall int64
+}
+
+// SeenCohort is new characters on one day, or distinct characters that day.
+// Span is all, 30, 7, or day.
+type SeenCohort struct {
+	Span   string
+	Day, N int64
+}
+
+// SeenActivity reads wc.census_seen_spans and wc.census_seen_window for one edition.
+func (s *Store) SeenActivity(ctx context.Context, source string) (*SeenSpan, []SeenCohort, error) {
+	var sp SeenSpan
+	err := s.db.QueryRow(ctx, `SELECT last_day, n7, p7, n30, p30, nall, pall
+		FROM wc.census_seen_spans WHERE edition = $1`, source).
+		Scan(&sp.LastDay, &sp.N7, &sp.P7, &sp.N30, &sp.P30, &sp.Nall, &sp.Pall)
+	if err == pgx.ErrNoRows || missingTable(err) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := s.db.Query(ctx, `SELECT span, day, n FROM wc.census_seen_window
+		WHERE edition = $1 ORDER BY span, day`, source)
+	cohorts, err := collect(rows, err, func(r pgx.Rows) (SeenCohort, error) {
+		var c SeenCohort
+		return c, r.Scan(&c.Span, &c.Day, &c.N)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return &sp, cohorts, nil
 }
 
 // RetailSpecs is retail_database_specs(): armory_spec_meta and armory_spec_counts.
@@ -196,15 +226,15 @@ type RetailSpecs struct {
 
 func (s *Store) RetailDatabaseSpecs(ctx context.Context) (*RetailSpecs, error) {
 	out := &RetailSpecs{Specs: map[int64]int64{}}
-	err := s.db.QueryRow(ctx, `SELECT coalesce(characters,0)::bigint, coalesce(with_spec,0)::bigint, coalesce(with_talents,0)::bigint, fetched_at::timestamptz
-		FROM marketlens_import.armory_spec_meta WHERE source_game='retail'`).Scan(&out.Characters, &out.WithSpec, &out.WithTalents, &out.FetchedAt)
+	err := s.db.QueryRow(ctx, `SELECT characters, with_spec, with_talents, fetched_at
+		FROM wc.armory_spec_totals WHERE edition = 'retail'`).Scan(&out.Characters, &out.WithSpec, &out.WithTalents, &out.FetchedAt)
 	if errors.Is(err, pgx.ErrNoRows) || err != nil && missingTable(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT spec_id::bigint, coalesce(characters,0)::bigint FROM marketlens_import.armory_spec_counts WHERE source_game='retail'`)
+	rows, err := s.db.Query(ctx, `SELECT spec_id::bigint, n FROM wc.armory_spec_cnt WHERE edition = 'retail' AND n <> 0`)
 	if err != nil {
 		return nil, err
 	}

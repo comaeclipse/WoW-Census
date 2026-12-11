@@ -18,6 +18,17 @@ type GuildHeader struct {
 	Guilds, Guilded, Surveyed, LastT int64
 }
 
+// GuildCollections is the distinct cgame values that have guild members.
+// The realm index starts with (edition, cgame).
+func (s *Store) GuildCollections(ctx context.Context, source string) ([]string, error) {
+	rows, err := s.db.Query(ctx, `SELECT DISTINCT cgame FROM wc.census_cnt_guild
+		WHERE edition = $1 AND n > 0 ORDER BY cgame`, source)
+	return collect(rows, err, func(r pgx.Rows) (string, error) {
+		var g string
+		return g, r.Scan(&g)
+	})
+}
+
 // TopGuildCounts is the first page of guilds in member order. after is the
 // previous page's last row; nil after starts at the largest guild.
 // The index is census_cnt_guild_members (edition, n DESC, cgame, guild).
