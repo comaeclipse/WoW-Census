@@ -607,18 +607,11 @@ func (s *Server) mdCombos(ctx context.Context, ed *store.Edition) (string, error
 // ---- talents (Talents.php render_talents_html, talent_markup, Markdown.php talent_summary)
 
 func (s *Server) mdTalentRecords(ctx context.Context, ed *store.Edition) ([]sampleRecord, error) {
-	if ed.Key == "forever" {
-		p, err := s.store.ForeverTalentPacked(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return foreverTalentRecords(p), nil
-	}
-	set, err := s.samplesFor(ctx, ed.Key)
+	p, err := s.talentPacked(ctx, ed.Key)
 	if err != nil {
 		return nil, err
 	}
-	return set.Records, nil
+	return foreverTalentRecords(p), nil
 }
 
 var reAnchorJunk = regexp.MustCompile(`[^a-z0-9]+`)
@@ -854,31 +847,13 @@ var mdGearGroups = []struct {
 	{"Tabard", []int{19}}}
 
 func (s *Server) mdGear(ctx context.Context, ed *store.Edition) (string, error) {
-	var records []sampleRecord
-	var lastT, inspect, armory int64
-	if ed.Key == "forever" {
-		p, err := s.store.ForeverGearPacked(ctx)
-		if err != nil {
-			return "", err
-		}
-		records, lastT = foreverGearRecords(p), p.LastT
-		var ok bool
-		if inspect, ok = p.Sources["inspect"]; !ok {
-			inspect = int64(len(p.Rows))
-		}
-		armory = p.Sources["armory"]
-	} else {
-		set, err := s.samplesFor(ctx, ed.Key)
-		if err != nil {
-			return "", err
-		}
-		lastT, inspect, armory = set.LastT, set.InspectUsed, set.ArmoryUsed
-		for _, rec := range set.Records {
-			if len(rec.Gear) > 0 {
-				records = append(records, rec)
-			}
-		}
+	p, err := s.gearPacked(ctx, ed.Key)
+	if err != nil {
+		return "", err
 	}
+	records := foreverGearRecords(p)
+	lastT := p.LastT
+	inspect, armory := gearCounts(p)
 	itemBase := "/" + ed.Dir + "/item/"
 	type item struct {
 		id      int64
@@ -1001,37 +976,52 @@ func (s *Server) mdGear(ctx context.Context, ed *store.Edition) (string, error) 
 // ---- guilds (Guilds.php render_guild_html)
 
 func (s *Server) mdGuilds(ctx context.Context, ed *store.Edition) (string, error) {
-	c, err := s.mdLoadCensus(ctx, ed.Key)
+	guilds, err := s.guildsFromCounts(ctx, ed.Key)
 	if err != nil {
 		return "", err
 	}
-	realms, factions, namer, err := s.editionDims(ctx, ed.Key, c)
+	header, err := s.store.GuildCensusHeader(ctx, ed.Key)
 	if err != nil {
 		return "", err
 	}
-	rows, err := s.store.GuildViews(ctx, ed.Key)
-	if err != nil {
-		return "", err
-	}
-	data := map[string]string{}
-	for _, r := range rows {
-		data[r.Realm+"\n"+r.Faction] = r.Data
-	}
-	var panes strings.Builder
-	for _, r := range realms {
-		for _, f := range factions {
-			raw, ok := data[r+"\n"+f]
-			if !ok {
-				continue
-			}
-			snap, err := guildSnap(ed, raw)
-			if err != nil {
-				return "", err
-			}
-			panes.WriteString(`<div class="vpane">` + mdGuildView(snap, namer) + `</div>`)
+	var rows strings.Builder
+	n := 0
+	for _, g := range guilds {
+		if g.Faction != "Alliance" && g.Faction != "Horde" {
+			continue
 		}
+		n++
+		if n > 100 {
+			break
+		}
+		scope := g.Realm
+		if scope != "" {
+			scope += " · "
+		}
+		scope += g.Faction
+		rows.WriteString(`<tr><td class="rank">` + strconv.Itoa(n) + `</td><td>&lt;` + phpEsc(guildDisplayName(g.Name)) + `&gt;</td><td class="scope">` +
+			phpEsc(scope) + `</td><td class="members">` + commas(int64(g.Members)) + `</td></tr>`)
 	}
-	wrap := "<div class=\"wrap\">\n  " + panes.String() + "\n  " + generatedNote() + "\n</div>"
+	count := header.Guilds
+	if count == 0 {
+		count = int64(len(guilds))
+	}
+	updated := "&mdash;"
+	if header.LastT != 0 {
+		updated = time.Unix(header.LastT, 0).UTC().Format("2006-01-02")
+	}
+	tiles := `<div class="tile"><div class="k">Guilds found</div><div class="v">` + commas(count) + `</div><div class="s">distinct realm guilds</div></div>` +
+		`<div class="tile"><div class="k">Guilded characters</div><div class="v">` + commas(header.Guilded) + `</div><div class="s">latest known guild</div></div>` +
+		`<div class="tile"><div class="k">Surveyed</div><div class="v">` + commas(header.Surveyed) + `</div><div class="s">unique characters</div></div>` +
+		`<div class="tile"><div class="k">Updated</div><div class="v">` + updated + `</div><div class="s">largest guilds</div></div>`
+	body := `<div class="panel"><p class="hint">No guilded characters were found for this selection yet.</p></div>`
+	if rows.Len() > 0 {
+		body = `<div class="panel census"><div class="ptitle">Most popular guilds</div>` +
+			`<p class="hint" style="margin-top:0">Ranked by unique surveyed characters whose latest recorded guild matches this name.</p>` +
+			`<table class="guildtable"><thead><tr><th class="rank">#</th><th>Guild</th><th class="scope">Realm · faction</th>` +
+			`<th class="members">Characters</th></tr></thead><tbody>` + rows.String() + `</tbody></table></div>`
+	}
+	wrap := "<div class=\"wrap\">\n  <section class=\"tiles\">" + tiles + "</section>" + body + "\n  " + generatedNote() + "\n</div>"
 	label := seoLabel(ed.Label)
 	return mdDoc(label+" Guilds by Realm – WoWCensus",
 		label+" guild activity by realm and faction: the guilds with the most characters seen and how large they are, from sampled /who results.",
@@ -1587,22 +1577,8 @@ func mdMarketView(sum *mvSummary, analysisLabel, realmText string, link func(*me
 func (s *Server) mdRaceModel(ctx context.Context, ed *store.Edition) (map[string]raceProfile, error) {
 	var model map[string]raceProfile
 	_, err := cache.Get(ctx, s.cache, "md:racemodel:"+ed.Key, &model, func(ctx context.Context) (map[string]raceProfile, error) {
-		if ed.Key == "forever" {
-			st, err := s.store.ForeverRaceProfileTables(ctx)
-			if err != nil {
-				return nil, err
-			}
-			return foreverRaceProfiles(st), nil
-		}
-		set, err := s.samplesFor(ctx, ed.Key)
-		if err != nil {
-			return nil, err
-		}
-		out := map[string]raceProfile{}
-		for _, d := range raceSets[ed.Key] {
-			out[d.Race] = raceProfileOf(set.Records, d.Race, ed.Key)
-		}
-		return out, nil
+		_, model, err := s.storedProfiles(ctx, ed.Key)
+		return model, err
 	})
 	return model, err
 }
@@ -1802,22 +1778,8 @@ func (s *Server) mdRace(ctx context.Context, ed *store.Edition, def raceDef) (st
 func (s *Server) mdClassModel(ctx context.Context, ed *store.Edition) (map[string]classProfile, error) {
 	var model map[string]classProfile
 	_, err := cache.Get(ctx, s.cache, "md:classmodel:"+ed.Key, &model, func(ctx context.Context) (map[string]classProfile, error) {
-		if ed.Key == "forever" {
-			raw, err := s.store.ForeverClassRollup(ctx)
-			if err != nil {
-				return nil, err
-			}
-			return foreverClassProfiles(raw)
-		}
-		set, err := s.samplesFor(ctx, ed.Key)
-		if err != nil {
-			return nil, err
-		}
-		out := map[string]classProfile{}
-		for _, c := range profileClassList(ed.Key) {
-			out[c] = classProfileOf(set.Records, c, ed.Key)
-		}
-		return out, nil
+		model, _, err := s.storedProfiles(ctx, ed.Key)
+		return model, err
 	})
 	return model, err
 }

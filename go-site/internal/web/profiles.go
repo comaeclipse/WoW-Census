@@ -921,24 +921,9 @@ func (s *Server) profileRoutes(ed store.Edition) map[string]http.HandlerFunc {
 
 func (s *Server) classPage(w http.ResponseWriter, r *http.Request, ed store.Edition, slug, cf string) {
 	data, err := cached(s, w, r, "skin:classes:"+ed.Key, func(ctx context.Context) (string, error) {
-		var model map[string]classProfile
-		if ed.Key == "forever" {
-			raw, err := s.store.ForeverClassRollup(ctx)
-			if err != nil {
-				return "", err
-			}
-			if model, err = foreverClassProfiles(raw); err != nil {
-				return "", err
-			}
-		} else {
-			set, err := s.samplesFor(ctx, ed.Key)
-			if err != nil {
-				return "", err
-			}
-			model = map[string]classProfile{}
-			for _, c := range profileClassList(ed.Key) {
-				model[c] = classProfileOf(set.Records, c, ed.Key)
-			}
+		model, _, err := s.storedProfiles(ctx, ed.Key)
+		if err != nil {
+			return "", err
 		}
 		return jsData(classesData(&ed, model)), nil
 	})
@@ -977,22 +962,9 @@ func (s *Server) classPage(w http.ResponseWriter, r *http.Request, ed store.Edit
 
 func (s *Server) racePage(w http.ResponseWriter, r *http.Request, ed store.Edition, slug string, def raceDef) {
 	data, err := cached(s, w, r, "skin:races:"+ed.Key, func(ctx context.Context) (string, error) {
-		var model map[string]raceProfile
-		if ed.Key == "forever" {
-			st, err := s.store.ForeverRaceProfileTables(ctx)
-			if err != nil {
-				return "", err
-			}
-			model = foreverRaceProfiles(st)
-		} else {
-			set, err := s.samplesFor(ctx, ed.Key)
-			if err != nil {
-				return "", err
-			}
-			model = map[string]raceProfile{}
-			for _, d := range raceSets[ed.Key] {
-				model[d.Race] = raceProfileOf(set.Records, d.Race, ed.Key)
-			}
+		_, model, err := s.storedProfiles(ctx, ed.Key)
+		if err != nil {
+			return "", err
 		}
 		return jsData(racesData(&ed, model)), nil
 	})
