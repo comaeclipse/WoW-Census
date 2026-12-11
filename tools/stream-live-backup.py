@@ -15,7 +15,13 @@ ROOT = Path(__file__).resolve().parents[1]
 HOST = "root@162.243.9.180"
 
 
-def daemon(command: str, timeout: int = 60) -> str:
+def daemon(command: str, timeout: int = 60, tries: int = 3) -> str:
+    for attempt in range(tries):
+        r = subprocess.run([sys.executable, str(ROOT / "tools/wowcensus-mcp.py"), "call", "run",
+                            json.dumps({"command": command, "timeout_s": timeout})], capture_output=True, text=True)
+        if r.returncode == 0:
+            return r.stdout.strip()
+        time.sleep(10)
     r = subprocess.run([sys.executable, str(ROOT / "tools/wowcensus-mcp.py"), "call", "run",
                         json.dumps({"command": command, "timeout_s": timeout})], capture_output=True, text=True)
     if r.returncode:
