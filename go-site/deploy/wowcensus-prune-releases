@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Keep current/referenced releases, five newest rollback releases, and 48h of releases."""
+import argparse
+import datetime as dt
+import fcntl
+import os
+from pathlib import Path
+import re
+import shutil
+import time
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--apply', action='store_true', help='Delete candidates; default is dry run')
+args = parser.parse_args()
+lock = open('/run/wowcensus-prune-releases.lock', 'w')
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    print('SKIP: cleanup already running')
+    raise SystemExit(0)
+root = Path('/srv/wowcensus/releases')
+if root.is_symlink() or root.resolve() != root:
+    raise SystemExit('Refusing unexpected release root')
+# PHP releases are 20YYMMDD-name; Go releases are 20YYMMDDhhmmss.
+pattern = re.compile(r'^20\d{6}(-[A-Za-z0-9_.-]+|\d{6})$')
+now = time.time()
+releases = sorted((p for p in root.iterdir() if not p.is_symlink() and p.is_dir() and pattern.fullmatch(p.name)), key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+
+def referenced():
+    protected = set()
+    def protect(value):
+        # Also protect paths recorded with an accidental trailing CR.
+        value = value.strip()
+        if value.startswith(str(root) + '/'):
+            protected.add(value[len(str(root)) + 1:].split('/')[0])
+    for p in root.parent.iterdir():
+        if p.is_symlink():
+            protect(str(p.resolve()))
+    for name in ('code-rollout',):
+        p = Path('/var/lib/wowcensus') / name
+        if p.exists():
+            protect(p.read_text())
+    for proc in Path('/proc').iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            protect(os.readlink(proc / 'cwd'))
+            cmd = (proc / 'cmdline').read_bytes().decode(errors='replace')
+            for match in re.finditer(re.escape(str(root)) + r'/([A-Za-z0-9_.-]+)', cmd):
+                protected.add(match[1])
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+    return protected
+
+active = Path('/srv/wowcensus/current').resolve()
+if active.parent != root or not active.is_dir():
+    raise SystemExit('Refusing cleanup: active release is invalid')
+rollback = {p.name for p in [p for p in releases if p != active][:5]}
+protected = referenced() | rollback | {active.name}
+before = shutil.disk_usage(root).free
+removed = 0
+for p in releases:
+    date = dt.datetime.strptime(p.name[:8], '%Y%m%d').replace(tzinfo=dt.timezone.utc).timestamp()
+    if p.name in protected or now - max(date, p.stat().st_mtime) < 48 * 3600:
+        print('KEEP', p.name)
+        continue
+    # Recheck references immediately before deletion and reject paths outside the root.
+    if p.name in referenced() or p.is_symlink() or p.resolve().parent != root:
+        print('KEEP referenced/changed', p.name)
+        continue
+    print('DELETE' if args.apply else 'WOULD_DELETE', p.name, flush=True)
+    if args.apply:
+        shutil.rmtree(p)
+    removed += 1
+print(f'mode={"apply" if args.apply else "dry-run"} candidates={removed} free_before_GiB={before/2**30:.2f} free_after_GiB={shutil.disk_usage(root).free/2**30:.2f}', flush=True)

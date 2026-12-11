@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily release pruning
+
+[Timer]
+OnCalendar=*-*-* 09:30
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

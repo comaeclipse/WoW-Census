@@ -1,0 +1,6 @@
+[Unit]
+Description=Prune old wowcensus releases (keeps current, referenced, 5 rollbacks, 48 h)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/wowcensus-prune-releases --apply

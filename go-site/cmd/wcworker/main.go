@@ -28,8 +28,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"wowcensus.io/go-site/db"
+	"wowcensus.io/go-site/internal/ingest/disk"
 	"wowcensus.io/go-site/internal/worker/census"
 	"wowcensus.io/go-site/internal/worker/legacy"
+	"wowcensus.io/go-site/internal/worker/maint"
 	"wowcensus.io/go-site/internal/worker/sched"
 	"wowcensus.io/go-site/internal/worker/serve"
 )
@@ -42,12 +44,12 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer pool.Close()
-	maint := pool
+	maintPool := pool
 	if u := os.Getenv("WC_MAINT_URL"); u != "" {
-		if maint, err = openPool(ctx, u, 2); err != nil {
+		if maintPool, err = openPool(ctx, u, 2); err != nil {
 			return err
 		}
-		defer maint.Close()
+		defer maintPool.Close()
 	}
 	dataPath := envOr("WC_DATA_PATH", "/var/lib/postgresql")
 	minGiB, _ := strconv.Atoi(envOr("WC_MIN_FREE_GIB", "12"))
@@ -65,13 +67,18 @@ func run(ctx context.Context) error {
 		consumers = append(consumers, sched.Consumer{Name: legacy.Consumer, Batch: 2000, Apply: legacy.Apply})
 	}
 	health := sched.HealthSample(dataPath, nil)
-	health.Pool = maint
+	health.Pool = maintPool
 	retention := sched.JobRunRetention()
-	retention.Pool = maint
+	retention.Pool = maintPool
+	jobs := append([]sched.Job{health, retention}, census.Jobs()...)
+	for _, j := range maint.Jobs() {
+		j.Pool = maintPool
+		jobs = append(jobs, j)
+	}
 	s := &sched.Scheduler{
 		Pool:      pool,
 		Areas:     strings.Split(envOr("WC_AREAS", "census,serving,maintenance"), ","),
-		Jobs:      append([]sched.Job{health, retention}, census.Jobs()...),
+		Jobs:      jobs,
 		Consumers: consumers,
 		DiskPath:  dataPath,
 		MinFree:   uint64(minGiB) << 30,
@@ -82,6 +89,13 @@ func run(ctx context.Context) error {
 		names[i] = c.Name
 	}
 	log.Printf("wcworker: areas %v, consumers %v, disk guard %d GiB on %s", s.Areas, names, minGiB, dataPath)
+	if tmp := os.Getenv("WC_PG_TEMP_DIR"); tmp != "" {
+		warn, _ := strconv.Atoi(envOr("WC_GUARD_WARN_GIB", "5"))
+		cancel, _ := strconv.Atoi(envOr("WC_GUARD_CANCEL_GIB", "2"))
+		g := &maint.DiskGuard{Pool: maintPool, Path: dataPath, TempDir: tmp, Warn: uint64(warn) << 30,
+			Cancel: uint64(cancel) << 30, Free: disk.Free, Logf: log.Printf}
+		go g.Run(ctx, time.Minute)
+	}
 	return s.Run(ctx)
 }
 
