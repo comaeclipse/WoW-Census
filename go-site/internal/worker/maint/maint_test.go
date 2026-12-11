@@ -37,9 +37,10 @@ func TestRetention(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().Unix()
 	day := now / 86400
-	// Two items, one scan a day for 20 days.
+	// Two items, one scan a day for 20 days, half a day off the 7-day cutoff so
+	// the expected count and the job never straddle it.
 	d.Exec(t, `INSERT INTO marketlens_import.local_auction_snapshots (source_game, game, item_id, captured_at, source_sha256)
-		SELECT 'classic', 'realm:us:classic:A', i, $1 - k * 86400, 'x' FROM generate_series(1, 2) i, generate_series(0, 19) k`, now)
+		SELECT 'classic', 'realm:us:classic:A', i, $1 - k * 86400 - 43200, 'x' FROM generate_series(1, 2) i, generate_series(0, 19) k`, now)
 	d.Exec(t, `INSERT INTO marketlens_import.history (game, id, ts, mv)
 		SELECT 'realm:us:classic:A', i, $1 - k, 1 FROM generate_series(1, 2) i, generate_series(0, 19) k`, day)
 	d.Exec(t, `INSERT INTO marketlens_import.character_observations (game, source_game, character_key, day, sightings, first_seen, last_seen)
