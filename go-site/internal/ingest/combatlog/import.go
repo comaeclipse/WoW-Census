@@ -46,11 +46,28 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 	if err != nil {
 		return nil, err
 	}
+	cs, err := parseClassSpells(in.Payload)
+	if err != nil {
+		return nil, err
+	}
 	key, hash := FileKey(in.Payload, in.Filename), staging.Hash(in.Payload)
 	var facts []fact
 	add := func(table string, keys []string, row map[string]any) {
 		row["file_key"], row["source_game"], row["content_sha256"] = key, sg, hash
 		facts = append(facts, fact{"ingest_combatlog_npc_" + table, append([]string{"file_key", "content_sha256"}, keys...), row})
+	}
+	for k, v := range cs {
+		facts = append(facts, fact{
+			table: "ingest_combatlog_class_spells",
+			keys:  []string{"file_key", "content_sha256", "class_file", "level", "mode", "spell_id", "name", "periodic"},
+			row: map[string]any{
+				"file_key": key, "source_game": sg, "content_sha256": hash,
+				"class_file": k.ClassFile, "level": k.Level, "mode": k.Mode,
+				"spell_id": k.SpellID, "name": k.Name, "periodic": k.Periodic,
+				"events": v.Events, "amount": v.Amount, "crits": v.Crits,
+				"low": v.Low, "high": v.High, "overheal": v.Overheal,
+			},
+		})
 	}
 	for n, v := range d.Names {
 		add("names", []string{"npc_id"}, map[string]any{"npc_id": n, "name": v.Name, "deaths": v.Deaths, "first_seen": v.First, "last_seen": v.Last})

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"wowcensus.io/go-site/internal/ingest"
 	"wowcensus.io/go-site/internal/ingest/savedlua"
-	"wowcensus.io/go-site/internal/ingest/source"
 	"wowcensus.io/go-site/internal/ingest/staging"
 	"wowcensus.io/go-site/internal/worker/feed"
 )
@@ -194,10 +193,44 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 	var plans []ingest.Apply
 	for _, r := range runs {
 		plans = append(plans, func(ctx context.Context, tx pgx.Tx) (int64, error) {
-			n, err := source.Upsert(ctx, tx, "dungeon_runs", []string{"run_key"}, r.Row, "(COALESCE(excluded.last_seen,0),excluded.boss_kills+excluded.trash_kills)>=(COALESCE(dungeon_runs.last_seen,0),dungeon_runs.boss_kills+dungeon_runs.trash_kills)")
+			// Insert group_key = run_key for new runs, but omit group_key from
+			// ON CONFLICT DO UPDATE so dungeon_run's cross-uploader group_key is
+			// preserved and duplicate uploads of a grouped run are no-ops.
+			tag, err := tx.Exec(ctx, `
+				INSERT INTO marketlens_import.dungeon_runs
+					(run_key, source_game, dungeon, map_id, started_at, final_kill, last_seen, completed,
+					 deaths, releases, boss_kills, trash_kills, money, group_key)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+				ON CONFLICT (run_key) DO UPDATE SET
+					source_game = excluded.source_game,
+					dungeon = excluded.dungeon,
+					map_id = excluded.map_id,
+					started_at = excluded.started_at,
+					final_kill = excluded.final_kill,
+					last_seen = excluded.last_seen,
+					completed = excluded.completed,
+					deaths = excluded.deaths,
+					releases = excluded.releases,
+					boss_kills = excluded.boss_kills,
+					trash_kills = excluded.trash_kills,
+					money = excluded.money
+				WHERE ROW(dungeon_runs.source_game, dungeon_runs.dungeon, dungeon_runs.map_id, dungeon_runs.started_at,
+				          dungeon_runs.final_kill, dungeon_runs.last_seen, dungeon_runs.completed, dungeon_runs.deaths,
+				          dungeon_runs.releases, dungeon_runs.boss_kills, dungeon_runs.trash_kills, dungeon_runs.money)
+				      IS DISTINCT FROM
+				      ROW(excluded.source_game, excluded.dungeon, excluded.map_id, excluded.started_at,
+				          excluded.final_kill, excluded.last_seen, excluded.completed, excluded.deaths,
+				          excluded.releases, excluded.boss_kills, excluded.trash_kills, excluded.money)
+				  AND (COALESCE(excluded.last_seen, 0), excluded.boss_kills + excluded.trash_kills)
+				      >= (COALESCE(dungeon_runs.last_seen, 0), dungeon_runs.boss_kills + dungeon_runs.trash_kills)`,
+				r.Row["run_key"], r.Row["source_game"], r.Row["dungeon"], r.Row["map_id"],
+				r.Row["started_at"], r.Row["final_kill"], r.Row["last_seen"], r.Row["completed"],
+				r.Row["deaths"], r.Row["releases"], r.Row["boss_kills"], r.Row["trash_kills"],
+				r.Row["money"], r.Row["group_key"])
 			if err != nil {
 				return 0, err
 			}
+			n := tag.RowsAffected()
 			if n > 0 {
 				err = feed.Emit(ctx, tx, "dungeon_run", "forever", []string{r.Key})
 			}

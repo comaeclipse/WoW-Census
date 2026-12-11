@@ -46,39 +46,65 @@ PHP keeps serving read-only pages.
 
 ## 3. Final sync
 
-1. On live: `SELECT pg_current_wal_lsn()`, written down as **L**.
-2. On staging: wait until `pg_stat_subscription.latest_end_lsn >= L` and `wc.feed_pending` has drained, i.e. no rows older than **L**'s time.
-3. **Guild aliases.** `census_guilds` is not replicated. Re-copy the old-URL aliases from live through the tunnel (already done once on 2026-12-11, 599,724 rows):
+Run `wccutover` on the Go server with `-live` pointing through `pg-live-tunnel.service` (`127.0.0.1:5442`, opened strictly `default_transaction_read_only=on`) and `-target` pointing at the Go server's PG16 cluster (`127.0.0.1:5433`, DB `marketlens`):
+
+1. Capture live's current WAL LSN **L** and wait until `wc_staging`'s `latest_end_lsn >= L` and `wc.feed_pending` has drained all rows older than that moment:
+
+```bash
+wccutover lsn \
+  -live "$LIVE_TUNNEL_URL" \
+  -target "$TARGET_DB_URL" \
+  -sub wc_staging \
+  -state /srv/wcstaging/cutover-state.json
+```
+
+2. **Guild aliases.** `census_guilds` is not replicated. Re-copy the old-URL aliases from live through the tunnel (already done once on 2026-12-11, 599,724 rows):
    `\copy (SELECT source_game, legacy_id, id FROM marketlens_import.census_guilds WHERE legacy_id <> '' AND legacy_id IS DISTINCT FROM id) TO STDOUT` from live into a scratch table, then `INSERT INTO wc.serve_guild_alias ... ON CONFLICT DO NOTHING`.
 
 ## 4. Validate (serial; the large tables take minutes each)
 
-For every table in `pg_publication_tables WHERE pubname = 'wc_staging'`, run the same query on both sides:
+Validate every table in `pg_publication_tables WHERE pubname = 'wc_staging'` one table at a time, smallest first, comparing `count(*)` and `sum(hashtext(row of published columns only)::bigint)` on both sides (automatically excluding extra Go-only columns on target):
 
-```sql
-SELECT count(*), sum(hashtext(t::text)::bigint) FROM marketlens_import.<table> t;
+```bash
+wccutover validate \
+  -live "$LIVE_TUNNEL_URL" \
+  -target "$TARGET_DB_URL" \
+  -pub wc_staging \
+  -state /srv/wcstaging/cutover-state.json \
+  -timeout 15m
 ```
 
-- Tables whose staging copy has extra Go-only columns compare on the published columns only: list them explicitly.
-- Any mismatch stops the cutover.
+- Any mismatch prints `MISMATCH`, records `validate_passed: false` in the state file, and exits non-zero, stopping the cutover.
+- To check a subset or continue after an interruption, pass `-tables t1,t2` and/or `-resume` (skips tables already recorded `OK` in the state file):
 
-**Sequences.** Logical replication does not carry them. On live:
-
-```sql
-SELECT format('SELECT setval(%L, %s, true);', s.schemaname || '.' || s.sequencename, coalesce(s.last_value, 1) + 1000)
-  FROM pg_sequences s WHERE s.schemaname = 'marketlens_import';
+```bash
+wccutover validate \
+  -live "$LIVE_TUNNEL_URL" \
+  -target "$TARGET_DB_URL" \
+  -pub wc_staging \
+  -state /srv/wcstaging/cutover-state.json \
+  -resume
 ```
 
-Run the output on staging, then check `nextval` is greater than `max(id)` for each owning column.
+**Sequences.** Logical replication does not carry them. Advance every sequence in `marketlens_import` on target to live's `last_value + 1000` and verify `nextval` exceeds `max()` of each owning column:
+
+```bash
+wccutover sequences \
+  -live "$LIVE_TUNNEL_URL" \
+  -target "$TARGET_DB_URL" \
+  -schema marketlens_import
+```
 
 ## 5. Single writer
 
-On staging:
+Disable and drop subscription `wc_staging` on target (`ALTER SUBSCRIPTION ... DISABLE`, `SET (slot_name = NONE)`, `DROP SUBSCRIPTION`). This refuses unless `-yes` is passed and `validate` passed for every published table in the state file:
 
-```sql
-ALTER SUBSCRIPTION wc_staging DISABLE;
-ALTER SUBSCRIPTION wc_staging SET (slot_name = NONE);
-DROP SUBSCRIPTION wc_staging;
+```bash
+wccutover single-writer \
+  -target "$TARGET_DB_URL" \
+  -sub wc_staging \
+  -state /srv/wcstaging/cutover-state.json \
+  -yes
 ```
 
 Then:
