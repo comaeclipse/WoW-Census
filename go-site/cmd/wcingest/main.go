@@ -489,6 +489,15 @@ func localDSN() (string, error) {
 	if err != nil || u == nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
 		return "", fmt.Errorf("WC_INGEST_DATABASE_URL must be a PostgreSQL URL")
 	}
+	// WC_INGEST_TARGET=production names the authoritative database (the Go
+	// server's marketlens, local socket or loopback) after cutover, or a trial
+	// database. Without it only development databases are accepted.
+	if os.Getenv("WC_INGEST_TARGET") == "production" {
+		if strings.TrimPrefix(u.Path, "/") == "marketlens_local" {
+			return "", fmt.Errorf("production ingest never targets marketlens_local")
+		}
+		return dsn, nil
+	}
 	switch u.Hostname() {
 	case "127.0.0.1", "localhost", "::1":
 	default:

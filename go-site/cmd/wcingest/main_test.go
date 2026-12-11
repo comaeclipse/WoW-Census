@@ -23,3 +23,23 @@ func TestLocalDatabaseBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestProductionTarget(t *testing.T) {
+	t.Setenv("WC_INGEST_TARGET", "production")
+	for _, tc := range []struct {
+		url string
+		ok  bool
+	}{
+		{"postgres:///marketlens?host=/var/run/postgresql&port=5433&user=wc_ingest", true},
+		{"postgres://wc_ingest@127.0.0.1:5433/marketlens", true},
+		{"postgres://skarz@127.0.0.1:5433/marketlens_local", false},
+		{"mysql://x@127.0.0.1/marketlens", false},
+	} {
+		t.Run(tc.url, func(t *testing.T) {
+			t.Setenv("WC_INGEST_DATABASE_URL", tc.url)
+			if _, err := localDSN(); (err == nil) != tc.ok {
+				t.Fatalf("allowed=%v error=%v", tc.ok, err)
+			}
+		})
+	}
+}
