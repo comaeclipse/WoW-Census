@@ -27,8 +27,10 @@ import (
 	"wowcensus.io/go-site/internal/ingest/auctions"
 	"wowcensus.io/go-site/internal/ingest/blizzard"
 	"wowcensus.io/go-site/internal/ingest/companion"
+	"wowcensus.io/go-site/internal/ingest/discovery"
 	"wowcensus.io/go-site/internal/ingest/inspects"
 	"wowcensus.io/go-site/internal/ingest/jobs"
+	"wowcensus.io/go-site/internal/ingest/raiderio"
 	"wowcensus.io/go-site/internal/ingest/receive"
 	"wowcensus.io/go-site/internal/ingest/staging"
 )
@@ -55,6 +57,8 @@ func run(ctx context.Context, args []string) error {
 	at := flags.String("at", "", "fixed capture timestamp for local API parity replay (RFC3339)")
 	rateAPI := flags.Float64("api-rate", 8, "Blizzard requests per second per credential")
 	sources := flags.String("source", "retail,mop-classic,forever", "comma-separated auction editions")
+	pages := flags.Int("pages", 4, "Raider.IO pages per region (1..10)")
+	expansion := flags.Int("expansion-id", 11, "Raider.IO expansion id")
 	regions := flags.String("region", "us,eu,kr,tw", "comma-separated API regions")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
@@ -226,7 +230,7 @@ func run(ctx context.Context, args []string) error {
 			return fmt.Errorf("trailing replay data")
 		}
 		return nil
-	case "run", "import", "hourly-armory", "daily-auctions", "daily-professions":
+	case "run", "import", "hourly-armory", "daily-auctions", "daily-professions", "blizzard-discovery", "raiderio-discovery":
 		dsn, err := localDSN()
 		if err != nil {
 			return err
@@ -256,14 +260,14 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		w := &ingest.Worker{Pool: pool, Spool: s, Adapters: map[string]ingest.Prepare{armory.Kind: armory.Prepare, armory.ResponseKind: armory.PrepareResult}, Plans: map[string]ingest.PreparePlan{companion.Kind: companion.Prepare, inspects.Kind: inspects.Prepare, auctions.Kind: auctions.WithArchive(archive)}, Logf: log.Printf}
+		w := &ingest.Worker{Pool: pool, Spool: s, Adapters: map[string]ingest.Prepare{armory.Kind: armory.Prepare, armory.ResponseKind: armory.PrepareResult}, Plans: map[string]ingest.PreparePlan{companion.Kind: companion.Prepare, inspects.Kind: inspects.Prepare, discovery.Kind: discovery.Prepare, auctions.Kind: auctions.WithArchive(archive)}, Logf: log.Printf}
 		w.Guard = func(ctx context.Context) error {
 			if err := ingest.CheckDisk(s.Root); err != nil {
 				return err
 			}
 			return ingest.Backpressure(ctx, pool)
 		}
-		if args[0] == "hourly-armory" || args[0] == "daily-auctions" || args[0] == "daily-professions" {
+		if args[0] == "hourly-armory" || args[0] == "daily-auctions" || args[0] == "daily-professions" || args[0] == "blizzard-discovery" || args[0] == "raiderio-discovery" {
 			var api jobs.API
 			if *responses != "" {
 				b, err := os.ReadFile(*responses)
@@ -275,6 +279,8 @@ func run(ctx context.Context, args []string) error {
 					return err
 				}
 				api = replay
+			} else if args[0] == "raiderio-discovery" {
+				api = &raiderio.Client{Key: config("RAIDERIO_API_KEY")}
 			} else {
 				client, err := blizzard.New(blizzard.CredentialsFromEnv(), *rateAPI)
 				if err != nil {
@@ -295,6 +301,12 @@ func run(ctx context.Context, args []string) error {
 			jobCtx, cancel := context.WithTimeout(ctx, 45*time.Minute)
 			defer cancel()
 			return runner.Exclusive(jobCtx, func() error {
+				if args[0] == "blizzard-discovery" {
+					return runner.BlizzardDiscovery(jobCtx, strings.Split(*regions, ","), *limit)
+				}
+				if args[0] == "raiderio-discovery" {
+					return runner.RaiderIODiscovery(jobCtx, strings.Split(*regions, ","), *pages, *expansion)
+				}
 				if args[0] == "daily-auctions" {
 					return runner.Auctions(jobCtx, strings.Split(*sources, ","), strings.Split(*regions, ","), *limit)
 				}

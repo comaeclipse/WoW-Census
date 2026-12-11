@@ -43,3 +43,18 @@ repeat receipts, profession rotation/check delays and mismatched Armory ids.
 Routine candidate selection reads bounded indexed queues populated by incoming
 source changes. Seeding preexisting inventories is a separate budgeted migration
 or reconciliation; routine jobs never scan the entire snapshot inventory.
+
+## Discovery parity
+
+`discovery-parity.json` compares identical synthetic API responses through the
+actual Python `QUEUE`, `SEED`, `character_row`, `guild_roster_record` and
+`roster_members` paths and the native discovery commands:
+
+- Blizzard: three discoveries and two guild roster source rows match by count
+  and full row hash (operational discovery/fetch timestamps excluded).
+- Raider.IO: one accepted discovery and one cursor row match; a banned member
+  is excluded by both paths.
+
+Queue/exclusion, duplicate suppression and transactional cursor behavior are
+also covered by PostgreSQL integration tests. The bounded fixture does not prove
+full-inventory exclusion parity before historical identity mappings are backfilled.

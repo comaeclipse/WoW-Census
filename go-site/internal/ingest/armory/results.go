@@ -203,6 +203,22 @@ func PrepareResult(ctx context.Context, in staging.Submission) (ingest.Apply, er
 			changed += n
 		}
 		if anyDocument {
+			guild := source.Map(p["guild"])
+			slug, realm := source.Text(guild["slug"]), r.RealmSlug
+			if r.Source == "forever" {
+				realm = ""
+			}
+			if gr := source.Text(source.Map(guild["realm"])["slug"]); gr != "" {
+				realm = gr
+			}
+			if slug == "" && r.Source == "mop-classic" {
+				slug = strings.Join(strings.Fields(strings.ToLower(source.Text(guild["name"]))), "-")
+			}
+			if slug != "" && (r.Source == "forever" || r.Source == "mop-classic") {
+				if _, err = tx.Exec(ctx, `INSERT INTO marketlens_import.ingest_discovery_guild_queue(source,region,realm,slug) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, r.Source, r.Region, realm, slug); err != nil {
+					return 0, err
+				}
+			}
 			row := map[string]any{"region": r.Region, "character_id": characterID, "snapshot_at": r.FetchedAt, "profile_json": string(r.Profile), "endpoint_status_json": string(r.EndpointStatus)}
 			for _, col := range endpointColumns {
 				if r.Source != "forever" && (col == "titles_json" || col == "mounts_json" || col == "hunter_pets_json") {

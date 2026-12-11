@@ -158,7 +158,53 @@ def professions(args):
     (args.inputs/'profession-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
     if report['differences'] or report['profile']['differences']:raise SystemExit(1)
 
+
+def discovery(args):
+    bliz=runpy.run_path(str(REPO/'tools/discover-blizzard-characters.py'))
+    rio=runpy.run_path(str(REPO/'tools/discover-raiderio-characters.py'))
+    schema=runpy.run_path(str(REPO/'tools/hourly-armory-refresh.py'))['SCHEMA']
+    with connect(args.reference) as c,c.cursor() as q:
+        q.execute(schema)
+        q.execute("CREATE TABLE IF NOT EXISTS marketlens_import.blizzard_discovery_guild_checks(source text,region text,realm text,slug text,status integer,checked_at timestamptz,PRIMARY KEY(source,region,realm,slug))")
+        q.execute("CREATE TABLE IF NOT EXISTS marketlens_import.blizzard_guild_rosters(source_game text,region text,realm_key text,name_key text,faction text,members jsonb,fetched_at timestamptz DEFAULT now(),PRIMARY KEY(source_game,region,realm_key,name_key,faction))")
+        q.execute("CREATE TABLE IF NOT EXISTS marketlens_import.raiderio_discovery_cursor(region text PRIMARY KEY,season text,next_page integer)")
+    responses={}
+    def add(path,ns,body):responses[bliz['endpoint']('eu',path,ns)]={'Status':200,'Body':body}
+    catalog={'test-realm':'Test Realm'}
+    add('realm/index','dynamic-classic',{'realms':[{'slug':'test-realm','name':'Test Realm'}]})
+    add('pvp-season/index','dynamic-classic',{'current_season':{'id':1}})
+    add('pvp-season/1/pvp-leaderboard/index','dynamic-classic',{'leaderboards':[{'name':'2v2'}]})
+    pvp={'id':900042,'name':'Paritypvper','realm':{'slug':'test-realm'}}
+    add('pvp-season/1/pvp-leaderboard/2v2','dynamic-classic',{'entries':[{'character':pvp}]})
+    with connect(args.reference) as c,c.cursor() as q:q.execute(bliz['QUEUE'],(Json([bliz['character_row']('mop-classic','eu',pvp,catalog,'Blizzard PvP','1:2v2')]),'mop-classic'))
+    for source,ns,ch in [('mop-classic','profile-classic',{'id':900043,'name':'Parityguildie','realm':{'slug':'test-realm'}}),('forever','profile-forever',{'id':900044,'name':'Parityother','surname':'Hero','name_search':'Parityother Hero'})]:
+        realm='test-realm' if source=='mop-classic' else ''
+        guild={'id':900001,'name':'Parity Guild','faction':{'name':'Alliance'}}
+        if realm:guild['realm']={'slug':realm}
+        body={'guild':guild,'members':[{'character':ch}]}
+        add('guild/'+(realm+'/' if realm else '')+'parity-guild/roster',ns,body)
+        evidence=(realm+':' if realm else '')+'parity-guild'
+        record=bliz['guild_roster_record'](source,'eu',body,catalog)
+        with connect(args.reference) as c,c.cursor() as q:
+            q.execute(bliz['QUEUE'],(Json([bliz['character_row'](source,'eu',ch,catalog,'Blizzard guild roster',evidence)]),source))
+            q.execute("INSERT INTO marketlens_import.blizzard_guild_rosters(source_game,region,realm_key,name_key,faction,members) VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",record)
+        with connect(args.native) as c,c.cursor() as q:q.execute("INSERT INTO marketlens_import.ingest_discovery_guild_queue(source,region,realm,slug) VALUES(%s,'eu',%s,'parity-guild') ON CONFLICT DO NOTHING",(source,realm))
+    season='season-parity'
+    def rio_url(path,**values):return 'https://raider.io/api/v1/mythic-plus/'+path+'?'+urllib.parse.urlencode(sorted(values.items()))
+    responses[rio_url('static-data',expansion_id=11)]={'Status':200,'Body':{'seasons':[{'slug':season,'is_main_season':True,'starts':{'eu':'2026-01-01T00:00:00Z'},'ends':{'eu':'2027-01-01T00:00:00Z'}}]}}
+    rankings=[{'run':{'roster':[{'character':{'id':900099,'name':'Parityrunner','region':{'slug':'eu'},'realm':{'name':'Test Realm','slug':'test-realm','wowRealmId':1}}},{'isBanned':True,'character':{'name':'Banned'}}]}}]
+    responses[rio_url('runs',season=season,region='eu',dungeon='all',affixes='all',page=0)]={'Status':200,'Body':{'rankings':rankings}}
+    with connect(args.reference) as c,c.cursor() as q:
+        q.execute(rio['SEED'],(Json(list(rio['roster_members'](rankings,'eu'))),season))
+        q.execute("INSERT INTO marketlens_import.raiderio_discovery_cursor VALUES('eu',%s,1) ON CONFLICT(region) DO UPDATE SET season=excluded.season,next_page=1",(season,))
+    f=args.inputs/'discovery-responses.json';f.write_text(json.dumps(responses,ensure_ascii=False),encoding='utf-8')
+    env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
+    for command,extra in [('blizzard-discovery',['-limit','2']),('raiderio-discovery',['-pages','1'])]:run([args.binary,command,'-region','eu','-spool',args.inputs/'native-discovery-spool','-responses',f,'-at',AT,*extra],env)
+    report=compare(args.native,args.reference,['blizzard_character_discoveries','raiderio_character_discoveries','raiderio_discovery_cursor','blizzard_guild_rosters'],exclude=('discovered_at','fetched_at'))
+    (args.inputs/'discovery-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
+    if report['differences']:raise SystemExit(1)
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions}[args.job](args)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions','discovery']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions,'discovery':discovery}[args.job](args)
 
 if __name__=='__main__':main()

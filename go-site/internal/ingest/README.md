@@ -147,3 +147,23 @@ is a separate explicitly budgeted reconciliation, never a routine snapshot scan.
 The shared API rate limiter, disk/feed guard, durable staging and receipt
 transaction apply. Only raw profile/endpoint source rows are written; serving
 workers own profession catalogs, recipe tables and pages.
+
+## Discovery jobs
+
+`wcingest blizzard-discovery -region us,eu,kr,tw -limit 50` imports MoP PvP
+leaderboards and at most 50 due guild rosters per edition/region. Incoming Armory
+guild facts seed the indexed guild queue. Successful/403/404 guild checks wait
+seven days; transient failures remain retryable. No inventory aggregation runs.
+
+`wcingest raiderio-discovery -region us,eu,kr,tw -pages 4 -expansion-id 11`
+rotates up to ten pages per region through the current season's 50-page cursor.
+Banned members, foreign-region members and incomplete identities are excluded.
+The cursor commits only after every page's staged source evidence is imported.
+The client uses four requests/second, three attempts and bounded Retry-After
+handling. Blizzard uses the shared credential limiter. Both jobs use the area
+lock, disk guard, feed backpressure and durable chunk/file receipts.
+
+Discovery probes incoming natural keys and source indexes instead of scanning
+characters, rosters or profile inventories. Existing inventories/guild catalogs
+need a separately budgeted initial queue backfill during cutover. Derived home
+observations and guild counts remain worker-owned.
