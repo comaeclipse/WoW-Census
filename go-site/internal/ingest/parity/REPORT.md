@@ -113,3 +113,11 @@ tests verify duplicate suppression and older-upload guards.
 Import timestamps and native identity ids are excluded. Integration tests cover
 duplicates, explicit verified-name replacement and conflicting batch sightings.
 No channel-roster observations or census reconciliation were performed.
+
+## Dungeon-run parity
+
+A retained character save and original account manifest match Python's full CLI
+on one run, eight boss kills and 12 loot rows (21 source rows total), with no field
+exclusions. Cross-uploader grouping is worker-owned; this single-upload fixture's
+required legacy group_key equals its run key. Duplicate integration tests verify
+unchanged source facts do not emit again.

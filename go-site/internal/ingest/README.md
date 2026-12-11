@@ -189,7 +189,7 @@ have daily timers. Use those cadences first, retained source counts second.
 | 5: `import-auctionator-prices-pg.py` | `auctionator_price_sources`, `auctionator_price_days` | Auction-house matching and price summaries | Ported; requires explicit account/region provenance |
 | 6: `import-foreverpulse-verified-pg.py` | `external_verified_sources`, `external_verified_characters`, source ledger | External-to-census reconciliation | Ported JSONL; verified API evidence, not /who |
 | 7: `import-foreverpulse-who-pg.py` | `external_who_sources`, `external_who_batches`, `external_who_sightings`, source ledger | External-to-census reconciliation | Ported reviewed capture; scope and batch conflicts checked |
-| 8: `import-dungeon-runs-pg.py`, DungeonJournal character runLog uploads | `dungeon_runs`, `dungeon_run_kills`, `dungeon_run_loot` | Cross-uploader run grouping and dungeon summaries | Pending; source run/key facts only |
+| 8: `import-dungeon-runs-pg.py`, DungeonJournal character runLog uploads | `dungeon_runs`, `dungeon_run_kills`, `dungeon_run_loot` | Cross-uploader run grouping and dungeon summaries | Ported source run/key facts; grouping remains worker-owned |
 | 9: `build-forever-dungeons.py`, `import-dungeon-guides-pg.py` | Raw journal/guide source documents and provenance | `forever_dungeons`, bosses/loot/quests/rewards, guides/paragraphs/portraits | Pending source document adapter; existing builders mix source and derived work |
 | 10: `import-classic-appearance-pg.py`, `import-appearance-pilots-pg.py` | `character_appearance_observations`, `character_appearance_skin_choices` and capture provenance | Appearance catalog/summary tables | Pending |
 | 11: `import-character-bundle.py`, `import-guild-rosters-bundle.py`, `import-saved-classic-guild.py`, `sync-guild-activity.py`, Armory crawl/mass/batch/workspace/push tools | Profiles, guild roster snapshots, source guild/activity documents, fetch evidence | Armory/census merge, activity/home/rollups and cache builds | Profile adapter ported; bundle/guild source adapters pending |
@@ -244,3 +244,9 @@ Channel rosters are never imported as /who. Verified name reuse requires explici
 `replace_reused_names`, matching Python's opt-in. Newer source evidence stays in
 external provenance tables and emits shared character ids; no census merge runs.
 The staging payload budget is 64 MiB; larger offline exports need source batches.
+
+Dungeon character run logs use `dungeon_runs_v1` with the original manifest's
+`account_id`. Run and kill keys match Python without storing player names. Source
+summaries, kills and most-complete loot observations emit `dungeon_run` after
+change guards. The legacy required `group_key` initially equals the run key;
+cross-uploader grouping belongs to serving. No bestiary place inference runs.

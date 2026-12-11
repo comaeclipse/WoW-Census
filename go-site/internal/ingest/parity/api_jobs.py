@@ -316,7 +316,19 @@ def foreverpulse(args):
     (args.inputs/'foreverpulse-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
     if report['differences']:raise SystemExit(1)
 
+
+def dungeons(args):
+    f=Path(r'C:\Users\skarz\Documents\MarketLensData\companion-uploads\addons-20261210-125242\forever\dungeonjournal\1724aabb-58eb-44ce-ba62-f8fa5fa55c34.lua')
+    raw=f.read_bytes();m=json.loads(f.with_suffix('.json').read_text(encoding='utf-8'))
+    root=args.inputs/'dungeon-sample';target=root/'addons-fixture'/'forever'/'dungeonjournal'/f.name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(raw);target.with_suffix('.json').write_text(json.dumps(m),encoding='utf-8')
+    run([sys.executable,REPO/'tools/import-dungeon-runs-pg.py',root,'--dsn',f'host=127.0.0.1 port=5433 user=skarz dbname={args.reference}'])
+    envelope=args.inputs/'dungeon-submission.json';envelope.write_text(json.dumps({'source':'parity-dungeons','id':m['receiptId'],'edition':'forever','account_id':m.get('accountId') or m.get('sourceId'),'filename':f.name,'kind':'dungeon_runs_v1','payload':base64.b64encode(raw).decode()}),encoding='utf-8')
+    env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable');run([args.binary,'import','-file',envelope,'-spool',args.inputs/'native-dungeon-spool'],env)
+    report=compare(args.native,args.reference,['dungeon_runs','dungeon_run_kills','dungeon_run_loot'])
+    (args.inputs/'dungeon-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
+    if report['differences']:raise SystemExit(1)
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions','discovery','market','ledger','combatlog','classicplus','auctionator','foreverpulse']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions,'discovery':discovery,'market':market,'ledger':ledger,'combatlog':combatlog,'classicplus':classicplus,'auctionator':auctionator,'foreverpulse':foreverpulse}[args.job](args)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions','discovery','market','ledger','combatlog','classicplus','auctionator','foreverpulse','dungeons']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions,'discovery':discovery,'market':market,'ledger':ledger,'combatlog':combatlog,'classicplus':classicplus,'auctionator':auctionator,'foreverpulse':foreverpulse,'dungeons':dungeons}[args.job](args)
 
 if __name__=='__main__':main()
