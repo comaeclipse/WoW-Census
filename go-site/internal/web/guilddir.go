@@ -400,14 +400,9 @@ func (s *Server) guildsFromCounts(ctx context.Context, source string) ([]dirGuil
 	if err != nil {
 		return nil, err
 	}
-	var games []string
-	seenGame := map[string]bool{}
-	for _, row := range top {
-		if seenGame[row.CGame] {
-			continue
-		}
-		seenGame[row.CGame] = true
-		games = append(games, row.CGame)
+	games, err := s.store.GuildCollections(ctx, source)
+	if err != nil {
+		return nil, err
 	}
 	per, err := s.store.RealmGuildCountsFor(ctx, source, games, 25)
 	if err != nil {
@@ -553,9 +548,9 @@ func (s *Server) guildsIndex(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	p, err := cached(s, w, r, "skin:guildsindex:"+ed.Key, func(ctx context.Context) (*guildsIndexPage, error) {
+	p, err := cached(s, w, r, "skin:guildsindex:"+ed.Key, s.storedOr("guilds:"+ed.Key, func(ctx context.Context) (*guildsIndexPage, error) {
 		return s.guildsIndexModel(ctx, &ed)
-	})
+	}))
 	if err != nil {
 		s.fail(w, r, err)
 		return
