@@ -28,7 +28,43 @@ func Jobs() []sched.Job {
 	return []sched.Job{
 		{Name: "auction_retention", Run: auctionRetention},
 		{Name: "data_retention", Run: dataRetention},
+		{Name: "wc_reindex", Run: reindex},
 	}
+}
+
+// minReindexBytes is the smallest index reindex considers.
+var minReindexBytes int64 = 64 << 20
+
+// reindex rebuilds, online, wc indexes at least minReindexBytes that are more than
+// twice the size of their live entries (tuples x average key width, plus
+// btree overhead). REINDEX CONCURRENTLY runs outside a transaction.
+func reindex(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+	rows, err := pool.Query(ctx, `
+		SELECT format('%I.%I', n.nspname, ic.relname)
+		  FROM pg_index i
+		  JOIN pg_class ic ON ic.oid = i.indexrelid
+		  JOIN pg_class tc ON tc.oid = i.indrelid
+		  JOIN pg_namespace n ON n.oid = ic.relnamespace
+		 WHERE n.nspname = 'wc' AND tc.relkind = 'r' AND tc.reltuples > 0
+		   AND pg_relation_size(ic.oid) >= $1
+		   AND pg_relation_size(ic.oid) > 2 * tc.reltuples * (16 + (
+		         SELECT coalesce(sum(s.avg_width), 8) FROM pg_attribute a
+		           JOIN pg_stats s ON s.schemaname = n.nspname AND s.tablename = tc.relname AND s.attname = a.attname
+		          WHERE a.attrelid = tc.oid AND a.attnum = ANY (i.indkey))) / 0.9
+		 ORDER BY pg_relation_size(ic.oid) DESC`, minReindexBytes)
+	if err != nil {
+		return 0, err
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, err
+	}
+	for _, ix := range names {
+		if _, err := pool.Exec(ctx, `REINDEX INDEX CONCURRENTLY `+ix); err != nil {
+			return 0, fmt.Errorf("reindex %s: %w", ix, err)
+		}
+	}
+	return int64(len(names)), nil
 }
 
 func auctionRetention(ctx context.Context, pool *pgxpool.Pool) (int64, error) {

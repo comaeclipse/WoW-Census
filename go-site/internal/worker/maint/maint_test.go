@@ -102,3 +102,32 @@ func TestDiskGuard(t *testing.T) {
 		t.Fatalf("logs %v", logs)
 	}
 }
+
+// A bloated wc index is rebuilt; a compact one is left alone.
+func TestReindex(t *testing.T) {
+	d := testkit.New(t)
+	ctx := context.Background()
+	minReindexBytes = 1 << 20
+	defer func() { minReindexBytes = 64 << 20 }()
+	d.Exec(t, `CREATE TABLE wc.reindex_probe (k bigint PRIMARY KEY, n bigint NOT NULL);
+		CREATE INDEX reindex_probe_n ON wc.reindex_probe (n);
+		INSERT INTO wc.reindex_probe SELECT i, 0 FROM generate_series(1, 600000) i`)
+	for i := 0; i < 10; i++ {
+		d.Exec(t, `UPDATE wc.reindex_probe SET n = n + 1`)
+	}
+	d.Exec(t, `VACUUM ANALYZE wc.reindex_probe`)
+	size := func() int {
+		return count(t, d, `SELECT (pg_relation_size('wc.reindex_probe_n') >> 20)::int`)
+	}
+	before := size()
+	n, err := reindex(ctx, d.Pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := size(); n == 0 || after*2 > before {
+		t.Fatalf("rebuilt %d indexes, reindex_probe_n %d MiB -> %d MiB", n, before, after)
+	}
+	if n2, err := reindex(ctx, d.Pool); err != nil || n2 != 0 {
+		t.Fatalf("second pass rebuilt %d (%v)", n2, err)
+	}
+}
