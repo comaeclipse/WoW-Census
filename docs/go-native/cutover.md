@@ -8,8 +8,10 @@ Names:
 
 ## 0. Go/no-go (all must hold)
 
-- [ ] **Codex:** every live writer has a Go job (tasking 2026-12-11 item 2), tested, with its enable config listed.
-- [ ] **Grok:** no page reads a PHP-computed table; the page comparison against live shows only cache-age differences.
+- [x] **Codex:** every live writer has a Go job, tested, all 12 disabled; enable config in `go-site/internal/ingest/CUTOVER.md` (merged `deed494e`).
+  Not covered and accepted: standalone guild/appearance transports; identity repair/merge stays operator-run.
+- [x] **Grok:** no page reads a PHP-computed table (`8c52271a`, `docs/go-native/serving-reads-2026-12-11.md`).
+- [ ] **Page compare:** `wcpagecmp` (one path at a time, ≥ 2 s between live requests) shows only cache-age differences, plus the known ones: talent rows without realm/faction, empty gear runes, wearer stats empty until the backfill reaches a character.
 - [ ] **Parity:** census parity on staging against live is within `stat-corrections.md` for every edition, WoW: Forever guild scopes included.
 - [ ] **Staging steady state for 7 days:**
   - feed lag p99 < 60 s;
@@ -26,14 +28,15 @@ Names:
 Companion uploads stay in R2 until acknowledged, and the pull job is paused next.
 
 1. Point `/upload` and `/discord/interactions` at the Go server (nginx on live: `proxy_pass` to the Go server for those two paths). The Go server only stores submissions; `ingest_submissions` stays disabled.
-2. Pause the companion pull task on the user's PC (Codex's scheduled task).
+2. Pause the companion pull task on the user's PC (Codex's scheduled task) and stop any running or manual `import-live.py`.
 
 ## 2. Freeze live writers
 
 On live, stop and disable every writer timer:
 - `wowcensus-hourly-armory`, `-blizzard-discovery`, `-raiderio-discovery`, `-daily-auctions`, `-daily-professions`;
 - `-armory-spec-counts`, `-forever-class-profiles`, `-home-observations`, `-auction-retention`;
-- any census build.
+- any census build;
+- every other running PHP/Python writer service.
 
 Then check:
 - `pg_stat_activity` shows no writer sessions (wowcensus role, non-idle);
@@ -45,6 +48,8 @@ PHP keeps serving read-only pages.
 
 1. On live: `SELECT pg_current_wal_lsn()`, written down as **L**.
 2. On staging: wait until `pg_stat_subscription.latest_end_lsn >= L` and `wc.feed_pending` has drained, i.e. no rows older than **L**'s time.
+3. **Guild aliases.** `census_guilds` is not replicated. Re-copy the old-URL aliases from live through the tunnel (already done once on 2026-12-11, 599,724 rows):
+   `\copy (SELECT source_game, legacy_id, id FROM marketlens_import.census_guilds WHERE legacy_id <> '' AND legacy_id IS DISTINCT FROM id) TO STDOUT` from live into a scratch table, then `INSERT INTO wc.serve_guild_alias ... ON CONFLICT DO NOTHING`.
 
 ## 4. Validate (serial; the large tables take minutes each)
 
@@ -78,7 +83,12 @@ DROP SUBSCRIPTION wc_staging;
 
 Then:
 1. Enable the Go jobs:
-   - Codex's ingest jobs, in the order Codex's report gives;
+   - Codex's ingest jobs with the settings in `go-site/internal/ingest/CUTOVER.md`:
+     - hourly Armory: `hourly_armory`, `refresh_ingest_cache` (`-hourly-limit 400`, API and cache credentials);
+     - `blizzard_discovery` (Blizzard credentials); `raiderio_discovery` (optional API key);
+     - `daily_auctions` and its cache refresh (API and cache credentials);
+     - `daily_professions` (`-professions-limit 1000`);
+     - companion/desktop pull, import, manual, ack and prune jobs (ingest token, remote ack flag);
    - `UPDATE wc.job SET enabled = true WHERE name IN ('auction_retention', 'data_retention')`;
    - `ingest_submissions`.
 2. Start `wcingest`. `wcworker` is already running.
