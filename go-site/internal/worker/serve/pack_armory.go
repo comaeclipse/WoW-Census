@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -245,7 +246,7 @@ func readForeverTalents(ctx context.Context, tx pgx.Tx) (talentPack, []string, e
 	return out, names, nil
 }
 
-func readArmoryGear(ctx context.Context, tx pgx.Tx, edition string) ([]gearBuild, []gearItem, *dict, error) {
+func readArmoryGear(ctx context.Context, tx pgx.Tx, edition string, pack *gearPack, itemAt map[int]int32) error {
 	q := `SELECT s.region || ':' || s.character_id::text, g.item_id,
 			coalesce(nullif(g.slot_type, ''), nullif(g.slot_name, ''), ''),
 			coalesce(v.name, ''), coalesce(v.quality, ''),
@@ -283,17 +284,13 @@ func readArmoryGear(ctx context.Context, tx pgx.Tx, edition string) ([]gearBuild
 	rows, err := tx.Query(ctx, q, args...)
 	if err != nil {
 		if missingRelation(err) {
-			return nil, nil, newDict(), nil
+			return nil
 		}
-		return nil, nil, nil, err
+		return err
 	}
 	defer rows.Close()
-	d := newDict()
-	var items []gearItem
-	itemAt := map[int]int32{}
 	var cur string
 	var build gearBuild
-	var out []gearBuild
 	flush := func() {
 		if cur == "" {
 			return
@@ -301,19 +298,20 @@ func readArmoryGear(ctx context.Context, tx pgx.Tx, edition string) ([]gearBuild
 		if build.slots == nil {
 			build.slots, build.items, build.enchants = []int32{}, []int32{}, []int32{}
 		}
-		out = append(out, build)
+		pack.rows = append(pack.rows, build)
+		pack.armory++
 	}
 	for rows.Next() {
 		var ident, slot, name, quality, race, fac string
 		var itemID, classID, level int
 		var ench bool
 		if err := rows.Scan(&ident, &itemID, &slot, &name, &quality, &classID, &race, &fac, &level, &ench); err != nil {
-			return nil, nil, nil, err
+			return err
 		}
 		if ident != cur {
 			flush()
 			cur = ident
-			build = gearBuild{refs: []int32{d.id("classFile", classFile[classID]), d.id("race", race), -1, d.id("faction", fac)}, level: level}
+			build = gearBuild{refs: []int32{pack.values.id("classFile", classFile[classID]), pack.values.id("race", race), -1, pack.values.id("faction", fac)}, level: level}
 		}
 		slotNo, ok := gearSlotNo[strings.ToUpper(slot)]
 		if !ok {
@@ -321,9 +319,9 @@ func readArmoryGear(ctx context.Context, tx pgx.Tx, edition string) ([]gearBuild
 		}
 		at, seen := itemAt[itemID]
 		if !seen {
-			at = int32(len(items))
+			at = int32(len(pack.items))
 			itemAt[itemID] = at
-			items = append(items, gearItem{itemID, name, qualityOf(quality)})
+			pack.items = append(pack.items, gearItem{itemID, name, qualityOf(quality)})
 		}
 		e := int32(0)
 		if ench {
@@ -337,8 +335,139 @@ func readArmoryGear(ctx context.Context, tx pgx.Tx, edition string) ([]gearBuild
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, nil, err
+		return err
 	}
 	flush()
-	return out, items, d, nil
+	return nil
+}
+
+func readInspectGear(ctx context.Context, tx pgx.Tx, edition string, pack *gearPack, itemAt map[int]int32) error {
+	rows, err := tx.Query(ctx, `SELECT coalesce(class_file, ''), coalesce(race, ''), coalesce(faction, ''), coalesce(game, ''), coalesce(level, 0), gear_json
+		FROM (
+			SELECT DISTINCT ON (guid) class_file, race, faction, game, level, gear_json, inspected_at
+			FROM marketlens_import.character_inspects
+			WHERE source_game = $1
+			  AND gear_json IS NOT NULL AND btrim(gear_json) NOT IN ('', '[]', 'null')
+			ORDER BY guid, inspected_at DESC NULLS LAST
+		) i
+		ORDER BY inspected_at DESC NULLS LAST
+		LIMIT $2`, edition, inspectPackLimit)
+	if err != nil {
+		if missingRelation(err) {
+			return nil
+		}
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cf, race, fac, game, raw string
+		var level int
+		if err := rows.Scan(&cf, &race, &fac, &game, &level, &raw); err != nil {
+			return err
+		}
+		if fac == "" {
+			if strings.HasSuffix(game, "-Alliance") {
+				fac = "Alliance"
+			} else if strings.HasSuffix(game, "-Horde") {
+				fac = "Horde"
+			}
+		}
+		var items []map[string]any
+		if err := json.Unmarshal([]byte(raw), &items); err != nil || len(items) == 0 {
+			continue
+		}
+		build := gearBuild{
+			refs:  []int32{pack.values.id("classFile", cf), pack.values.id("race", race), -1, pack.values.id("faction", fac)},
+			level: level,
+		}
+		for _, it := range items {
+			slotNo := inspectGearSlot(it["slot"])
+			itemID := inspectGearInt(it["id"])
+			if slotNo == 0 || itemID <= 0 {
+				continue
+			}
+			name, _ := it["name"].(string)
+			if name == "" {
+				name = "item:" + strconv.Itoa(itemID)
+			}
+			quality := 1
+			if q, ok := inspectGearQuality(it["quality"]); ok {
+				quality = q
+			}
+			at, seen := itemAt[itemID]
+			if !seen {
+				at = int32(len(pack.items))
+				itemAt[itemID] = at
+				pack.items = append(pack.items, gearItem{itemID, name, quality})
+			}
+			e := int32(0)
+			if inspectGearEnchant(it["enchant"]) {
+				e = 1
+			}
+			build.slots = append(build.slots, slotNo)
+			build.items = append(build.items, at)
+			build.enchants = append(build.enchants, e)
+		}
+		if len(build.slots) == 0 {
+			continue
+		}
+		pack.rows = append(pack.rows, build)
+		pack.inspect++
+	}
+	return rows.Err()
+}
+
+func inspectGearSlot(v any) int32 {
+	switch x := v.(type) {
+	case float64:
+		n := int32(x)
+		if n >= 1 && n <= 19 {
+			return n
+		}
+	case string:
+		if n, err := strconv.Atoi(strings.TrimSpace(x)); err == nil && n >= 1 && n <= 19 {
+			return int32(n)
+		}
+		if n, ok := gearSlotNo[strings.ToUpper(strings.TrimSpace(x))]; ok {
+			return n
+		}
+	}
+	return 0
+}
+
+func inspectGearInt(v any) int {
+	switch x := v.(type) {
+	case float64:
+		return int(x)
+	case string:
+		n, _ := strconv.Atoi(strings.TrimSpace(x))
+		return n
+	}
+	return 0
+}
+
+func inspectGearQuality(v any) (int, bool) {
+	switch x := v.(type) {
+	case float64:
+		return int(x), true
+	case string:
+		if strings.TrimSpace(x) != "" {
+			return qualityOf(x), true
+		}
+	}
+	return 0, false
+}
+
+func inspectGearEnchant(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	case float64:
+		return x != 0
+	case string:
+		return x != "" && x != "0"
+	case nil:
+		return false
+	}
+	return true
 }

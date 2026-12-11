@@ -83,3 +83,42 @@ func TestPackPagesFromProfiles(t *testing.T) {
 		t.Fatalf("invalidations %d (%v)", keys, err)
 	}
 }
+
+func TestPackPagesFromInspectGear(t *testing.T) {
+	d := testkit.New(t)
+	d.Exec(t, `INSERT INTO marketlens_import.character_inspects
+		(source_game, guid, captured_at, raw_name, name, class_file, race, faction, game, level,
+		 schema_version, match_status, collector, nodes_json, raw_json, gear_json)
+		VALUES ('classic-beta', 'Player-1-0001', 1775000000, 'Orcguy', 'Orcguy', 'WARRIOR', 'Orc', '', 'beta-Horde', 25,
+		        1, 'matched', 'test', '[]', '{}',
+		        '[{"slot":5,"id":2578,"name":"Barbaric Linen Vest","quality":2,"enchant":24},{"slot":16,"id":15444,"name":"Staff of Orgrimmar","quality":3,"enchant":null}]')`)
+	for _, j := range serve.Jobs() {
+		if j.Name == "serve_pack_pages" {
+			if _, err := j.Run(context.Background(), d.Pool); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var inspectN, armoryN int64
+	if err := d.Pool.QueryRow(context.Background(), `SELECT n FROM wc.serve_talent_gear_sources
+		WHERE source_game = 'classic-beta' AND page = 'gear' AND key = 'inspect'`).Scan(&inspectN); err != nil || inspectN != 1 {
+		t.Fatalf("gear inspect source %d (%v)", inspectN, err)
+	}
+	if err := d.Pool.QueryRow(context.Background(), `SELECT n FROM wc.serve_talent_gear_sources
+		WHERE source_game = 'classic-beta' AND page = 'gear' AND key = 'armory'`).Scan(&armoryN); err != nil || armoryN != 0 {
+		t.Fatalf("gear armory source %d (%v)", armoryN, err)
+	}
+	var slots, enchants []int32
+	if err := d.Pool.QueryRow(context.Background(), `SELECT slots, enchants FROM wc.serve_gear_page_rows
+		WHERE source_game = 'classic-beta' AND idx = 0`).Scan(&slots, &enchants); err != nil {
+		t.Fatal(err)
+	}
+	if len(slots) != 2 || slots[0] != 5 || slots[1] != 16 || enchants[0] != 1 || enchants[1] != 0 {
+		t.Fatalf("unexpected packed gear slots=%v enchants=%v", slots, enchants)
+	}
+	var fac string
+	if err := d.Pool.QueryRow(context.Background(), `SELECT val FROM wc.serve_gear_page_values
+		WHERE source_game = 'classic-beta' AND field = 'faction' AND idx = 0`).Scan(&fac); err != nil || fac != "Horde" {
+		t.Fatalf("faction fallback %q (%v)", fac, err)
+	}
+}
