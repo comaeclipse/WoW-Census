@@ -16,8 +16,8 @@ import (
 	"wowcensus.io/go-site/internal/ingest/bundle"
 )
 
-const MaxPayload = 64 << 20
-const MaxEnvelope = 90 << 20 // JSON's base64 expansion, plus bounded metadata.
+const MaxPayload = 256 << 20
+const MaxEnvelope = 350 << 20 // JSON's base64 expansion, plus bounded metadata.
 
 var ErrConflict = errors.New("submission id already has different contents")
 
@@ -281,4 +281,57 @@ func (s *Spool) Walk(fn func(string) error) error {
 			return err
 		}
 	}
+}
+
+// ReadDone reads a retained, committed submission for retry/receipt validation.
+func (s *Spool) ReadDone(key string) (Submission, error) { return s.read(key, "done") }
+
+// WithKeyLock serializes a multi-file acceptance operation across processes.
+// fn must not call Put/Finish with this same spool/key.
+func (s *Spool) WithKeyLock(key string, fn func() error) error {
+	f, e := s.lock(key)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	return fn()
+}
+
+// PruneDone removes only the exact committed archive named by a database receipt.
+// Pending inputs and lock files are never removed. The caller checks remote ack.
+func (s *Spool) PruneDone(key, digest string, before time.Time) (bool, error) {
+	f, e := s.lock(key)
+	if e != nil {
+		return false, e
+	}
+	defer f.Close()
+	target, e := s.path(key, "done")
+	if e != nil {
+		return false, e
+	}
+	info, e := os.Stat(target)
+	if errors.Is(e, os.ErrNotExist) {
+		pending, _ := s.path(key, "pending")
+		if _, e = os.Stat(pending); errors.Is(e, os.ErrNotExist) {
+			return true, nil
+		}
+		return false, e
+	}
+	if e != nil {
+		return false, e
+	}
+	if !info.ModTime().Before(before) {
+		return false, nil
+	}
+	in, e := s.read(key, "done")
+	if e != nil {
+		return false, e
+	}
+	if in.Digest() != digest {
+		return false, ErrConflict
+	}
+	if e = os.Remove(target); e != nil {
+		return false, e
+	}
+	return true, syncDir(filepath.Dir(target))
 }

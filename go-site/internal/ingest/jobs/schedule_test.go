@@ -41,7 +41,7 @@ func TestDisabledJobsAndIngestRoleScheduler(t *testing.T) {
 		t.Fatal(ran, calls, err)
 	}
 	var disabled int
-	if err = d.Pool.QueryRow(ctx, `SELECT count(*) FROM wc.job WHERE owner='codex' AND area='ingest' AND NOT enabled`).Scan(&disabled); err != nil || disabled != 6 {
+	if err = d.Pool.QueryRow(ctx, `SELECT count(*) FROM wc.job WHERE owner='codex' AND area='ingest' AND NOT enabled`).Scan(&disabled); err != nil || disabled != 12 {
 		t.Fatal(disabled, err)
 	}
 	payload := []byte(`WoWCensusDB={realms={["eu:retail:Test Realm-Alliance"]={identity={region="eu",regionID=3,game="retail",realmName="Test Realm",faction="Alliance"},population={samples={{t=1794000000,observed=0,total=0}}}}}}`)

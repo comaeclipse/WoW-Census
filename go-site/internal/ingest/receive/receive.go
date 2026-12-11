@@ -4,7 +4,6 @@
 package receive
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -14,14 +13,15 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +49,7 @@ type Server struct {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Cloudflare-CDN-Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Expires", "0")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	if s.Slots != nil {
@@ -270,11 +271,13 @@ type Interaction struct {
 	ApplicationID string `json:"application_id"`
 	Token         string `json:"token"`
 	User          struct {
-		ID string `json:"id"`
+		ID       string `json:"id"`
+		Username string `json:"username"`
 	} `json:"user"`
 	Member struct {
 		User struct {
-			ID string `json:"id"`
+			ID       string `json:"id"`
+			Username string `json:"username"`
 		} `json:"user"`
 	} `json:"member"`
 	Data struct {
@@ -295,34 +298,41 @@ type Interaction struct {
 
 func jsonReply(w http.ResponseWriter, in any) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(in)
+	switch v := in.(type) {
+	case map[string]int:
+		fmt.Fprintf(w, `{"type":%d}`, v["type"])
+	case map[string]any:
+		if v["type"] == 5 {
+			io.WriteString(w, `{"type":5,"data":{"flags":64}}`)
+		} else {
+			io.WriteString(w, `{"type":4,"data":{"content":"Unknown command.","flags":64}}`)
+		}
+	}
 }
 func (s *Server) discord(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", "POST")
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	if len(s.DiscordPublicKey) != ed25519.PublicKeySize {
-		http.NotFound(w, r)
+		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, (1<<20)+1))
 	if err != nil || len(raw) > 1<<20 {
-		http.Error(w, "invalid interaction", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	ts := r.Header.Get("X-Signature-Timestamp")
-	at, err := strconv.ParseInt(ts, 10, 64)
 	sig, sigErr := hex.DecodeString(r.Header.Get("X-Signature-Ed25519"))
-	age := time.Now().Unix() - at
-	if err != nil || sigErr != nil || age > 300 || age < -300 || !ed25519.Verify(s.DiscordPublicKey, append([]byte(ts), raw...), sig) {
-		http.Error(w, "invalid request signature", http.StatusUnauthorized)
+	if ts == "" || sigErr != nil || len(sig) != ed25519.SignatureSize || !ed25519.Verify(s.DiscordPublicKey, append([]byte(ts), raw...), sig) {
+		w.WriteHeader(http.StatusUnauthorized)
+		io.WriteString(w, "invalid request signature")
 		return
 	}
 	var in Interaction
 	if json.Unmarshal(raw, &in) != nil {
-		http.Error(w, "invalid interaction", http.StatusBadRequest)
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	if in.Type == 1 {
@@ -333,9 +343,9 @@ func (s *Server) discord(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, map[string]any{"type": 4, "data": map[string]any{"content": "Unknown command.", "flags": 64}})
 		return
 	}
-	if in.ID == "" || in.Token == "" || in.ApplicationID == "" {
-		http.Error(w, "incomplete interaction", http.StatusBadRequest)
-		return
+	eventID := in.ID
+	if eventID == "" {
+		eventID = staging.Hash(raw)
 	}
 	if s.Guard != nil {
 		if err := s.Guard(); err != nil {
@@ -343,7 +353,7 @@ func (s *Server) discord(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, err = s.Events.Put(staging.Submission{Source: "discord", ID: in.ID, Edition: "unclassified", Kind: "discord_event_v1", Payload: raw}); err != nil {
+	if _, err = s.Events.Put(staging.Submission{Source: "discord", ID: eventID, Edition: "unclassified", Kind: "discord_event_v1", Payload: raw}); err != nil {
 		http.Error(w, "cannot persist interaction", http.StatusServiceUnavailable)
 		return
 	}
@@ -414,93 +424,43 @@ func (s *Server) processDiscord(ctx context.Context, key string) error {
 	if err = json.Unmarshal(event.Payload, &in); err != nil {
 		return err
 	}
-	id := ""
-	for _, o := range in.Data.Options {
-		if o.Name == "file" {
-			id = o.Value
+	replies, err := staging.Open(s.Events.Root + "/replies")
+	if err != nil {
+		return err
+	}
+	reply := staging.Submission{Source: "discord-reply", ID: event.ID, Edition: "unclassified", Kind: "discord_reply_v1"}
+	saved, err := replies.Read(reply.Key())
+	message := ""
+	if err == nil {
+		message = string(saved.Payload)
+	} else {
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
-	}
-	att, ok := in.Data.Resolved.Attachments[id]
-	if !ok {
-		return fmt.Errorf("missing Discord attachment")
-	}
-	isZip := strings.HasSuffix(strings.ToLower(att.Filename), ".zip")
-	if (!safeLuaName(att.Filename) && !isZip) || att.Size <= 0 || att.Size > MaxFile {
-		return fmt.Errorf("invalid Discord attachment type or size")
-	}
-	u, err := url.Parse(att.URL)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || (u.Hostname() != "cdn.discordapp.com" && u.Hostname() != "media.discordapp.net") {
-		return fmt.Errorf("invalid Discord attachment host")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, att.URL, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := s.client().Do(req)
-	if err != nil {
-		return fmt.Errorf("discord attachment request failed")
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, MaxFile+1))
-	resp.Body.Close()
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode != http.StatusOK || len(b) > MaxFile {
-		return fmt.Errorf("discord attachment download failed")
-	}
-	author := in.User.ID
-	if in.Member.User.ID != "" {
-		author = in.Member.User.ID
-	}
-	if isZip {
-		z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+		message, err = s.submitDiscord(ctx, in)
 		if err != nil {
 			return err
 		}
-		if len(z.File) > 1000 {
-			return fmt.Errorf("too many archive entries")
+		reply.Payload = []byte(message)
+		if _, err = replies.Put(reply); err != nil {
+			return err
 		}
-		var total int64
-		kept := 0
-		for _, f := range z.File {
-			name := path.Base(strings.ReplaceAll(f.Name, `\`, "/"))
-			if !safeLuaName(name) {
-				continue
-			}
-			if kept >= 10 || f.UncompressedSize64 > MaxFile {
-				return fmt.Errorf("archive exceeds submission limits")
-			}
-			r, err := f.Open()
-			if err != nil {
-				return err
-			}
-			data, err := io.ReadAll(io.LimitReader(r, MaxFile+1))
-			r.Close()
-			if err != nil {
-				return err
-			}
-			total += int64(len(data))
-			if len(data) > MaxFile || total > 200<<20 {
-				return fmt.Errorf("archive expansion exceeds limit")
-			}
-			if _, err = s.keep("discord", name, author, data); err != nil {
-				return err
-			}
-			kept++
-		}
-		if kept == 0 {
-			return fmt.Errorf("no Lua files in archive")
-		}
-	} else if _, err = s.keep("discord", att.Filename, author, b); err != nil {
-		return err
 	}
-	body, _ := json.Marshal(map[string]any{"content": "Received and stored for later validation. Census data has not yet been imported.", "allowed_mentions": map[string]any{"parse": []string{}}})
-	req, err = http.NewRequestWithContext(ctx, http.MethodPatch, "https://discord.com/api/v10/webhooks/"+url.PathEscape(in.ApplicationID)+"/"+url.PathEscape(in.Token)+"/messages/@original", bytes.NewReader(body))
+	body := discordJSON(struct {
+		Content string `json:"content"`
+		Allowed struct {
+			Parse []string `json:"parse"`
+		} `json:"allowed_mentions"`
+	}{Content: message, Allowed: struct {
+		Parse []string `json:"parse"`
+	}{Parse: []string{}}})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, "https://discord.com/api/v10/webhooks/"+url.PathEscape(in.ApplicationID)+"/"+url.PathEscape(in.Token)+"/messages/@original", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err = s.client().Do(req)
+	req.Header.Set("User-Agent", "DiscordBot (https://wowcensus.io, 1.0)")
+	resp, err := s.client().Do(req)
 	if err != nil {
 		return fmt.Errorf("discord completion request failed")
 	}

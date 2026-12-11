@@ -332,6 +332,10 @@ func prepareProfiles(_ context.Context, in staging.Submission, resolve Resolve, 
 					return 0, err
 				}
 			}
+			doc, _ := source.Object(r.Profile)
+			if err := storeCensusSource(ctx, tx, Result{Source: r.Source, Region: r.Region, Realm: r.Realm, Name: r.Name, FetchedAt: r.FetchedAt}, doc, ids[i]); err != nil {
+				return 0, err
+			}
 			activity.Time(ids[i], login)
 			if keepDocuments {
 				if _, err := retainDocument(ctx, tx, r.Source, r.Region, p.ID, "profile", v.hash, r.FetchedAt, r.Profile); err != nil {

@@ -265,6 +265,21 @@ func PrepareResult(ctx context.Context, in staging.Submission) (ingest.Apply, er
 				}
 			}
 		}
+		if r.Source == "forever" {
+			if err := storeCensusSource(ctx, tx, r, p, id); err != nil {
+				return 0, err
+			}
+		}
+		if r.Job == "hourly-armory" || r.Job == "hourly" {
+			edition := map[string]string{"mop-classic": "mop", "classic-progression": "tbc", "classic": "classic", "sod": "sod", "hardcore": "hardcore", "retail": "retail", "forever": "forever"}[r.Source]
+			public := r.PublicID
+			if public == "" {
+				public = PublicID(r.Source, r.Region, r.Realm, strings.ToLower(r.Name))
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO marketlens_import.hourly_armory_cache(path,queued_at) VALUES($1,$2) ON CONFLICT(path) DO UPDATE SET queued_at=excluded.queued_at WHERE excluded.queued_at>hourly_armory_cache.queued_at`, "/"+edition+"/character/"+public+"/", r.FetchedAt); err != nil {
+				return 0, err
+			}
+		}
 		return changed, finishAttempt(ctx, tx, r)
 	}, nil
 }

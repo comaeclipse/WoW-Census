@@ -182,7 +182,7 @@ have daily timers. Use those cadences first, retained source counts second.
 | --- | --- | --- | --- |
 | Existing: `pull-companion-uploads.py`, `ingest-saves.py`, `import-savedvariables-pg.py`, `import-functions.py`; desktop `write-session-save.js` and addon/session saves | `characters`, daily/location observations, `pop_samples`, sweeps/queries, collection realms, datasets, source/receipt ledgers | All census counts, aliases and membership | Census ported; ancillary save sections below pending |
 | Existing: NameplateInspect Lua / `export-local-inspects.mjs`, `site/src/inspects.mjs` import route | `character_inspects`, `inspect_talents` | Catalog enrichment/build classification | Ported, stable identity reads in 2009 |
-| 1: market snapshots from saves, `import-forever-ah-csv-pg.py`, `import-retail-ah-api-pg.py`, `import-scan-rows-pg.py` | `local_auction_snapshots`, datasets, provenance | `items`, `history`, current market summaries | API jobs and save snapshots/row scans ported; standalone CSV adapter pending |
+| 1: market snapshots from saves, `import-forever-ah-csv-pg.py`, `import-retail-ah-api-pg.py`, `import-scan-rows-pg.py` | `local_auction_snapshots`, datasets, provenance | `items`, `history`, current market summaries | API jobs and save snapshots/row scans ported; standalone CSV adapter ported (`forever_auction_csv_v1`) |
 | 2: `import-journalator-pg.py`: Journalator archives/decoded uploads, TSM CSV/decoded accounting, Auctionator posting rows, WoWCensus native auctionLog and copied `market` ledgers | `addon_ledger_events`, `addon_ledger_sources` | `addon_auction_sales`, `addon_loot_sources`, `addon_loot_items`, sale-time matching | Ported source events: copied/native logs, decoded Journalator, compressed archives and TSM CSV; one event/key pipeline |
 | 3: `import-combatlog-pg.py`, companion anonymized WoWCombatLog text | `combatlog_files` and per-file `combatlog_npc_names`, `_levels`, `_abilities`, `_places`, `_instances`, `_mechanics`; retained raw file | Cross-file bestiary, class spell summaries (`combatlog-player-stats.py`), place inference | Ported with typed content generations |
 | 4: `import-classicplus-pg.py` / `export-classicplus-savedvariables.js` | `external_classicplus_sources`, `external_classicplus_characters`, source ledger | `merge-classicplus-pg.py` census reconciliation | Ported with alias folding; day-precision source facts remain distinct |
@@ -190,7 +190,7 @@ have daily timers. Use those cadences first, retained source counts second.
 | 6: `import-foreverpulse-verified-pg.py` | `external_verified_sources`, `external_verified_characters`, source ledger | External-to-census reconciliation | Ported JSONL; verified API evidence, not /who |
 | 7: `import-foreverpulse-who-pg.py` | `external_who_sources`, `external_who_batches`, `external_who_sightings`, source ledger | External-to-census reconciliation | Ported reviewed capture; scope and batch conflicts checked |
 | 8: `import-dungeon-runs-pg.py`, DungeonJournal character runLog uploads | `dungeon_runs`, `dungeon_run_kills`, `dungeon_run_loot` | Cross-uploader run grouping and dungeon summaries | Ported source run/key facts; grouping remains worker-owned |
-| 9: `build-forever-dungeons.py`, `import-dungeon-guides-pg.py` | Raw journal/guide source documents and provenance | `forever_dungeons`, bosses/loot/quests/rewards, guides/paragraphs/portraits | Pending source document adapter; existing builders mix source and derived work |
+| 9: `build-forever-dungeons.py`, `import-dungeon-guides-pg.py` | Raw journal/guide source documents and provenance | `forever_dungeons`, bosses/loot/quests/rewards, guides/paragraphs/portraits | Scoped source document adapter ported (`dungeon_catalog_v1` / `dungeon_sources_v1`); derived builders remain serving-owned |
 | 10: `import-classic-appearance-pg.py`, `import-appearance-pilots-pg.py` | `character_appearance_observations`, `character_appearance_skin_choices` and capture provenance | Appearance catalog/summary tables | Pending |
 | 11: `import-character-bundle.py`, `import-guild-rosters-bundle.py`, `import-saved-classic-guild.py`, `sync-guild-activity.py`, Armory crawl/mass/batch/workspace/push tools | Profiles, guild roster snapshots, source guild/activity documents, fetch evidence | Armory/census merge, activity/home/rollups and cache builds | Profile adapter ported; bundle/guild source adapters pending |
 | 12: `import-tw-csv-pg.py` | External TW source and character observations | Census reconciliation | Ported offline CSV; 3,558 retained source rows match Python |
@@ -343,3 +343,16 @@ it. Existing live typing triggers populate selected class talents and typed buil
 
 `dungeon_catalog` is registered in 2024: edition `forever`, key the catalog or guide
 scope, never a content hash. Registration does not enable a serving consumer.
+
+## Final writer replacement status
+
+See [CUTOVER.md](CUTOVER.md) for every live writer, enablement flags, stop/start
+ordering, test evidence and explicit exclusions. All 12 ingest job registrations
+remain disabled. Receiving files is independent of enabling source writes.
+
+Historical auction `history` and seller/listing compatibility writes are now
+explicitly ingest-owned by the user's 2026-12-11 task; current `items` and derived
+market summaries remain serving-owned. New seller history and scan metadata are
+typed. Legacy `sellers.hist` / `datasets.seller_meta` retain source export shapes
+only for compatibility. Dungeon source bytes are original received documents,
+referenced by typed scope/hash/time columns; no derived dungeon table is written.

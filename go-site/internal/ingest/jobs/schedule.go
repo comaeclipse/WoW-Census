@@ -7,19 +7,27 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"time"
 	"wowcensus.io/go-site/internal/ingest"
+	"wowcensus.io/go-site/internal/ingest/companion"
+	"wowcensus.io/go-site/internal/ingest/staging"
 	"wowcensus.io/go-site/internal/worker/sched"
 )
 
 // Schedule keeps API clients lazy: a disabled job needs no credentials and makes
 // no request. All scheduled work runs under the shared ingest-area lease.
 type Schedule struct {
-	Worker                  *ingest.Worker
-	Blizzard, RaiderIO      func() (API, error)
-	StoragePath             string
-	Regions, Sources        []string
-	Limit, Pages, Expansion int
-	Guard                   func(context.Context) error
-	Now                     func() time.Time
+	Worker                                        *ingest.Worker
+	Companion                                     func() (*companion.Client, error)
+	Cache                                         func() (*CacheRefresher, error)
+	RemoteAcknowledgements                        bool
+	ManualSpool                                   *staging.Spool
+	HourlyLimit                                   int
+	AuctionLimit, ProfessionLimit, DiscoveryLimit int
+	Blizzard, RaiderIO                            func() (API, error)
+	StoragePath                                   string
+	Regions, Sources                              []string
+	Limit, Pages, Expansion                       int
+	Guard                                         func(context.Context) error
+	Now                                           func() time.Time
 }
 
 func (s Schedule) Jobs() []sched.Job {
@@ -45,6 +53,9 @@ func (s Schedule) Jobs() []sched.Job {
 	}
 	makeJob := func(name string, raider bool, run func(context.Context, *Runner) error) sched.Job {
 		return sched.Job{Name: name, Heavy: true, Run: func(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+			if _, err := pool.Exec(ctx, `SELECT marketlens_import.ingest_assert_single_writer()`); err != nil {
+				return 0, err
+			}
 			ctx, cancel := context.WithTimeout(ctx, 45*time.Minute)
 			defer cancel()
 			worker := *s.Worker
@@ -79,17 +90,40 @@ func (s Schedule) Jobs() []sched.Job {
 			return r.Rows, err
 		}}
 	}
+	auctionLimit := s.AuctionLimit
+	if auctionLimit <= 0 {
+		auctionLimit = 10000
+	}
+	professionLimit := s.ProfessionLimit
+	if professionLimit <= 0 {
+		professionLimit = 1000
+	}
+	discoveryLimit := s.DiscoveryLimit
+	if discoveryLimit <= 0 {
+		discoveryLimit = 50
+	}
+	hourlyLimit := s.HourlyLimit
+	if hourlyLimit <= 0 {
+		hourlyLimit = 400
+	}
 	jobs := []sched.Job{
-		makeJob("hourly_armory", false, func(ctx context.Context, r *Runner) error { return r.Hourly(ctx, min(limit, 1000)) }),
-		makeJob("daily_auctions", false, func(ctx context.Context, r *Runner) error { return r.Auctions(ctx, sources, regions, limit) }),
-		makeJob("daily_professions", false, func(ctx context.Context, r *Runner) error { return r.Professions(ctx, min(limit, 1000)) }),
-		makeJob("blizzard_discovery", false, func(ctx context.Context, r *Runner) error { return r.BlizzardDiscovery(ctx, regions, min(limit, 100)) }),
+		makeJob("hourly_armory", false, func(ctx context.Context, r *Runner) error { return r.Hourly(ctx, min(hourlyLimit, 1000)) }),
+		makeJob("daily_auctions", false, func(ctx context.Context, r *Runner) error {
+			return r.Auctions(ctx, sources, regions, min(auctionLimit, 10000))
+		}),
+		makeJob("daily_professions", false, func(ctx context.Context, r *Runner) error { return r.Professions(ctx, min(professionLimit, 1000)) }),
+		makeJob("blizzard_discovery", false, func(ctx context.Context, r *Runner) error {
+			return r.BlizzardDiscovery(ctx, regions, min(discoveryLimit, 100))
+		}),
 		makeJob("raiderio_discovery", true, func(ctx context.Context, r *Runner) error { return r.RaiderIODiscovery(ctx, regions, pages, expansion) }),
 	}
 	cursor := ""
 	budget := min(max(limit, 1), 1000)
 	stop := errors.New("submission budget reached")
 	jobs = append(jobs, sched.Job{Name: "ingest_submissions", Heavy: true, Run: func(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+		if _, err := pool.Exec(ctx, `SELECT marketlens_import.ingest_assert_single_writer()`); err != nil {
+			return 0, err
+		}
 		ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
 		worker := *s.Worker
@@ -135,6 +169,8 @@ func (s Schedule) Jobs() []sched.Job {
 		}
 		return processed, err
 	}})
+	jobs = append(jobs, s.transportJobs()...)
+	jobs = append(jobs, queueSeedJob())
 	return jobs
 }
 func (r *Runner) countReceipt(ctx context.Context, key string) error {

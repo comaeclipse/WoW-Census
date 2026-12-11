@@ -11,7 +11,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"wowcensus.io/go-site/internal/ingest"
+	"wowcensus.io/go-site/internal/ingest/inspects"
 	"wowcensus.io/go-site/internal/ingest/ledger"
+	"wowcensus.io/go-site/internal/ingest/savedlua"
 	"wowcensus.io/go-site/internal/ingest/staging"
 	"wowcensus.io/go-site/internal/worker/feed"
 	"wowcensus.io/go-site/internal/worker/identity"
@@ -202,6 +204,18 @@ func Prepare(prepareCtx context.Context, in staging.Submission) ([]ingest.Apply,
 		return nil, err
 	}
 	plan = append(plan, ledgerPlans...)
+	globals, err := savedlua.Parse(in.Payload)
+	if err != nil {
+		return nil, err
+	}
+	if len(savedlua.T(globals["NameplateInspectDB"])) > 0 {
+		inspectPlans, err := inspects.PrepareClient(prepareCtx, in)
+		if err != nil {
+			return nil, err
+		}
+		plan = append(plan, inspectPlans...)
+	}
+
 	market, err := prepareMarket(in, buckets)
 	if err != nil {
 		return nil, err

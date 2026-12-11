@@ -49,10 +49,14 @@ func TestAuctionSourceObservationsAndUnchangedReplay(t *testing.T) {
 	if quantity != 5 || count != 2 || lowest != 11 || med != 20 || average != 16 || hash != staging.Hash(raw) {
 		t.Fatal(quantity, count, lowest, med, average, hash)
 	}
-	// The source-only migration and importer create no derived items/history.
+	// Price history is now an explicit ingest-owned live-writer requirement; current items remain serving-owned.
 	var derived bool
-	if err = d.Pool.QueryRow(context.Background(), `SELECT to_regclass('marketlens_import.items') IS NOT NULL OR to_regclass('marketlens_import.history') IS NOT NULL`).Scan(&derived); err != nil || derived {
+	if err = d.Pool.QueryRow(context.Background(), `SELECT to_regclass('marketlens_import.items') IS NOT NULL`).Scan(&derived); err != nil || derived {
 		t.Fatal(derived, err)
+	}
+	var mv, asp, q int64
+	if err = d.Pool.QueryRow(context.Background(), `SELECT mv,asp,q FROM marketlens_import.history`).Scan(&mv, &asp, &q); err != nil || mv != 82 || asp != 16 || q != 5 {
+		t.Fatal(mv, asp, q, err)
 	}
 }
 

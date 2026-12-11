@@ -181,7 +181,7 @@ func TestDiscordPersistsBeforeDeferredAckAndResumesDownload(t *testing.T) {
 	}
 }
 
-func TestDiscordRejectsReplayAndDoesNotAckFailedStorage(t *testing.T) {
+func TestDiscordRejectsInvalidSignatureAndDoesNotAckFailedStorage(t *testing.T) {
 	s := server(t)
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -190,7 +190,9 @@ func TestDiscordRejectsReplayAndDoesNotAckFailedStorage(t *testing.T) {
 	s.DiscordPublicKey = pub
 	b := []byte(`{"id":"42","type":2,"application_id":"app","token":"token","data":{"name":"submit"}}`)
 	w := httptest.NewRecorder()
-	s.ServeHTTP(w, signed(t, priv, b, time.Now().Add(-time.Hour).Unix()))
+	request := signed(t, priv, b, time.Now().Unix())
+	request.Header.Set("X-Signature-Ed25519", strings.Repeat("00", 64))
+	s.ServeHTTP(w, request)
 	if w.Code != http.StatusUnauthorized {
 		t.Fatal(w.Code)
 	}

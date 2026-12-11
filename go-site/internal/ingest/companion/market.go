@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/jackc/pgx/v5"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -159,6 +160,16 @@ func prepareMarket(in staging.Submission, buckets []Bucket) ([]ingest.Apply, err
 						return 0, err
 					}
 					if tag.RowsAffected() > 0 {
+						unit := n(p.values[5])
+						if unit == 0 {
+							unit = n(p.values[6])
+						}
+						if unit < 0 || n(p.values[1]) < 0 || (unit > 0 && n(p.values[1]) > math.MaxInt64/unit) {
+							return 0, fmt.Errorf("market price exceeds bigint")
+						}
+						if err := source.History(ctx, tx, game, p.id, n(p.values[0]), n(p.values[1])*unit, unit, n(p.values[1])); err != nil {
+							return 0, err
+						}
 						changed++
 						keys = append(keys, game+":"+strconv.FormatInt(p.id, 10))
 					}
@@ -198,6 +209,9 @@ func prepareMarket(in staging.Submission, buckets []Bucket) ([]ingest.Apply, err
 			rec := t(t(b.Raw["sellers"])[owner])
 			if id := s(b.Raw["lastSellerScanID"]); id != "" && s(rec["lastSellerScanID"]) != id {
 				continue
+			}
+			if observed := s(rec["name"]); observed != "" {
+				owner = observed
 			}
 			row := jsonText(rec)
 			captured := n(rec["lastSeen"])
@@ -252,6 +266,9 @@ func prepareMarket(in staging.Submission, buckets []Bucket) ([]ingest.Apply, err
 					return 0, err
 				}
 				if tag.RowsAffected() > 0 {
+					if err := storeSeller(ctx, tx, b, game, owner, rec, first, captured); err != nil {
+						return 0, err
+					}
 					_, err = tx.Exec(ctx, `INSERT INTO marketlens_import.ingest_seller_history(source_game,game,owner,observed_at,stamp) SELECT $1,$2,$3,$4,stamp FROM unnest($5::bigint[]) stamp WHERE stamp>0 ON CONFLICT DO NOTHING`, b.Source, game, owner, captured, stamps)
 					if err != nil {
 						return 0, err
