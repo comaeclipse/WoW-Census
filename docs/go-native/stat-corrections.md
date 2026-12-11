@@ -71,3 +71,16 @@ This is not a change from legacy. It is recorded because the first Go version di
 - The realm list ranks only rows that have a realm, so it can pick an older row with a realm.
 - Go follows the realm list.
 - Parity found 2 Mists of Pandaria Classic characters where the two rules disagree; the Go version now matches exactly.
+
+## 6. Realm-list week and day windows
+
+This is not a change from legacy, apart from correction 2. It is recorded because the first Go version differed.
+
+**Legacy:** `realm_explorer_rows()` counts "last week" and "last day" back from the newest `last_seen` of any row in the raw collection.
+
+**First Go version:** it took that newest stamp from census members only. That misses a collection whose newest row belongs to a character counted in another, aliased collection. On the local snapshot Westfall-Alliance read 45 hours early, and 403 of 602,224 realm-list numbers differed (Classic Era).
+
+**Go now** (migration 1010):
+- `wc.census_game_latest` keeps each collection's newest row, over the edition's own rows. Under correction 2, legacy also counted other editions' rows in that maximum.
+- The census consumer keeps it up to date.
+- When the newest row moves back, is deleted or leaves the edition, that one collection is recounted.

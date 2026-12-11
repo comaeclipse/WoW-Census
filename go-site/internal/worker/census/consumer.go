@@ -111,6 +111,10 @@ func applyIDs(ctx context.Context, tx pgx.Tx, edition string, ids []int64) error
 	if _, err := tx.Exec(ctx, `SELECT wc.census_apply_derived($1, $2)`, edition, ids); err != nil {
 		return fmt.Errorf("census: derived %s: %w", edition, err)
 	}
+	// Each raw collection's newest row, for the realm-list windows (migration 1010).
+	if _, err := tx.Exec(ctx, `SELECT wc.census_apply_game_latest($1, $2)`, edition, ids); err != nil {
+		return fmt.Errorf("census: game latest %s: %w", edition, err)
+	}
 	// Homepage activity from the same source rows (migration 1008).
 	if _, err := tx.Exec(ctx, `SELECT wc.census_apply_activity($1)`, edition); err != nil {
 		return fmt.Errorf("census: activity %s: %w", edition, err)

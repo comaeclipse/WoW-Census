@@ -203,7 +203,7 @@ func TestParityWithLegacySnapshot(t *testing.T) {
 	// realm_explorer_rows_live_sql() without the Retail / Mists of Pandaria Classic region fallbacks;
 	// a region-less collection's rows take its alias's region, as realm_explorer_from_rows() does.
 	report("realm rows (n, week, day)",
-		fmt.Sprintf(`WITH m AS (SELECT game, max(last_seen) latest FROM marketlens_import.characters GROUP BY game),
+		fmt.Sprintf(`WITH m AS (SELECT c.game, max(c.last_seen) latest FROM marketlens_import.characters c JOIN marketlens_import.datasets d ON d.game = c.game AND d.source_game = c.source_game /* correction 2 */ GROUP BY c.game),
 		   c AS (SELECT d.source_game, c.game, c.realm, marketlens_import.collection_region_at(c.game, c.last_seen) rr, c.race, c.class_file cf,
 		            c.last_seen t, m.latest,
 		            row_number() OVER (PARTITION BY d.source_game, marketlens_import.collection_region_at(c.game, c.last_seen), c.character_key

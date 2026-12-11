@@ -61,8 +61,8 @@ func New(t testing.TB) *DB {
 		if d.Pool != nil {
 			d.Pool.Close()
 		}
-		// WC_TEST_KEEP=1 keeps the database of a failed test for inspection.
-		if os.Getenv("WC_TEST_KEEP") != "" && t.Failed() {
+		// WC_TEST_KEEP=1 keeps the database of a failed test for inspection; =always keeps every one.
+		if k := os.Getenv("WC_TEST_KEEP"); k == "always" || (k != "" && t.Failed()) {
 			t.Logf("kept test database %s", name)
 			return
 		}

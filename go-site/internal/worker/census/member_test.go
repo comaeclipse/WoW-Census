@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -215,7 +217,8 @@ func checkDerived(t *testing.T, d *testkit.DB) {
 		`SELECT r.edition, r.game, r.realm, r.region, r.race, r.cf, count(*),
 		        count(*) FILTER (WHERE r.last_seen >= g.latest - 604800), count(*) FILTER (WHERE r.last_seen >= g.latest - 86400)
 		   FROM wc.census_realm_member r
-		   JOIN (SELECT edition, game, max(last_seen) latest FROM wc.census_member GROUP BY 1, 2) g USING (edition, game)
+		   JOIN (SELECT c.source_game edition, c.game, max(c.last_seen) latest FROM marketlens_import.characters c
+		           JOIN marketlens_import.datasets d ON d.game = c.game AND d.source_game = c.source_game GROUP BY 1, 2) g USING (edition, game)
 		  GROUP BY 1, 2, 3, 4, 5, 6`)
 }
 
@@ -360,4 +363,48 @@ func TestWorkerCrashDoesNotDoubleCount(t *testing.T) {
 	time.Sleep(5 * time.Millisecond)
 	drain(t, d)
 	checkAll(t, d)
+}
+
+// Migration 1010's one-time seed (it runs only where census rows already
+// exist) gives the same newest rows the consumer keeps, identities included.
+func TestGameLatestSeedMatchesConsumer(t *testing.T) {
+	d := setup(t)
+	for i := 0; i < 20; i++ {
+		put(t, d, "realm:us:classic:Mankrik-Horde", "classic", "Mankrik", fmt.Sprint("m", i), 30, "Orc", "", int64(1790000000+i*3600))
+		put(t, d, "realm:Whitemane-Alliance", "classic", "Whitemane", fmt.Sprint("w", i), 30, "Human", "", int64(1790000000+i*7200))
+	}
+	drain(t, d)
+	body, err := os.ReadFile("../../../db/migrations/1010_census_game_latest.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := string(body)
+	seed = seed[strings.Index(seed, "DO $$"):]
+	seed = seed[:strings.Index(seed, "END $$;")+len("END $$;")]
+	want := `SELECT edition, game, latest, latest_key, latest_id FROM wc.census_game_latest`
+	before := rowsOf(t, d, want)
+	d.Exec(t, `DELETE FROM wc.census_game_latest`)
+	d.Exec(t, seed)
+	after := rowsOf(t, d, want)
+	if fmt.Sprint(before) != fmt.Sprint(after) || len(after) != 2 {
+		t.Fatalf("seed %v, consumer %v", after, before)
+	}
+}
+
+func rowsOf(t *testing.T, d *testkit.DB, q string) []string {
+	t.Helper()
+	rows, err := d.Pool.Query(context.Background(), q+` ORDER BY 1, 2`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		v, err := rows.Values()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, fmt.Sprint(v))
+	}
+	return out
 }
