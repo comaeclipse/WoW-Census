@@ -208,7 +208,11 @@ func (s *Server) combatLogsPage(w http.ResponseWriter, r *http.Request) {
 			`</a> » <a href="/forever/combat-logs/">Combat Logs</a> » <span id="crumbCls">` + esc(crumbLabel) + `</span></div>`),
 		Notice: noticeHTML("This data may be incomplete", template.HTML("Everything below comes from the combat logs players have uploaded so far, so it covers only the zones, levels and classes those players happened to fight in. "+
 			discordLink("Join our Discord")+" to learn how you can contribute your logs and make it more accurate!"))}
-	v := view{tmpl: "combat_logs", title: title, desc: desc, pageKey: "combat-logs", ed: ed, body: body,
+	canon := "/forever/combat-logs/"
+	if class != "" {
+		canon = "/forever/combat-logs/" + class + "/"
+	}
+	v := view{tmpl: "combat_logs", title: title, desc: desc, canonical: canon, pageKey: "combat-logs", ed: ed, body: body,
 		route: map[string]any{"edition": ed.Key, "page": "combat-logs", "base": "/forever/combat-logs/", "initial": initial}}
 	if p.Data != "" {
 		v.script, v.vars = "combatlogs", map[string]string{"data": p.Data, "asset": AssetVersion}

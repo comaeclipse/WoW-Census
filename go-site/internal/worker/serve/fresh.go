@@ -33,6 +33,20 @@ func refreshFresh(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 		ON CONFLICT (edition) DO UPDATE SET roster_at = EXCLUDED.roster_at`); err != nil && !missingRelation(err) {
 		return n, err
 	}
+	if _, err := pool.Exec(ctx, `INSERT INTO wc.serve_source_fresh (edition, recent_inspects)
+		WITH mx AS (
+			SELECT source_game, max(captured_at) AS max_t
+			  FROM marketlens_import.character_inspects
+			 GROUP BY source_game
+		)
+		SELECT i.source_game, count(DISTINCT i.guid)::bigint
+		  FROM marketlens_import.character_inspects i
+		  JOIN mx ON mx.source_game = i.source_game
+		 WHERE i.captured_at >= mx.max_t - 14 * 86400
+		 GROUP BY i.source_game
+		ON CONFLICT (edition) DO UPDATE SET recent_inspects = EXCLUDED.recent_inspects`); err != nil && !missingRelation(err) {
+		return n, err
+	}
 	if _, err := pool.Exec(ctx, `DELETE FROM wc.serve_pop_game`); err != nil {
 		return n, err
 	}

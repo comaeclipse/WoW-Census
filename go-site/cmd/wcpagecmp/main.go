@@ -97,18 +97,34 @@ func get(client *http.Client, url string) (int, string, error) {
 }
 
 var (
-	rePageGen = regexp.MustCompile(`Page generated:[^<·\n]*`)
-	reJSONGen = regexp.MustCompile(`"generated"\s*:\s*"[^"]*"`)
-	reBust    = regexp.MustCompile(`\?[vt]=\d+`)
-	reSpace   = regexp.MustCompile(`[ \t]+`)
+	rePageGen   = regexp.MustCompile(`Page generated:[^<·\n]*`)
+	reJSONGen   = regexp.MustCompile(`"generated"\s*:\s*"[^"]*"`)
+	reBust      = regexp.MustCompile(`\?[vt]=\d+`)
+	reSpace     = regexp.MustCompile(`[ \t]+`)
+	reCFFonts   = regexp.MustCompile(`(?s)<style type="text/css">@font-face.*?</style>`)
+	reGFonts    = regexp.MustCompile(`<link rel="preconnect" href="https://fonts\.googleapis\.com">\s*<link href="https://fonts\.googleapis\.com/css2\?[^"]*" rel="stylesheet">`)
+	reComment   = regexp.MustCompile(`(?s)<!--.*?-->`)
+	reBlankLine = regexp.MustCompile(`\n+`)
 )
 
 func normalize(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = reCFFonts.ReplaceAllString(s, "<CF_FONTS>")
+	s = reGFonts.ReplaceAllString(s, "<CF_FONTS>")
+	s = reComment.ReplaceAllString(s, "")
+	s = strings.ReplaceAll(s, "&#039;", "&#39;")
 	s = rePageGen.ReplaceAllString(s, "Page generated:")
 	s = reJSONGen.ReplaceAllString(s, `"generated":""`)
 	s = reBust.ReplaceAllString(s, "")
 	s = reSpace.ReplaceAllString(s, " ")
-	return s
+	lines := strings.Split(s, "\n")
+	out := lines[:0]
+	for _, l := range lines {
+		if t := strings.TrimSpace(l); t != "" {
+			out = append(out, t)
+		}
+	}
+	return reBlankLine.ReplaceAllString(strings.Join(out, "\n"), "\n")
 }
 
 func firstDiff(a, b string) string {

@@ -36,14 +36,27 @@ type GuildMemberRow struct {
 }
 
 // CensusGuildMembers is every character whose latest sighting is in one of the (game, guild) pairs.
+// Resolves cgame and guild to wc.word ids first so Postgres uses census_member_s_guild.
 func (s *Store) CensusGuildMembers(ctx context.Context, source string, games, guilds []string) ([]GuildMemberRow, error) {
-	rows, err := s.db.Query(ctx, `SELECT m.cgame, m.guild, m.character_key, ch.name, m.level, m.race, m.class_file, m.zone, ch.realm,
-			ch.first_seen, m.last_seen
-		FROM wc.census_member m
+	rows, err := s.db.Query(ctx, `WITH wanted AS (
+			SELECT wc_.id AS cgame_id, wc_.w AS cgame, wu.id AS guild_id, wu.w AS guild
+			FROM unnest($2::text[], $3::text[]) AS u(cgame, guild)
+			JOIN wc.word wc_ ON wc_.w = u.cgame
+			JOIN wc.word wu ON wu.w = u.guild
+			WHERE u.guild <> ''
+		)
+		SELECT w.cgame, w.guild, m.character_key, ch.name, m.level::bigint,
+			wr.w, wk.w, wz.w, ch.realm, ch.first_seen, m.last_seen
+		FROM wanted w
+		JOIN wc.census_member_s m
+			ON m.edition = $1 AND m.cgame = w.cgame_id AND m.guild = w.guild_id
+			AND m.counted AND m.guild IS NOT NULL
+		LEFT JOIN wc.word wg ON wg.id = m.game
+		LEFT JOIN wc.word wr ON wr.id = m.race
+		LEFT JOIN wc.word wk ON wk.id = m.class_file
+		LEFT JOIN wc.word wz ON wz.id = m.zone
 		LEFT JOIN marketlens_import.characters ch
-			ON ch.game = m.game AND ch.source_game = m.edition AND ch.character_key = m.character_key
-		WHERE m.edition = $1 AND m.counted AND m.guild <> ''
-			AND (m.cgame, m.guild) IN (SELECT * FROM unnest($2::text[], $3::text[]))
+			ON ch.game = wg.w AND ch.source_game = m.edition AND ch.character_key = m.character_key
 		ORDER BY m.level DESC NULLS LAST, ch.name COLLATE "C"`, source, games, guilds)
 	return collect(rows, err, func(r pgx.Rows) (GuildMemberRow, error) {
 		var m GuildMemberRow
@@ -140,26 +153,58 @@ func (s *Store) RosterActivity(ctx context.Context, source string, req []RosterR
 		profile, profileSource, nameRealm = "forever_armory_profiles", "AND $2::text IS NOT NULL", ""
 	}
 	payload, _ := json.Marshal(req)
-	// Sightings are the member rows. The name match is characters, because
-	// wc.census_member is keyed by identity and does not store the name.
-	rows, err := s.db.Query(ctx, `WITH requested AS (
-			SELECT * FROM jsonb_to_recordset($1::jsonb) r(region text, character_id bigint, name_key text, realm_key text)
-		), sighting AS (
-			SELECT r.region, r.character_id, max(m.last_seen) AS last_seen
-			FROM requested r
-			JOIN marketlens_import.characters ch ON ch.source_game=$2 AND lower(ch.name)=r.name_key `+nameRealm+`
-			JOIN wc.census_member m ON m.edition=ch.source_game AND m.game=ch.game AND m.character_key=ch.character_key AND m.counted
-			WHERE m.last_seen>=$3 AND marketlens_import.collection_region_at(m.game,m.last_seen)=r.region
-			GROUP BY r.region, r.character_id
-		), activity AS (
-			SELECT r.region, r.character_id,
-				greatest(extract(epoch FROM p.last_login_at), extract(epoch FROM v.last_login_at), s.last_seen)::bigint AS last_seen
-			FROM requested r
-			LEFT JOIN marketlens_import.`+profile+` p ON p.region=r.region AND p.character_id=r.character_id `+profileSource+`
-			LEFT JOIN marketlens_import.guild_roster_activity v ON v.source_game=$2 AND v.region=r.region AND v.character_id=r.character_id
-			LEFT JOIN sighting s ON s.region=r.region AND s.character_id=r.character_id
-		)
-		SELECT region, character_id, last_seen FROM activity WHERE last_seen>=$3`, string(payload), source, cutoff)
+	// For non-Forever editions, character_key is "<source>:<realm_key>:<name_key>", so a single
+	// batched lookup through characters_character_key avoids scanning every realm sharing a name.
+	// For WoW: Forever (no stable realms), use the (source_game, lower(name), last_seen DESC) index.
+	var q string
+	if !forever {
+		q = `WITH requested AS (
+				SELECT region, character_id, name_key, realm_key,
+					$2 || ':' || realm_key || ':' || name_key AS ckey
+				FROM jsonb_to_recordset($1::jsonb) r(region text, character_id bigint, name_key text, realm_key text)
+			), sighting AS (
+				SELECT ch.character_key, marketlens_import.collection_region_at(ch.game, ch.last_seen) AS region,
+					max(ch.last_seen) AS last_seen
+				FROM marketlens_import.characters ch
+				JOIN marketlens_import.datasets d ON d.game=ch.game AND d.source_game=ch.source_game
+				WHERE ch.source_game=$2
+				  AND ch.character_key = ANY(ARRAY(SELECT ckey FROM requested WHERE realm_key <> ''))
+				  AND ch.last_seen>=$3
+				GROUP BY 1, 2
+			), activity AS (
+				SELECT r.region, r.character_id,
+					greatest(extract(epoch FROM p.last_login_at), extract(epoch FROM v.last_login_at), s.last_seen)::bigint AS last_seen
+				FROM requested r
+				LEFT JOIN marketlens_import.` + profile + ` p ON p.region=r.region AND p.character_id=r.character_id ` + profileSource + `
+				LEFT JOIN marketlens_import.guild_roster_activity v ON v.source_game=$2 AND v.region=r.region AND v.character_id=r.character_id
+				LEFT JOIN sighting s ON s.character_key=r.ckey AND s.region=r.region
+			)
+			SELECT region, character_id, last_seen FROM activity WHERE last_seen>=$3`
+	} else {
+		q = `WITH requested AS (
+				SELECT * FROM jsonb_to_recordset($1::jsonb) r(region text, character_id bigint, name_key text, realm_key text)
+			), activity AS (
+				SELECT r.region, r.character_id,
+					greatest(extract(epoch FROM p.last_login_at), extract(epoch FROM v.last_login_at), s.last_seen)::bigint AS last_seen
+				FROM requested r
+				LEFT JOIN marketlens_import.` + profile + ` p ON p.region=r.region AND p.character_id=r.character_id ` + profileSource + `
+				LEFT JOIN marketlens_import.guild_roster_activity v ON v.source_game=$2 AND v.region=r.region AND v.character_id=r.character_id
+				LEFT JOIN LATERAL (
+					SELECT ch.last_seen
+					FROM marketlens_import.characters ch
+					WHERE ch.source_game=$2 AND lower(ch.name)=r.name_key AND ch.last_seen>=$3
+					  AND ch.last_seen > greatest(extract(epoch FROM p.last_login_at),
+					      extract(epoch FROM v.last_login_at), '-infinity'::numeric)
+					  AND marketlens_import.collection_region_at(ch.game, ch.last_seen)=r.region ` + nameRealm + `
+					  AND EXISTS (SELECT 1 FROM marketlens_import.datasets d
+					      WHERE d.game=ch.game AND d.source_game=ch.source_game)
+					ORDER BY ch.last_seen DESC
+					LIMIT 1
+				) s ON true
+			)
+			SELECT region, character_id, last_seen FROM activity WHERE last_seen>=$3`
+	}
+	rows, err := s.db.Query(ctx, q, string(payload), source, cutoff)
 	if err != nil {
 		if missingTable(err) {
 			return out, nil

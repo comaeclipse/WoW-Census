@@ -139,6 +139,36 @@ func gearCounts(p *store.GearPacked) (inspect, armory int64) {
 	return inspect, p.Sources["armory"]
 }
 
+type talentsPageModel struct {
+	Body          talentsBody
+	Data, Classes string
+}
+
+func (s *Server) talentsModel(ctx context.Context, ed *store.Edition) (talentsPageModel, error) {
+	p, err := s.talentPacked(ctx, ed.Key)
+	if err != nil {
+		return talentsPageModel{}, err
+	}
+	var icons map[string]map[string]string
+	if ed.Key == "forever" {
+		byFile, err := s.store.ForeverTalentIcons(ctx)
+		if err != nil && !missingRelation(err) {
+			return talentsPageModel{}, err
+		}
+		icons = map[string]map[string]string{}
+		for cf, m := range byFile {
+			icons[className(cf)] = m
+		}
+	}
+	inspect, armory := talentCounts(p)
+	data, classes := talentsData(foreverTalentRecords(p), ed.Key, icons)
+	return talentsPageModel{
+		Body: talentsBody{Subtitle: editionSubtitle(ed), Generated: utcStamp(time.Now()), InspectedAt: inspectTime(p.LastT),
+			InspectBuilds: inspect, ArmoryBuilds: armory},
+		Data: jsData(data), Classes: jsData(classes),
+	}, nil
+}
+
 func (s *Server) talents(w http.ResponseWriter, r *http.Request) {
 	ed, err := s.edition(r)
 	if err != nil {
@@ -149,34 +179,9 @@ func (s *Server) talents(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, store.ErrNotFound)
 		return
 	}
-	type model struct {
-		Body          talentsBody
-		Data, Classes string
-	}
-	m, err := cached(s, w, r, "skin:talents:"+ed.Key, func(ctx context.Context) (model, error) {
-		p, err := s.talentPacked(ctx, ed.Key)
-		if err != nil {
-			return model{}, err
-		}
-		var icons map[string]map[string]string
-		if ed.Key == "forever" {
-			byFile, err := s.store.ForeverTalentIcons(ctx)
-			if err != nil && !missingRelation(err) {
-				return model{}, err
-			}
-			icons = map[string]map[string]string{}
-			for cf, m := range byFile {
-				icons[className(cf)] = m
-			}
-		}
-		inspect, armory := talentCounts(p)
-		data, classes := talentsData(foreverTalentRecords(p), ed.Key, icons)
-		return model{
-			Body: talentsBody{Subtitle: editionSubtitle(&ed), Generated: utcStamp(time.Now()), InspectedAt: inspectTime(p.LastT),
-				InspectBuilds: inspect, ArmoryBuilds: armory},
-			Data: jsData(data), Classes: jsData(classes),
-		}, nil
-	})
+	m, err := cached(s, w, r, "skin:talents:"+ed.Key, s.storedOr("talents:"+ed.Key, func(ctx context.Context) (talentsPageModel, error) {
+		return s.talentsModel(ctx, &ed)
+	}))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -299,6 +304,22 @@ type gearBody struct {
 	InspectBuilds, ArmoryBuilds int64
 }
 
+type gearPageModel struct {
+	Body gearBody
+	Data string
+}
+
+func (s *Server) gearModel(ctx context.Context, ed *store.Edition) (gearPageModel, error) {
+	p, err := s.gearPacked(ctx, ed.Key)
+	if err != nil {
+		return gearPageModel{}, err
+	}
+	inspect, armory := gearCounts(p)
+	data := jobj{{"latest", inspectTime(p.LastT)}, {"generated", utcStamp(time.Now())}, {"slots", gearSlots(foreverGearRecords(p))},
+		{"inspectBuilds", inspect}, {"armoryBuilds", armory}, {"itemBase", "/" + ed.Dir + "/item/"}}
+	return gearPageModel{Body: gearBody{Subtitle: editionSubtitle(ed), InspectBuilds: inspect, ArmoryBuilds: armory}, Data: jsData(data)}, nil
+}
+
 func (s *Server) gear(w http.ResponseWriter, r *http.Request) {
 	ed, err := s.edition(r)
 	if err != nil {
@@ -309,20 +330,9 @@ func (s *Server) gear(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, store.ErrNotFound)
 		return
 	}
-	type model struct {
-		Body gearBody
-		Data string
-	}
-	m, err := cached(s, w, r, "skin:gear:"+ed.Key, func(ctx context.Context) (model, error) {
-		p, err := s.gearPacked(ctx, ed.Key)
-		if err != nil {
-			return model{}, err
-		}
-		inspect, armory := gearCounts(p)
-		data := jobj{{"latest", inspectTime(p.LastT)}, {"generated", utcStamp(time.Now())}, {"slots", gearSlots(foreverGearRecords(p))},
-			{"inspectBuilds", inspect}, {"armoryBuilds", armory}, {"itemBase", "/" + ed.Dir + "/item/"}}
-		return model{Body: gearBody{Subtitle: editionSubtitle(&ed), InspectBuilds: inspect, ArmoryBuilds: armory}, Data: jsData(data)}, nil
-	})
+	m, err := cached(s, w, r, "skin:gear:"+ed.Key, s.storedOr("gear:"+ed.Key, func(ctx context.Context) (gearPageModel, error) {
+		return s.gearModel(ctx, &ed)
+	}))
 	if err != nil {
 		s.fail(w, r, err)
 		return

@@ -319,7 +319,7 @@ func (s *Server) realms(w http.ResponseWriter, r *http.Request) {
 	if one != nil {
 		// explorer_realm_title(): the display name when the realm has one, else name (REGION).
 		name := one.DisplayName
-		if name == one.Name && one.GroupRegion != nil {
+		if !group && name == one.Name && one.GroupRegion != nil {
 			name += " (" + *one.GroupRegion + ")"
 		}
 		title = name + " – " + seo + " Realm Census – WoWCensus"

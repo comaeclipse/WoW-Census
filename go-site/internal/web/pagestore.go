@@ -74,10 +74,39 @@ func (s *Server) refreshServePages(ctx context.Context) {
 		s.storeOne(ctx, "prof:"+ed.Key, func(ctx context.Context) (professionsBody, error) {
 			return s.professionsBody(ctx, &ed)
 		})
+		s.storeOne(ctx, "combos:"+ed.Key, func(ctx context.Context) (combosBody, error) {
+			return s.combosModel(ed)(ctx)
+		})
+		s.storeOne(ctx, "guilds:"+ed.Key, func(ctx context.Context) (*guildsIndexPage, error) {
+			return s.guildsIndexModel(ctx, &ed)
+		})
+		if talentPages[ed.Key] {
+			s.storeOne(ctx, "talents:"+ed.Key, func(ctx context.Context) (talentsPageModel, error) {
+				return s.talentsModel(ctx, &ed)
+			})
+			s.storeOne(ctx, "gear:"+ed.Key, func(ctx context.Context) (gearPageModel, error) {
+				return s.gearModel(ctx, &ed)
+			})
+			s.storeOne(ctx, "classes:"+ed.Key, func(ctx context.Context) (string, error) {
+				return s.classesDataModel(ctx, &ed)
+			})
+			s.storeOne(ctx, "races:"+ed.Key, func(ctx context.Context) (string, error) {
+				return s.racesDataModel(ctx, &ed)
+			})
+		}
+		for _, p := range []string{"index", "geography", "combos", "guilds"} {
+			page := p
+			s.storeOne(ctx, "md:"+ed.Key+":"+page, func(ctx context.Context) (string, error) {
+				return s.renderMarkdown(ctx, mdTarget{ed: ed, page: page})
+			})
+		}
 	}
 }
 
 func (s *Server) storeOne[T any](ctx context.Context, key string, load func(context.Context) (T, error)) {
+	if fresh, err := s.store.ServePageFresh(ctx, key, 240); err == nil && fresh {
+		return
+	}
 	pctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	start := time.Now()

@@ -1360,7 +1360,11 @@ func plainStyle(css string) string { return "<style>\n" + css + "\n</style>" }
 func w8Style(css string) string    { return "<style>" + css + "</style>" }
 
 func (s *Server) renderFramed(w http.ResponseWriter, r *http.Request, ed *store.Edition, b framedBody) {
-	s.render(w, r, view{tmpl: "framed", title: b.Title, desc: b.Desc, pageKey: b.PageKey, ed: ed, body: b})
+	canon := r.URL.Path
+	if !strings.HasSuffix(canon, "/") {
+		canon += "/"
+	}
+	s.render(w, r, view{tmpl: "framed", title: b.Title, desc: b.Desc, canonical: canon, pageKey: b.PageKey, ed: ed, body: b})
 }
 
 func (s *Server) foreverEdition(w http.ResponseWriter, r *http.Request) (*store.Edition, bool) {

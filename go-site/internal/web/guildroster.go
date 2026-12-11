@@ -118,6 +118,7 @@ type gRoster struct {
 	Members                               []gMember
 	Specs                                 []gSpec
 	Official, ArmorySpecs                 bool
+	memberURLs                            map[string]string
 }
 
 var guildCatalogs = struct {
@@ -659,12 +660,15 @@ func (s *Server) memberPageIDs(ctx context.Context, ed *store.Edition, source st
 			}
 		}
 	} else {
-		byName, err := s.memberCharacterURLs(ctx, ed, source, g)
-		if err != nil {
-			return nil, err
+		if g.memberURLs == nil {
+			byName, err := s.memberCharacterURLs(ctx, ed, source, g)
+			if err != nil {
+				return nil, err
+			}
+			g.memberURLs = byName
 		}
 		for _, m := range g.Members {
-			if u, ok := byName[strings.ToLower(m.Name)]; ok {
+			if u, ok := g.memberURLs[strings.ToLower(m.Name)]; ok {
 				urls = append(urls, u)
 			}
 		}
@@ -797,7 +801,9 @@ func (s *Server) guildRosterModel(ctx context.Context, ed *store.Edition, id str
 	}
 	var urls map[string]string
 	if !g.Official {
-		if urls, err = s.memberCharacterURLs(ctx, ed, ed.Key, g); err != nil {
+		if g.memberURLs != nil {
+			urls = g.memberURLs
+		} else if urls, err = s.memberCharacterURLs(ctx, ed, ed.Key, g); err != nil {
 			return nil, err
 		}
 	}

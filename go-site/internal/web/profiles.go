@@ -919,14 +919,26 @@ func (s *Server) profileRoutes(ed store.Edition) map[string]http.HandlerFunc {
 	return out
 }
 
+func (s *Server) classesDataModel(ctx context.Context, ed *store.Edition) (string, error) {
+	model, _, err := s.storedProfiles(ctx, ed.Key)
+	if err != nil {
+		return "", err
+	}
+	return jsData(classesData(ed, model)), nil
+}
+
+func (s *Server) racesDataModel(ctx context.Context, ed *store.Edition) (string, error) {
+	_, model, err := s.storedProfiles(ctx, ed.Key)
+	if err != nil {
+		return "", err
+	}
+	return jsData(racesData(ed, model)), nil
+}
+
 func (s *Server) classPage(w http.ResponseWriter, r *http.Request, ed store.Edition, slug, cf string) {
-	data, err := cached(s, w, r, "skin:classes:"+ed.Key, func(ctx context.Context) (string, error) {
-		model, _, err := s.storedProfiles(ctx, ed.Key)
-		if err != nil {
-			return "", err
-		}
-		return jsData(classesData(&ed, model)), nil
-	})
+	data, err := cached(s, w, r, "skin:classes:"+ed.Key, s.storedOr("classes:"+ed.Key, func(ctx context.Context) (string, error) {
+		return s.classesDataModel(ctx, &ed)
+	}))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -961,13 +973,9 @@ func (s *Server) classPage(w http.ResponseWriter, r *http.Request, ed store.Edit
 }
 
 func (s *Server) racePage(w http.ResponseWriter, r *http.Request, ed store.Edition, slug string, def raceDef) {
-	data, err := cached(s, w, r, "skin:races:"+ed.Key, func(ctx context.Context) (string, error) {
-		_, model, err := s.storedProfiles(ctx, ed.Key)
-		if err != nil {
-			return "", err
-		}
-		return jsData(racesData(&ed, model)), nil
-	})
+	data, err := cached(s, w, r, "skin:races:"+ed.Key, s.storedOr("races:"+ed.Key, func(ctx context.Context) (string, error) {
+		return s.racesDataModel(ctx, &ed)
+	}))
 	if err != nil {
 		s.fail(w, r, err)
 		return

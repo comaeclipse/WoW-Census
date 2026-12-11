@@ -57,7 +57,7 @@ func (s *Server) combos(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	body, err := cached(s, w, r, "skin:combos:"+ed.Key, s.combosModel(ed))
+	body, err := cached(s, w, r, "skin:combos:"+ed.Key, s.storedOr("combos:"+ed.Key, s.combosModel(ed)))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -81,7 +81,7 @@ func seoLabel(label string) string {
 // combosModel renders the combos page body (also read by its Markdown copy).
 func (s *Server) combosModel(ed store.Edition) func(context.Context) (combosBody, error) {
 	return func(ctx context.Context) (combosBody, error) {
-		rows, err := s.store.CensusCombos(ctx, ed.Key)
+		rows, err := s.store.CensusFactionCombos(ctx, ed.Key)
 		if err != nil {
 			return combosBody{}, err
 		}
@@ -96,12 +96,8 @@ func (s *Server) combosModel(ed store.Edition) func(context.Context) (combosBody
 		}
 		groups := []*group{{"Alliance", 0, map[string]int64{}}, {"Horde", 0, map[string]int64{}}}
 		for _, c := range rows {
-			m := reCGameFaction.FindStringSubmatch(c.CGame)
-			if m == nil {
-				continue
-			}
 			g := groups[0]
-			if m[1] == "Horde" {
+			if c.Faction == "Horde" {
 				g = groups[1]
 			}
 			g.chars += c.N

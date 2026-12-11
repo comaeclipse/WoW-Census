@@ -113,9 +113,13 @@ func markdownFor(p string) string {
 // own URL) must never be cached by Cloudflare, whose cache ignores Vary.
 func (s *Server) serveMarkdown(w http.ResponseWriter, r *http.Request, t mdTarget, negotiated bool) {
 	var md string
-	_, err := cache.Get(r.Context(), s.cache, "md:"+t.ed.Key+":"+t.page+":"+t.slug, &md, func(ctx context.Context) (string, error) {
+	load := func(ctx context.Context) (string, error) {
 		return s.renderMarkdown(ctx, t)
-	})
+	}
+	if t.slug == "" {
+		load = s.storedOr("md:"+t.ed.Key+":"+t.page, load)
+	}
+	_, err := cache.Get(r.Context(), s.cache, "md:"+t.ed.Key+":"+t.page+":"+t.slug, &md, load)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -595,7 +599,7 @@ func mdRaceCompact(groups []*mdGroup) string {
 
 func (s *Server) mdCombos(ctx context.Context, ed *store.Edition) (string, error) {
 	var body combosBody
-	if _, err := cache.Get(ctx, s.cache, "skin:combos:"+ed.Key, &body, s.combosModel(*ed)); err != nil {
+	if _, err := cache.Get(ctx, s.cache, "skin:combos:"+ed.Key, &body, s.storedOr("combos:"+ed.Key, s.combosModel(*ed))); err != nil {
 		return "", err
 	}
 	seo := seoLabel(ed.Label)

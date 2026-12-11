@@ -30,3 +30,16 @@ func (s *Store) PutServePage(ctx context.Context, key string, body []byte) error
 	}
 	return err
 }
+
+// ServePageFresh reports whether key exists in wc.serve_page and was built within maxAgeSeconds.
+func (s *Store) ServePageFresh(ctx context.Context, key string, maxAgeSeconds int) (bool, error) {
+	var ok bool
+	err := s.db.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM wc.serve_page
+		WHERE key = $1 AND built_at >= now() - make_interval(secs => $2)
+	)`, key, maxAgeSeconds).Scan(&ok)
+	if missingTable(err) {
+		return false, nil
+	}
+	return ok, err
+}

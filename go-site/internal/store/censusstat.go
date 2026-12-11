@@ -29,6 +29,25 @@ func (s *Store) CensusCombos(ctx context.Context, source string) ([]ComboRow, er
 	})
 }
 
+// FactionComboRow is one edition-wide (faction, race, class) total for the combos page.
+type FactionComboRow struct {
+	Faction, Race, ClassFile string
+	N                        int64
+}
+
+func (s *Store) CensusFactionCombos(ctx context.Context, source string) ([]FactionComboRow, error) {
+	rows, err := s.db.Query(ctx, `SELECT
+			CASE WHEN cgame LIKE '%-Alliance' THEN 'Alliance' ELSE 'Horde' END AS faction,
+			coalesce(race, ''), coalesce(cf, ''), sum(n)::bigint
+		FROM wc.census_cnt_combo
+		WHERE edition = $1 AND n <> 0 AND (cgame LIKE '%-Alliance' OR cgame LIKE '%-Horde')
+		GROUP BY 1, 2, 3`, source)
+	return collect(rows, err, func(r pgx.Rows) (FactionComboRow, error) {
+		var x FactionComboRow
+		return x, r.Scan(&x.Faction, &x.Race, &x.ClassFile, &x.N)
+	})
+}
+
 func (s *Store) RaceWindows(ctx context.Context, source string) ([]RaceWindowRow, error) {
 	rows, err := s.db.Query(ctx, `WITH m AS (
 			SELECT cgame, latest FROM wc.census_latest WHERE edition = $1
