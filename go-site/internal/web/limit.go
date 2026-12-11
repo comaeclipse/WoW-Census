@@ -1,6 +1,8 @@
 package web
 
 import (
+	"context"
+	_ "embed"
 	"math"
 	"net"
 	"net/http"
@@ -68,18 +70,80 @@ func (l *ipLimiter) allow(ip string) (retry int, ok bool) {
 	return 0, true
 }
 
+//go:embed cloudflare-ips.txt
+var cloudflareIPList string
+
+// cloudflareRanges is Cloudflare's published edge list. CF-Connecting-IP is
+// the visitor only when the TCP peer is inside one of these networks.
+var cloudflareRanges = parseCIDRs(cloudflareIPList)
+
+func parseCIDRs(list string) []*net.IPNet {
+	var out []*net.IPNet
+	for _, line := range strings.Split(list, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		_, n, err := net.ParseCIDR(line)
+		if err != nil {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+func cloudflarePeer(ip net.IP) bool {
+	for _, n := range cloudflareRanges {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// clientIP is the visitor for the rate limit. CF-Connecting-IP counts only
+// when the TCP peer is Cloudflare; anything else, including a spoofed header,
+// stays on RemoteAddr.
 func clientIP(r *http.Request) string {
-	if ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); ip != "" {
-		return ip
+	peer := remoteIP(r)
+	cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))
+	if ip := net.ParseIP(cf); ip != nil {
+		if p := net.ParseIP(peer); p != nil && cloudflarePeer(p) {
+			return ip.String()
+		}
 	}
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		return strings.TrimSpace(strings.Split(xff, ",")[0])
-	}
+	return peer
+}
+
+func remoteIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// rateLimitError is a cache-miss load the token bucket refused.
+type rateLimitError struct{ retry int }
+
+func (e *rateLimitError) Error() string { return "rate limit" }
+
+// requestPayer charges one token for a database load. Static files are never charged.
+type requestPayer struct {
+	s *Server
+	r *http.Request
+}
+
+func (p requestPayer) Pay(context.Context) error {
+	if p.s == nil || p.s.limit == nil || p.r == nil || staticAsset(p.r.URL.Path) {
+		return nil
+	}
+	retry, ok := p.s.limit.allow(clientIP(p.r))
+	if ok {
+		return nil
+	}
+	return &rateLimitError{retry: retry}
 }
 
 // dynamicRequest is a search-style or high-cardinality URL: a page with a query

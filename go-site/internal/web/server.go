@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"wowcensus.io/go-site/internal/cache"
@@ -167,11 +168,8 @@ func (s *Server) routes(eds []store.Edition) {
 
 func (s *Server) Handler() http.Handler {
 	return logRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.limit != nil && dynamicRequest(r) {
-			if retry, ok := s.limit.allow(clientIP(r)); !ok {
-				tooMany(w, retry)
-				return
-			}
+		if s.limit != nil {
+			r = r.WithContext(cache.WithPayer(r.Context(), requestPayer{s: s, r: r}))
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff") // index.php sends it on every response
 		if s.icons != nil && strings.HasPrefix(r.URL.Path, "/assets/images/") {
@@ -442,6 +440,11 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		http.Error(w, "busy, retry shortly", http.StatusServiceUnavailable)
 		return
 	}
+	var limited *rateLimitError
+	if errors.As(err, &limited) {
+		tooMany(w, limited.retry)
+		return
+	}
 	log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
 	http.Error(w, "internal error", http.StatusInternalServerError)
 }
@@ -449,11 +452,20 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 // cached runs load through the Redis cache and marks the response HIT or MISS.
 func cached[T any](s *Server, w http.ResponseWriter, r *http.Request, key string, load func(context.Context) (T, error)) (T, error) {
 	var v T
-	hit, err := cache.Get(r.Context(), s.cache, key, &v, load)
+	var db atomic.Int64
+	hit, err := cache.Get(r.Context(), s.cache, key, &v, func(ctx context.Context) (T, error) {
+		t0 := time.Now()
+		v, err := load(ctx)
+		db.Store(time.Since(t0).Milliseconds())
+		return v, err
+	})
 	if hit {
 		w.Header().Add("X-Cache", "HIT "+key)
 	} else {
 		w.Header().Add("X-Cache", "MISS "+key)
+		if ms := db.Load(); ms > 0 {
+			w.Header().Add("X-DB-Ms", strconv.FormatInt(ms, 10))
+		}
 	}
 	return v, err
 }

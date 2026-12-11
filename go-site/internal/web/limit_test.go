@@ -1,10 +1,13 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"wowcensus.io/go-site/internal/cache"
 )
 
 func TestDynamicRequestSkipsStatic(t *testing.T) {
@@ -40,41 +43,65 @@ func TestTokenBucket(t *testing.T) {
 	}
 }
 
-func TestDynamicLimit(t *testing.T) {
+func TestSpoofedCloudflareIP(t *testing.T) {
+	spoof := httptest.NewRequest(http.MethodGet, "/forever/talents", nil)
+	spoof.RemoteAddr = "203.0.113.9:443"
+	spoof.Header.Set("CF-Connecting-IP", "198.51.100.7")
+	spoof.Header.Set("X-Forwarded-For", "192.0.2.1")
+	if got := clientIP(spoof); got != "203.0.113.9" {
+		t.Fatalf("spoofed header used as the key: %s", got)
+	}
+	edge := httptest.NewRequest(http.MethodGet, "/forever/talents", nil)
+	edge.RemoteAddr = "104.16.1.9:443"
+	edge.Header.Set("CF-Connecting-IP", "198.51.100.7")
+	if got := clientIP(edge); got != "198.51.100.7" {
+		t.Fatalf("cloudflare peer ignored CF-Connecting-IP: %s", got)
+	}
+}
+
+func TestMissChargesHitDoesNot(t *testing.T) {
 	l := newIPLimiter(1, 1)
-	s := &Server{limit: l, mux: http.NewServeMux(), pubDir: "does-not-exist"}
-	s.mux.HandleFunc("GET /forever/character/{id}", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})
-	s.mux.HandleFunc("GET /forever/talents", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})
+	s := &Server{limit: l, cache: cache.New("", time.Hour, 0, 1<<20, 4), mux: http.NewServeMux(), pubDir: "does-not-exist"}
+	loads := 0
+	page := func(key string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			_, err := cached(s, w, r, key, func(context.Context) (string, error) {
+				loads++
+				return "ok", nil
+			})
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
+	s.mux.HandleFunc("GET /forever/talents", page("talents"))
+	s.mux.HandleFunc("GET /forever/gear", page("gear"))
 	h := s.Handler()
-	one := func(path string) int {
+	one := func(path, cf string) int {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
-		req.RemoteAddr = "198.51.100.8:1234"
+		req.RemoteAddr = "203.0.113.9:1234"
+		if cf != "" {
+			req.Header.Set("CF-Connecting-IP", cf)
+		}
 		rr := httptest.NewRecorder()
 		h.ServeHTTP(rr, req)
 		return rr.Code
 	}
-	if code := one("/forever/talents"); code != http.StatusNoContent {
-		t.Fatalf("census page %d", code)
+	if code := one("/forever/talents", "198.51.100.1"); code != http.StatusNoContent || loads != 1 {
+		t.Fatalf("miss code=%d loads=%d", code, loads)
 	}
-	if code := one("/forever/talents"); code != http.StatusNoContent {
-		t.Fatalf("census page again %d", code)
+	if code := one("/forever/talents", "198.51.100.2"); code != http.StatusNoContent || loads != 1 {
+		t.Fatalf("hit code=%d loads=%d", code, loads)
 	}
-	if code := one("/forever/character/1"); code != http.StatusNoContent {
-		t.Fatalf("character %d", code)
+	if code := one("/forever/gear", "198.51.100.3"); code != http.StatusTooManyRequests || loads != 1 {
+		t.Fatalf("second miss code=%d loads=%d", code, loads)
 	}
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/forever/character/2", nil)
-	req.RemoteAddr = "198.51.100.8:1234"
-	h.ServeHTTP(rr, req)
-	if rr.Code != http.StatusTooManyRequests || rr.Header().Get("Retry-After") == "" {
-		t.Fatalf("character again %d retry %q", rr.Code, rr.Header().Get("Retry-After"))
-	}
-	if code := one("/forever/talents?x=1"); code != http.StatusTooManyRequests {
-		t.Fatalf("query string %d", code)
+	for i := 0; i < 5; i++ {
+		if code := one("/wow2008/site.js?v=87", ""); code == http.StatusTooManyRequests {
+			t.Fatalf("static asset limited")
+		}
 	}
 }

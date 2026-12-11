@@ -34,6 +34,30 @@ const RetryAfter = 2
 // ErrBusy means every DB-load slot is taken and this key has no stored copy.
 var ErrBusy = errors.New("cache: db load limit")
 
+// LoadPayer is asked before a cache miss runs its database load.
+// Cache hits and stale serves do not call it. A refusal skips the load.
+type LoadPayer interface {
+	Pay(context.Context) error
+}
+
+type payerKey struct{}
+
+// WithPayer attaches the payer for loads started from this context.
+func WithPayer(ctx context.Context, p LoadPayer) context.Context {
+	if p == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, payerKey{}, p)
+}
+
+func pay(ctx context.Context) error {
+	p, _ := ctx.Value(payerKey{}).(LoadPayer)
+	if p == nil {
+		return nil
+	}
+	return p.Pay(ctx)
+}
+
 const (
 	defaultBytes  = 64 << 20
 	defaultLoads  = 8
@@ -158,6 +182,9 @@ func Get[T any](ctx context.Context, c *Cache, key string, dst *T, load func(con
 			return nil, ErrBusy
 		}
 		defer c.release()
+		if err := pay(ctx); err != nil {
+			return nil, err
+		}
 		return run()
 	})
 	if err != nil {
