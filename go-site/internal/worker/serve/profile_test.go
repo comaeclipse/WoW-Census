@@ -31,7 +31,8 @@ CREATE TABLE profile_src (
     PRIMARY KEY (edition, key)
 );
 INSERT INTO wc.feed_consumer (name, owner, kinds)
-VALUES ('serve_class_race', 'grok', '{inspect,armory_profile}');
+VALUES ('serve_class_race', 'grok', '{inspect,armory_profile}')
+ON CONFLICT (name) DO UPDATE SET enabled = true, kinds = excluded.kinds;
 `
 
 func TestProfileIconsAndRedelivery(t *testing.T) {

@@ -22,7 +22,8 @@ CREATE TABLE armory_src (
     PRIMARY KEY (edition, key)
 );
 INSERT INTO wc.feed_consumer (name, owner, kinds)
-VALUES ('serve_armory_sample', 'grok', '{armory_profile}');
+VALUES ('serve_armory_sample', 'grok', '{armory_profile}')
+ON CONFLICT (name) DO UPDATE SET enabled = true, kinds = excluded.kinds;
 `
 
 func setup(t *testing.T, limit int) (*testkit.DB, *serve.Membership, *feed.Consumer) {

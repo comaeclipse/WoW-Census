@@ -1,5 +1,6 @@
 // wcworker runs the incremental census work.
 //
+//	wcworker run       run the scheduler: feed consumers plus the census, serving and maintenance jobs (until SIGTERM)
 //	wcworker migrate   apply pending db/migrations (shared wc schema, feed, scheduler)
 //	wcworker install   create the counter tables, their index and the census_cnt_* functions
 //	wcworker sql       print what install runs (to install with psql)
@@ -8,6 +9,8 @@
 //	wcworker selftest  change a random sample of census characters, apply only the delta, compare, roll back
 //
 // DATABASE_URL names the database; WC_SCHEMA (default marketlens_import) its schema.
+// run also reads WC_MAINT_URL (wc_maint, optional), WC_AREAS (default census,serving,maintenance),
+// WC_DATA_PATH (PostgreSQL data volume, default /var/lib/postgresql) and WC_MIN_FREE_GIB (default 12).
 package main
 
 import (
@@ -15,18 +18,100 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/signal"
 	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"wowcensus.io/go-site/db"
 	"wowcensus.io/go-site/internal/worker/census"
+	"wowcensus.io/go-site/internal/worker/legacy"
+	"wowcensus.io/go-site/internal/worker/sched"
 )
+
+// run is the long-running worker. Pools stay within the §6 budget: wc_worker
+// 4 connections, wc_maint 2.
+func run(ctx context.Context) error {
+	pool, err := openPool(ctx, os.Getenv("DATABASE_URL"), 4)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	maint := pool
+	if u := os.Getenv("WC_MAINT_URL"); u != "" {
+		if maint, err = openPool(ctx, u, 2); err != nil {
+			return err
+		}
+		defer maint.Close()
+	}
+	dataPath := envOr("WC_DATA_PATH", "/var/lib/postgresql")
+	minGiB, _ := strconv.Atoi(envOr("WC_MIN_FREE_GIB", "12"))
+
+	consumers := []sched.Consumer{{Name: census.Consumer, Batch: 500, Apply: census.Apply}}
+	// The legacy bridge only has work where the legacy feed triggers are installed (staging).
+	var bridged bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'wc_feed_ins'
+		AND tgrelid = to_regclass('marketlens_import.characters'))`).Scan(&bridged); err != nil {
+		return err
+	}
+	if bridged {
+		consumers = append(consumers, sched.Consumer{Name: legacy.Consumer, Batch: 2000, Apply: legacy.Apply})
+	}
+	health := sched.HealthSample(dataPath, nil)
+	health.Pool = maint
+	retention := sched.JobRunRetention()
+	retention.Pool = maint
+	s := &sched.Scheduler{
+		Pool:      pool,
+		Areas:     strings.Split(envOr("WC_AREAS", "census,serving,maintenance"), ","),
+		Jobs:      []sched.Job{health, retention},
+		Consumers: consumers,
+		DiskPath:  dataPath,
+		MinFree:   uint64(minGiB) << 30,
+		Logf:      log.Printf,
+	}
+	names := make([]string, len(consumers))
+	for i, c := range consumers {
+		names[i] = c.Name
+	}
+	log.Printf("wcworker: areas %v, consumers %v, disk guard %d GiB on %s", s.Areas, names, minGiB, dataPath)
+	return s.Run(ctx)
+}
+
+func openPool(ctx context.Context, url string, max int32) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	cfg.MaxConns = max
+	cfg.MinConns = 0
+	cfg.MaxConnIdleTime = 5 * time.Minute
+	cfg.ConnConfig.RuntimeParams["application_name"] = "wcworker"
+	return pgxpool.NewWithConfig(ctx, cfg)
+}
+
+func envOr(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
 
 func main() {
 	if len(os.Args) < 2 {
-		log.Fatal("usage: wcworker migrate|install|sql|seed|compare|selftest [sample]")
+		log.Fatal("usage: wcworker run|migrate|install|sql|seed|compare|selftest [sample]")
+	}
+	if os.Args[1] == "run" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := run(ctx); err != nil && ctx.Err() == nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	if os.Args[1] == "sql" {
 		for _, q := range census.InstallStmts() {
