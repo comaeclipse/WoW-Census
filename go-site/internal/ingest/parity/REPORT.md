@@ -1,4 +1,4 @@
-# Native source-job parity — 2026-12-10
+# Native source-job parity - 2026-12-10
 
 All writes used isolated local `wc_test_codex_jobs_native` and
 `wc_test_codex_jobs_python` databases on 127.0.0.1:5433. No live API requests,
@@ -64,7 +64,7 @@ full-inventory exclusion parity before historical identity mappings are backfill
 - Save-market fixture: two new price observations and one market dataset match
   the actual Python importer by row hash. The separate empty raw census collection
   dataset is source bookkeeping and excluded from the market dataset comparison.
-- Retained Journalator upload `445eea9c…`: all 179 ledger events and its one source
+- Retained Journalator upload `445eea9c-`: all 179 ledger events and its one source
   ledger row match the Python parsing, keys, measures and writer statements. Region
   `us` was verified from the source SHA's imported local facts, not inferred from
   the filename. Import timestamps are excluded. The raw source is retained at its
@@ -76,3 +76,13 @@ full-inventory exclusion parity before historical identity mappings are backfill
 Source-only parity disables aggregate consumers in the isolated native fixture;
 production resource guards remain enabled. Integration tests register their own
 consumers and verify unchanged imports do not bump feed versions.
+
+## Combat-log parity
+
+A retained anonymized 1.52 MB Forever log (SHA starting `b8a24796`) matches Python
+on all 153 rows: one file header, 53 NPC names, 12 levels, 12 abilities, 11 places,
+54 instance observations and ten mechanics. The harness uses the actual Python
+`read_log`/`store` path; native child names are aliased to their legacy equivalents.
+Import timestamps and generation hashes are excluded. The fixture covers
+single-digit dates and backslash-quoted names. Integration tests verify partial
+chunks stay unpublished and duplicates do not emit again.

@@ -37,13 +37,13 @@ def rows(db,table,columns,where=""):
         q.execute('SELECT '+','.join(columns)+' FROM marketlens_import.'+table+(' WHERE '+where if where else ''))
         return sorted(json.dumps(dict(zip(columns,row)),ensure_ascii=False,sort_keys=True,default=str,separators=(',',':')) for row in q)
 
-def compare(native,reference,tables,exclude=(),where=None):
+def compare(native,reference,tables,exclude=(),where=None,aliases=None):
     report={};differences={}
     with connect(reference,True) as c,c.cursor() as q:
         for table in tables:
             q.execute('SELECT column_name FROM information_schema.columns WHERE table_schema=%s AND table_name=%s ORDER BY ordinal_position',('marketlens_import',table))
             columns=[r[0] for r in q if r[0] not in ('identity_id','content_sha256','checked_at',*exclude)]
-            filter=(where or {}).get(table,"");a,b=rows(reference,table,columns,filter),rows(native,table,columns,filter)
+            filter=(where or {}).get(table,"");a,b=rows(reference,table,columns,filter),rows(native,(aliases or {}).get(table,table),columns,filter)
             report[table]={'python_rows':len(a),'native_rows':len(b),'python_sha256':hashlib.sha256('\n'.join(a).encode()).hexdigest(),'native_sha256':hashlib.sha256('\n'.join(b).encode()).hexdigest(),'equal':a==b}
             if a!=b:differences[table]={'python_only':sorted(set(a)-set(b))[:2],'native_only':sorted(set(b)-set(a))[:2]}
     return dict(tables=report,differences=differences)
@@ -248,7 +248,25 @@ def ledger(args):
     (args.inputs/'ledger-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
     if report['differences']:raise SystemExit(1)
 
+
+def combatlog(args):
+    legacy=runpy.run_path(str(REPO/'tools/import-combatlog-pg.py'))
+    f=Path(r'C:\Users\skarz\Documents\MarketLensData\companion-uploads\combatlogs-20261210-125345\d6839ee9-b8c5-44a7-8043-6837e15975da\WoWCombatLog-120926_184350.txt')
+    raw=f.read_bytes()
+    if hashlib.sha256(raw).hexdigest()!='b8a24796d2b4a71f5a07a47c634b36e6bc16550281d5b36cdd64779cd07cdfc6':raise ValueError('retained combat log changed')
+    d=legacy['read_log'](f);key=legacy['file_key'](f)
+    if not d['header_ok'] or not d['levels']:raise ValueError('advanced NPC evidence required')
+    with connect(args.reference) as c,c.cursor() as q:legacy['schema'](q);legacy['store'](q,key,d)
+    envelope=args.inputs/'combatlog-submission.json';envelope.write_text(json.dumps({'source':'parity-combatlog','id':'retained-combatlog-v3','edition':'forever','filename':f.name,'kind':'combatlog_v1','payload':base64.b64encode(raw).decode()}),encoding='utf-8')
+    env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
+    run([args.binary,'import','-file',envelope,'-spool',args.inputs/'native-combatlog-spool'],env)
+    children=['combatlog_npc_'+name for name in ['names','levels','abilities','places','instances','mechanics']]
+    report=compare(args.native,args.reference,['combatlog_files',*children],exclude=('imported_at',),aliases={t:'ingest_'+t for t in children})
+    report['note']='Native typed child generations join combatlog_files by file_key and content_sha256; old source generations remain until retention.'
+    (args.inputs/'combatlog-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
+    if report['differences']:raise SystemExit(1)
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions','discovery','market','ledger']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions,'discovery':discovery,'market':market,'ledger':ledger}[args.job](args)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions','discovery','market','ledger','combatlog']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions,'discovery':discovery,'market':market,'ledger':ledger,'combatlog':combatlog}[args.job](args)
 
 if __name__=='__main__':main()
