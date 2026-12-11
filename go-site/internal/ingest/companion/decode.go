@@ -27,6 +27,10 @@ type Bucket struct {
 	Population        table
 	RegionRealms      map[string]bool
 	Raw               table
+	// Blank marks a WoW: Forever bucket recorded without a realm name; the
+	// import places it (recover.go) using Own, the save's own characters.
+	Blank bool
+	Own   []ownChar
 }
 
 func keys(m table) []string {
@@ -93,7 +97,8 @@ func Decode(payload []byte, edition string) ([]Bucket, error) {
 		default:
 			return nil, fmt.Errorf("unknown collection region in %s", key)
 		}
-		if realm == "" {
+		blank := realm == ""
+		if blank && game != "forever" && game != "classic-beta" {
 			return nil, fmt.Errorf("blank collection realm requires provenance recovery: %s", key)
 		}
 		if faction == "" {
@@ -172,7 +177,14 @@ func Decode(payload []byte, edition string) ([]Bucket, error) {
 				storedKey = strings.Replace(key, ":classic-beta:", ":forever:", 1)
 			}
 		}
-		out = append(out, Bucket{Key: key, Source: source, Game: "realm:" + storedKey, Identity: identity, Characters: chars, Population: pop, Raw: r})
+		if blank && source != "forever" {
+			return nil, fmt.Errorf("blank collection realm requires provenance recovery: %s", key)
+		}
+		b := Bucket{Key: key, Source: source, Game: "realm:" + storedKey, Identity: identity, Characters: chars, Population: pop, Raw: r, Blank: blank}
+		if blank {
+			b.Own = ownCharacters(db)
+		}
+		out = append(out, b)
 	}
 	return out, nil
 }

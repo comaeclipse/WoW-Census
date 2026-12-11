@@ -82,8 +82,8 @@ func Prepare(prepareCtx context.Context, in staging.Submission) ([]ingest.Apply,
 	add := func(b *Bucket, name, cols, conflict string, row []any, merge map[string]string, key string) {
 		ops = append(ops, operation{name, strings.Split(cols, ","), row, strings.Split(conflict, ","), merge, b, key})
 	}
-	for i := range buckets {
-		b := &buckets[i]
+	type addFunc = func(b *Bucket, name, cols, conflict string, row []any, merge map[string]string, key string)
+	build := func(b *Bucket, add addFunc) error {
 		p := b.Population
 		add(b, "census_collection_realms", "game,source_game,region,region_id,realm_id,realm_name,realm_normalized,faction", "game", []any{b.Game, b.Source, s(b.Identity["region"]), nonzero(n(b.Identity["regionID"])), nonzero(n(b.Identity["realmID"])), s(b.Identity["realmName"]), b.Identity["realmNormalized"], b.Identity["faction"]}, map[string]string{"region_id": "excluded.region_id", "realm_id": "excluded.realm_id", "realm_normalized": "excluded.realm_normalized"}, "")
 		var latest int64
@@ -96,7 +96,7 @@ func Prepare(prepareCtx context.Context, in staging.Submission) ([]ingest.Apply,
 				continue
 			}
 			if s(c["name"]) == "" {
-				return nil, fmt.Errorf("character has no observed name")
+				return fmt.Errorf("character has no observed name")
 			}
 			fn := s(c["fullName"])
 			if fn == "" {
@@ -116,7 +116,7 @@ func Prepare(prepareCtx context.Context, in staging.Submission) ([]ingest.Apply,
 			for _, day := range keys(t(c["days"])) {
 				dayNumber, err := strconv.ParseInt(day, 10, 64)
 				if err != nil {
-					return nil, err
+					return err
 				}
 				if dayNumber == 0 {
 					continue
@@ -167,7 +167,7 @@ func Prepare(prepareCtx context.Context, in staging.Submission) ([]ingest.Apply,
 					continue
 				}
 				if _, ok := b.Characters[key]; !ok {
-					return nil, fmt.Errorf("location references absent character %s", key)
+					return fmt.Errorf("location references absent character %s", key)
 				}
 				add(b, "character_location_observations", "game,source_game,sweep_id,character_key,query_index,observed_at,zone,level,class_file,race", "game,source_game,sweep_id,character_key", []any{b.Game, b.Source, id, legacyKey(key, b.Source), n(or(o["queryIndex"], o["1"])), at, s(or(o["zone"], o["3"])), n(or(o["level"], o["4"])), s(or(o["classFile"], o["5"])), s(or(o["race"], o["6"]))}, nil, key)
 			}
@@ -185,6 +185,17 @@ func Prepare(prepareCtx context.Context, in staging.Submission) ([]ingest.Apply,
 			updated = iso(latest)
 		}
 		add(b, "datasets", "game,source_game,updated_at", "game", []any{b.Game, b.Source, updated}, map[string]string{"source_game": "CASE WHEN datasets.updated_at IS NULL OR excluded.updated_at>datasets.updated_at THEN excluded.source_game ELSE datasets.source_game END", "updated_at": "GREATEST(datasets.updated_at,excluded.updated_at)"}, "")
+		return nil
+	}
+	var blank []*Bucket
+	for i := range buckets {
+		if buckets[i].Blank {
+			blank = append(blank, &buckets[i])
+			continue
+		}
+		if err := build(&buckets[i], add); err != nil {
+			return nil, err
+		}
 	}
 	sort.SliceStable(ops, func(i, j int) bool {
 		a, b := ops[i], ops[j]
@@ -198,6 +209,41 @@ func Prepare(prepareCtx context.Context, in staging.Submission) ([]ingest.Apply,
 		end := min(start+100, len(ops))
 		batch := ops[start:end]
 		plan = append(plan, func(ctx context.Context, tx pgx.Tx) (int64, error) { return apply(ctx, tx, batch) })
+	}
+	// Blank-realm WoW: Forever buckets are placed inside the transaction,
+	// from realms already in the database (recover.go).
+	for _, bb := range blank {
+		bb := bb
+		plan = append(plan, func(ctx context.Context, tx pgx.Tx) (int64, error) {
+			parts, _, err := recoverForever(ctx, tx, bb)
+			if err != nil {
+				return 0, err
+			}
+			var local []operation
+			localAdd := func(b *Bucket, name, cols, conflict string, row []any, merge map[string]string, key string) {
+				local = append(local, operation{name, strings.Split(cols, ","), row, strings.Split(conflict, ","), merge, b, key})
+			}
+			for i := range parts {
+				if err := build(&parts[i], localAdd); err != nil {
+					return 0, err
+				}
+			}
+			sort.SliceStable(local, func(i, j int) bool {
+				if local[i].table != local[j].table {
+					return local[i].table < local[j].table
+				}
+				return jsonText(local[i].values) < jsonText(local[j].values)
+			})
+			var total int64
+			for start := 0; start < len(local); start += 100 {
+				changed, err := apply(ctx, tx, local[start:min(start+100, len(local))])
+				if err != nil {
+					return 0, err
+				}
+				total += changed
+			}
+			return total, nil
+		})
 	}
 	ledgerPlans, err := ledger.Prepare(prepareCtx, in)
 	if err != nil {
