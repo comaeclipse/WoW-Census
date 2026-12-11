@@ -1,7 +1,7 @@
 # Native ingestion progress
 
 Binding contracts: `docs/go-native/ARCHITECTURE.md` and `COORDINATION.md`.
-Branch: `go-native-codex`. No fetcher or production cutover is included here.
+Branch: `go-native-codex`. Job development and parity writes remain local-only; no production cutover is included.
 
 ## Current path
 
@@ -59,11 +59,12 @@ Forever reconciliation and legacy global realm-spelling repair remain outside
 this verified sample. Guild suffix display repair is bounded to the input's
 observed realm spellings; no global scan/rewrite is performed.
 
-Collection-only samples/queries have no agreed collection feed key yet; the
-coordination question records that remaining integration boundary. The native
-source rows and their parity are verified, not downstream census/serving parity.
-The existing collected-profile adapter remains; no Armory, auction, profession
-or discovery fetcher has been added. The acknowledgement sender is implemented
+Collection-only source changes now emit the agreed `collection` kind, and guild
+realm suffixes are parsed before shared identity resolution. Public-id collisions
+record evidence and perform the newer-profile takeover in the same transaction.
+The hourly Armory fetch is ported with OAuth/region credential rotation, API retry
+limits, guarded source-document writes and incrementally populated due queues.
+Daily auction/profession ports follow this job; discovery fetching is separate. The acknowledgement sender is implemented
 and tested, but deliberately not invoked by the development CLI: a successful
 local parity import must not mark a production player's upload live.
 
@@ -98,3 +99,23 @@ editions always use source_game; client edition labels stay with receipt metadat
 `wcingest replay -file submissions.json -rate N` stages an array of envelopes at
 N submissions/second. Use twice the measured production rate for the later
 combined load test; staging throughput alone is not an end-to-end load result.
+
+## Hourly Armory job
+
+`wcingest hourly-armory -limit 400 -api-rate 8` rotates an indexed, bounded
+queue across editions/regions. New authoritative character writes enqueue targets
+without resetting existing due times. It does not scan or reseed the whole
+character inventory. Use the existing queue when importing a legacy database;
+new databases fill incrementally from ingestion.
+
+The job keeps the legacy 12 GiB storage guard, backs off on feed lag, and fetches
+outside database transactions. Captures enter the durable import spool. Standard
+and Forever profiles, endpoint snapshots, item documents and Forever talent
+observations remain authoritative source data. No census merge, page rebuild,
+cache purge or typed serving-table refresh runs here. Identical documents change
+only check timestamps and operational queue state; they emit nothing.
+
+`-responses captured-responses.json -at <RFC3339>` selects a local response replay
+with no network fallback for parity. Actual API mode reads the same global,
+numbered and region-scoped Blizzard credential environment variables as Python,
+and optionally the existing `ARMORY_WORKER_URL`/`ARMORY_WORKER_KEY` bridge.

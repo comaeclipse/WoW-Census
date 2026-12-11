@@ -355,6 +355,11 @@ func apply(ctx context.Context, tx pgx.Tx, ops []operation) (int64, error) {
 			events[op.bucket.Source] = append(events[op.bucket.Source], strconv.FormatInt(id, 10))
 		}
 		if op.table == "characters" {
+			if rows > 0 {
+				if err = ingest.EnqueueArmory(ctx, tx, op.bucket.Source, s(op.bucket.Identity["region"]), s(refs[key].c["realm"]), s(refs[key].c["name"])); err != nil {
+					return 0, err
+				}
+			}
 			var previous *int64
 			var previousCharacter *int64
 			if err = tx.QueryRow(ctx, `SELECT identity_id,guild_identity_id FROM marketlens_import.ingest_character_identity WHERE game=$1 AND source_game=$2 AND character_key=$3 FOR UPDATE`, op.bucket.Game, op.bucket.Source, legacyKey(op.character, op.bucket.Source)).Scan(&previousCharacter, &previous); err != nil && err != pgx.ErrNoRows {
