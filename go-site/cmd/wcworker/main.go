@@ -31,6 +31,7 @@ import (
 	"wowcensus.io/go-site/internal/worker/census"
 	"wowcensus.io/go-site/internal/worker/legacy"
 	"wowcensus.io/go-site/internal/worker/sched"
+	"wowcensus.io/go-site/internal/worker/serve"
 )
 
 // run is the long-running worker. Pools stay within the §6 budget: wc_worker
@@ -53,6 +54,7 @@ func run(ctx context.Context) error {
 
 	consumers := []sched.Consumer{{Name: census.Consumer, Batch: 500, Apply: census.Apply},
 		{Name: census.ArmoryConsumer, Batch: 1000, Apply: census.ApplyArmory}}
+	consumers = append(consumers, serve.Consumers(pool)...)
 	// The legacy bridge only has work where the legacy feed triggers are installed (staging).
 	var bridged bool
 	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'wc_feed_ins'
