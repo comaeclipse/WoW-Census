@@ -12,7 +12,7 @@ import (
 )
 
 const tables = `
-CREATE TABLE IF NOT EXISTS marketlens_import.history (game text, id bigint, ts bigint, price bigint, PRIMARY KEY (game, id, ts));
+CREATE TABLE IF NOT EXISTS marketlens_import.history (game text, id bigint, ts bigint, mv bigint, PRIMARY KEY (game, id, ts));
 CREATE TABLE IF NOT EXISTS marketlens_import.character_pull_receipts (id bigserial PRIMARY KEY, received_at timestamptz NOT NULL);
 CREATE TABLE IF NOT EXISTS marketlens_import.characters (game text, source_game text, character_key text, last_seen bigint,
   PRIMARY KEY (game, source_game, character_key));
@@ -40,7 +40,7 @@ func TestRetention(t *testing.T) {
 	// Two items, one scan a day for 20 days.
 	d.Exec(t, `INSERT INTO marketlens_import.local_auction_snapshots (source_game, game, item_id, captured_at, source_sha256)
 		SELECT 'classic', 'realm:us:classic:A', i, $1 - k * 86400, 'x' FROM generate_series(1, 2) i, generate_series(0, 19) k`, now)
-	d.Exec(t, `INSERT INTO marketlens_import.history (game, id, ts, price)
+	d.Exec(t, `INSERT INTO marketlens_import.history (game, id, ts, mv)
 		SELECT 'realm:us:classic:A', i, $1 - k, 1 FROM generate_series(1, 2) i, generate_series(0, 19) k`, day)
 	d.Exec(t, `INSERT INTO marketlens_import.character_observations (game, source_game, character_key, day, sightings, first_seen, last_seen)
 		SELECT 'realm:us:classic:A', 'classic', 'k' || i, $1 - k, 1, 0, 0 FROM generate_series(1, 3) i, generate_series(0, 40) k`, day)
@@ -109,12 +109,12 @@ func TestReindex(t *testing.T) {
 	ctx := context.Background()
 	minReindexBytes = 1 << 20
 	defer func() { minReindexBytes = 64 << 20 }()
+	// Fill, then delete 95%: the btree keeps its pages after VACUUM, so the
+	// index is many times what a rebuild of the remaining rows needs.
 	d.Exec(t, `CREATE TABLE wc.reindex_probe (k bigint PRIMARY KEY, n bigint NOT NULL);
 		CREATE INDEX reindex_probe_n ON wc.reindex_probe (n);
-		INSERT INTO wc.reindex_probe SELECT i, 0 FROM generate_series(1, 600000) i`)
-	for i := 0; i < 10; i++ {
-		d.Exec(t, `UPDATE wc.reindex_probe SET n = n + 1`)
-	}
+		INSERT INTO wc.reindex_probe SELECT i, i FROM generate_series(1, 600000) i;
+		DELETE FROM wc.reindex_probe WHERE k % 20 <> 0`)
 	d.Exec(t, `VACUUM ANALYZE wc.reindex_probe`)
 	size := func() int {
 		return count(t, d, `SELECT (pg_relation_size('wc.reindex_probe_n') >> 20)::int`)
