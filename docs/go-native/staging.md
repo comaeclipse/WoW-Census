@@ -17,7 +17,7 @@ Set up 2026-12-11 (ARCHITECTURE §10 step 2).
   4. subscription `wc_staging` created with `copy_data=false, create_slot=false, streaming=on`;
   5. the origin advanced to `1D3/4A32C110`, then enabled.
 - The tunnel `pg-live-tunnel.service` (127.0.0.1:5442 → live :5432) carries the subscription as `go_replica`.
-- **Old physical slot:** `go_replica` on live is no longer used. Dropping it needs the user's approval. Until then it holds at most 4 GB of WAL on live.
+- **Old physical slot:** `go_replica` on live was dropped 2026-12-11 (user approved). The remaining walsender named go_replica is the subscription's connection: the role is reused.
 
 ## What runs on staging
 
