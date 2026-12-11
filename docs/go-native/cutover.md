@@ -21,7 +21,7 @@ Names:
 - [x] **Rollback publisher ready on the Go server:** `wal_level=logical` on `16/replica` (set and restarted 2026-12-11 19:55 UTC; subscription `wc_staging` resumed at once).
 - [x] **Origin TLS:** live's Cloudflare origin certificate (`*.wowcensus.io`, valid to 2041) is in `/etc/ssl/wowcensus/` on the Go server, copied with the MCP `copy_between_servers` (never displayed). nginx listens on 443 (http2). `curl --resolve wowcensus.io:443:107.170.47.7` returns 200 (2026-12-11).
 - [ ] **Secrets:** the user has run `wowcensus-install-secrets` (Discord, shoutbox hash key, admin hashes). `tools/import-community.py` has run once.
-- [ ] **Backup:** a fresh `pg_basebackup` of live taken that day: run `python tools/stream-live-backup.py C:/WoWCensusBackups` on the PC. It runs pg_basebackup on live as postgres to stdout (-Ft, -X fetch, temporary physical slot, 30 MB/s cap, zstd), streams it to the PC (~12 GB, ~35 min), then drops the slot. Rehearsed 2026-12-11; live had no other database backup.
+- [x] **Backup:** taken 2026-12-11 20:27–20:58 UTC: `C:\WoWCensusBackups\live-base-20261211T2027Z.tar.zst` (12.0 GB, sha256 d4e92543… matches the stream hash computed on live, slot dropped). a fresh `pg_basebackup` of live taken that day: run `python tools/stream-live-backup.py C:/WoWCensusBackups` on the PC. It runs pg_basebackup on live as postgres to stdout (-Ft, -X fetch, temporary physical slot, 30 MB/s cap, zstd), streams it to the PC (~12 GB, ~35 min), then drops the slot. Rehearsed 2026-12-11; live had no other database backup.
 
 ## 1. Uploads first (no data loss)
 
