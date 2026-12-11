@@ -109,20 +109,24 @@ func (s *Store) HomeUpdateTimes(ctx context.Context, sources []string) (map[stri
 	}
 	steps := []func() error{
 		func() error {
-			return merge(`SELECT d.source_game, MAX(s.t)::bigint FROM marketlens_import.datasets d JOIN LATERAL (
-				SELECT t FROM marketlens_import.pop_samples WHERE game = d.game ORDER BY t DESC LIMIT 1) s ON true GROUP BY d.source_game`)
+			var n int
+			err := s.db.QueryRow(ctx, `SELECT count(*) FROM wc.serve_pop_game`).Scan(&n)
+			if err != nil && !missingTable(err) {
+				return err
+			}
+			if err == nil && n > 0 {
+				return merge(`SELECT edition, max(last_t)::bigint FROM wc.serve_pop_game GROUP BY edition`)
+			}
+			return merge(`SELECT d.source_game, max(p.t)::bigint
+				FROM marketlens_import.pop_samples p
+				JOIN marketlens_import.datasets d ON d.game = p.game
+				GROUP BY d.source_game`)
 		},
 		func() error {
-			return merge(`SELECT source_game, FLOOR(EXTRACT(EPOCH FROM MAX(stored_at)))::bigint FROM marketlens_import.guild_roster_snapshots GROUP BY source_game`)
+			return merge(`SELECT edition, roster_at FROM wc.serve_source_fresh WHERE roster_at IS NOT NULL`)
 		},
 		func() error {
-			return merge(`SELECT e.source_game, FLOOR(EXTRACT(EPOCH FROM p.fetched_at))::bigint FROM unnest($1::text[]) e(source_game) JOIN LATERAL (
-				SELECT fetched_at FROM marketlens_import.character_armory_profiles WHERE source_game = e.source_game
-				ORDER BY fetched_at DESC NULLS LAST LIMIT 1) p ON true`, sources)
-		},
-		func() error {
-			return merge(`SELECT 'forever', FLOOR(EXTRACT(EPOCH FROM fetched_at))::bigint FROM marketlens_import.forever_armory_profiles
-				ORDER BY fetched_at DESC NULLS LAST LIMIT 1`)
+			return merge(`SELECT edition, armory_at FROM wc.serve_source_fresh WHERE armory_at IS NOT NULL`)
 		},
 		func() error {
 			return merge(`SELECT edition, last_observed FROM wc.home_activity_stats`)

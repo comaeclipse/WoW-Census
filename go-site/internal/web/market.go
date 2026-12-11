@@ -54,20 +54,24 @@ type ahPage struct {
 	Data, Realms, Factions string
 }
 
+func (s *Server) auctionPage(ctx context.Context, ed *store.Edition) (ahPage, error) {
+	m, err := s.auctionHouseModel(ctx, ed)
+	if err != nil {
+		return ahPage{}, err
+	}
+	return ahPage{Subtitle: editionSubtitle(ed), RecentSales: template.HTML(m.RecentSales), ItemBase: m.ItemBase,
+		Data: m.Data, Realms: m.Realms, Factions: m.Factions}, nil
+}
+
 func (s *Server) auctionHouse(w http.ResponseWriter, r *http.Request) {
 	ed, err := s.edition(r)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	p, err := cached(s, w, r, "skin:ah2:"+ed.Key, func(ctx context.Context) (ahPage, error) {
-		m, err := s.auctionHouseModel(ctx, &ed)
-		if err != nil {
-			return ahPage{}, err
-		}
-		return ahPage{Subtitle: editionSubtitle(&ed), RecentSales: template.HTML(m.RecentSales), ItemBase: m.ItemBase,
-			Data: m.Data, Realms: m.Realms, Factions: m.Factions}, nil
-	})
+	p, err := cached(s, w, r, "skin:ah2:"+ed.Key, s.storedOr("ah:"+ed.Key, func(ctx context.Context) (ahPage, error) {
+		return s.auctionPage(ctx, &ed)
+	}))
 	if err != nil {
 		s.fail(w, r, err)
 		return

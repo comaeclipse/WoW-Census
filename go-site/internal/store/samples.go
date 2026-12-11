@@ -65,6 +65,47 @@ func (s *Store) InspectSamples(ctx context.Context, source string) (*InspectSamp
 	return out, nil
 }
 
+// InspectCensus is the census page's inspect sample. It reads character_inspects
+// directly: the with_region view calls collection_region_at per row, and the
+// census page does not use gear or that region.
+func (s *Store) InspectCensus(ctx context.Context, source string) (*InspectSample, error) {
+	out := &InspectSample{}
+	var latest *int64
+	if err := s.db.QueryRow(ctx, `SELECT MAX(captured_at), COUNT(*) FROM marketlens_import.character_inspects WHERE source_game=$1`, source).
+		Scan(&latest, &out.History); err != nil {
+		return nil, err
+	}
+	if latest != nil {
+		out.LastT = *latest
+	}
+	rows, err := s.db.Query(ctx, `SELECT i.class_file, i.game, i.character_key, i.raw_spec_id, i.nodes_json, i.raw_role
+		FROM marketlens_import.character_inspects i
+		JOIN (SELECT guid, MAX(captured_at) t FROM marketlens_import.character_inspects WHERE source_game=$1 GROUP BY guid) m
+		  ON m.guid=i.guid AND m.t=i.captured_at
+		WHERE i.source_game=$1 AND i.captured_at>=$2
+		ORDER BY i.captured_at DESC, i.guid COLLATE "C" LIMIT 10001`,
+		source, out.LastT-inspectWindowDays*86400)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r InspectRow
+		if err := rows.Scan(&r.ClassFile, &r.Game, &r.CharacterKey, &r.SpecID, &r.NodesJSON, &r.RawRole); err != nil {
+			return nil, err
+		}
+		out.Rows = append(out.Rows, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out.Rows) > 10000 {
+		out.Truncated = true
+		out.Rows = out.Rows[:10000]
+	}
+	return out, nil
+}
+
 type ArmorySampleRow struct {
 	Region                            string
 	CharacterID                       int64

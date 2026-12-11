@@ -156,7 +156,7 @@ func (s *Server) census(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	p, err := cached(s, w, r, "skin:census3:"+ed.Key, s.censusModel(ed))
+	p, err := cached(s, w, r, "skin:census3:"+ed.Key, s.storedOr("census:"+ed.Key, s.censusModel(ed)))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -217,23 +217,28 @@ type realmsPage struct {
 	Connected                                   bool
 }
 
+type realmsModel struct {
+	Rows  []*realmRow
+	LastT int64
+}
+
+func (s *Server) realmsBuilt(ctx context.Context, ed *store.Edition) (realmsModel, error) {
+	data, err := s.realmExplorer(ctx, ed.Key)
+	if err != nil {
+		return realmsModel{}, err
+	}
+	return realmsModel{realmRowsFromExplorer(ed, data), data.lastT}, nil
+}
+
 func (s *Server) realms(w http.ResponseWriter, r *http.Request) {
 	ed, err := s.edition(r)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	type realmsModel struct {
-		Rows  []*realmRow
-		LastT int64
-	}
-	m, err := cached(s, w, r, "skin:realms2:"+ed.Key, func(ctx context.Context) (realmsModel, error) {
-		data, err := s.realmExplorer(ctx, ed.Key)
-		if err != nil {
-			return realmsModel{}, err
-		}
-		return realmsModel{realmRowsFromExplorer(&ed, data), data.lastT}, nil
-	})
+	m, err := cached(s, w, r, "skin:realms2:"+ed.Key, s.storedOr("realms:"+ed.Key, func(ctx context.Context) (realmsModel, error) {
+		return s.realmsBuilt(ctx, &ed)
+	}))
 	rows := m.Rows
 	if err != nil {
 		s.fail(w, r, err)
@@ -439,7 +444,7 @@ func (s *Server) censusModel(ed store.Edition) func(context.Context) (censusPage
 		}
 		data := jobj{{"top", top}, {"race", race}, {"cls", cls}, {"n", n}}
 
-		ins, err := s.store.InspectSamples(ctx, ed.Key)
+		ins, err := s.store.InspectCensus(ctx, ed.Key)
 		if err != nil {
 			return p, err
 		}

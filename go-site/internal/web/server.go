@@ -99,6 +99,7 @@ func New(st *store.Store, c *cache.Cache, o Options) (*Server, error) {
 func (s *Server) routes(eds []store.Edition) {
 	s.mux.HandleFunc("GET /{$}", s.home)
 	s.mux.HandleFunc("GET /healthz", s.health)
+	s.mux.HandleFunc("GET /api/editions", s.apiEditions)
 	s.mux.HandleFunc("GET /last-scans.json", s.lastScans)
 	s.mux.HandleFunc("POST /admin/cache/flush", s.flush)
 	s.mux.HandleFunc("/admin", s.admin)
@@ -474,6 +475,22 @@ func (s *Server) editions(ctx context.Context) ([]store.Edition, error) {
 	var eds []store.Edition
 	_, err := cache.Get(ctx, s.cache, "editions:v2", &eds, s.store.Editions)
 	return eds, err
+}
+
+// apiEditions is the edition list wowcensus-warm reads before it requests each page.
+func (s *Server) apiEditions(w http.ResponseWriter, r *http.Request) {
+	eds, err := s.editions(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	out := make([]map[string]string, 0, len(eds))
+	for _, e := range eds {
+		out = append(out, map[string]string{
+			"key": e.Key, "source": e.Key, "dir": e.Dir, "label": e.Label, "name": e.Nav,
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // edition resolves the request's edition directory.

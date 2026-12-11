@@ -16,12 +16,15 @@ func Jobs() []sched.Job {
 		{Name: "serve_pack_pages", Heavy: true, Run: packPages},
 		{Name: "serve_guild_roster_active", Heavy: true, Run: refreshGuildRosters},
 		{Name: "serve_item_wear_backfill", Heavy: true, Run: backfillWorn},
+		{Name: "serve_page_fresh", Heavy: true, Run: refreshFresh},
 	}
 }
 
-// refreshGuildRosters recounts active roster members since GUILD_ACTIVITY_START.
+// refreshGuildRosters advances one chunk of guild rosters. A full pass is many
+// runs; each run stays bounded. Activity is the armory last login since
+// GUILD_ACTIVITY_START.
 func refreshGuildRosters(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 	var n int64
-	err := pool.QueryRow(ctx, `SELECT wc.serve_refresh_guild_roster('2026-09-23 05:00:00+00')`).Scan(&n)
+	err := pool.QueryRow(ctx, `SELECT wc.serve_roster_step('2026-09-23 05:00:00+00', 400)`).Scan(&n)
 	return n, err
 }

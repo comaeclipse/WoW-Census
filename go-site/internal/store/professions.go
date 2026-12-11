@@ -31,25 +31,50 @@ func (s *Store) AuctionGames(ctx context.Context) ([]AuctionGame, error) {
 	rows.Close()
 	var out []AuctionGame
 	seen := map[string]bool{}
-	rows, err = s.db.Query(ctx, `WITH RECURSIVE g(game) AS (
+	rows, err = s.db.Query(ctx, `SELECT game, updated_at FROM wc.serve_item_game ORDER BY game COLLATE "C"`)
+	if err != nil && !missingTable(err) {
+		return nil, err
+	}
+	if err == nil {
+		for rows.Next() {
+			var a AuctionGame
+			if err := rows.Scan(&a.Game, &a.UpdatedAt); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			a.HasItems = true
+			seen[a.Game] = true
+			out = append(out, a)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if len(out) == 0 {
+		rows, err = s.db.Query(ctx, `WITH RECURSIVE g(game) AS (
 			SELECT MIN(game) FROM marketlens_import.items
 			UNION ALL SELECT (SELECT MIN(i.game) FROM marketlens_import.items i WHERE i.game > g.game) FROM g WHERE g.game IS NOT NULL)
 		SELECT g.game, coalesce((SELECT MAX(i.updated_at) FROM marketlens_import.items i WHERE i.game = g.game), '')
 		FROM g WHERE g.game IS NOT NULL ORDER BY g.game COLLATE "C"`)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var a AuctionGame
-		if err := rows.Scan(&a.Game, &a.UpdatedAt); err != nil {
-			rows.Close()
+		if err != nil {
 			return nil, err
 		}
-		a.HasItems = true
-		seen[a.Game] = true
-		out = append(out, a)
+		for rows.Next() {
+			var a AuctionGame
+			if err := rows.Scan(&a.Game, &a.UpdatedAt); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			a.HasItems = true
+			seen[a.Game] = true
+			out = append(out, a)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
 	}
-	rows.Close()
 	rows, err = s.db.Query(ctx, `SELECT game FROM marketlens_import.pop_samples GROUP BY game ORDER BY game COLLATE "C"`)
 	if err != nil {
 		return nil, err

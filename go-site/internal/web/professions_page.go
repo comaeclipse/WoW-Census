@@ -203,45 +203,49 @@ type professionsBody struct {
 	Data      map[string]string
 }
 
+func (s *Server) professionsBody(ctx context.Context, ed *store.Edition) (professionsBody, error) {
+	m, err := s.professionsFor(ctx, ed.Key)
+	if err != nil {
+		return professionsBody{}, err
+	}
+	cards := professionCards(ed)
+	views := []jobj{}
+	for _, v := range m.views {
+		var p jobj
+		for _, c := range cards {
+			d := v.Profs[c.Slug]
+			p = append(p, jkv{c.Slug, []int64{int64(d.Items), d.Units, int64(math.Floor(float64(d.Value) / 10000)), int64(d.MatsCount), int64(d.CraftedCount), int64(d.RecipesCount)}})
+		}
+		views = append(views, jobj{{"realm", v.Realm}, {"faction", v.Faction}, {"scanned", scannedJSON(v.Scanned)}, {"empty", v.Empty}, {"p", p}})
+	}
+	b := professionsBody{Subtitle: editionSubtitle(ed), Data: map[string]string{
+		"data":  jsData(jobj{{"generated", utcStamp(time.Now())}, {"views", views}}),
+		"cards": jsData(cardsJSON(cards)),
+	}}
+	if m.census != nil {
+		retail := ed.Key == "retail"
+		src := "Forever"
+		if retail {
+			src = "Retail"
+		}
+		b.CensusSub = commas(int64(m.census.N)) + " characters sampled from the " + src + " armory"
+		if m.census.FetchedTo != nil {
+			b.CensusSub += " · " + m.census.FetchedTo.UTC().Format("2 Jan 2006")
+		}
+		b.Census = censusHTML(m.census, cards, retail)
+	}
+	return b, nil
+}
+
 func (s *Server) professions(w http.ResponseWriter, r *http.Request) {
 	ed, err := s.edition(r)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	body, err := cached(s, w, r, "skin:professions:"+ed.Key, func(ctx context.Context) (professionsBody, error) {
-		m, err := s.professionsFor(ctx, ed.Key)
-		if err != nil {
-			return professionsBody{}, err
-		}
-		cards := professionCards(&ed)
-		views := []jobj{}
-		for _, v := range m.views {
-			var p jobj
-			for _, c := range cards {
-				d := v.Profs[c.Slug]
-				p = append(p, jkv{c.Slug, []int64{int64(d.Items), d.Units, int64(math.Floor(float64(d.Value) / 10000)), int64(d.MatsCount), int64(d.CraftedCount), int64(d.RecipesCount)}})
-			}
-			views = append(views, jobj{{"realm", v.Realm}, {"faction", v.Faction}, {"scanned", scannedJSON(v.Scanned)}, {"empty", v.Empty}, {"p", p}})
-		}
-		b := professionsBody{Subtitle: editionSubtitle(&ed), Data: map[string]string{
-			"data":  jsData(jobj{{"generated", utcStamp(time.Now())}, {"views", views}}),
-			"cards": jsData(cardsJSON(cards)),
-		}}
-		if m.census != nil {
-			retail := ed.Key == "retail"
-			src := "Forever"
-			if retail {
-				src = "Retail"
-			}
-			b.CensusSub = commas(int64(m.census.N)) + " characters sampled from the " + src + " armory"
-			if m.census.FetchedTo != nil {
-				b.CensusSub += " · " + m.census.FetchedTo.UTC().Format("2 Jan 2006")
-			}
-			b.Census = censusHTML(m.census, cards, retail)
-		}
-		return b, nil
-	})
+	body, err := cached(s, w, r, "skin:professions:"+ed.Key, s.storedOr("prof:"+ed.Key, func(ctx context.Context) (professionsBody, error) {
+		return s.professionsBody(ctx, &ed)
+	}))
 	if err != nil {
 		s.fail(w, r, err)
 		return

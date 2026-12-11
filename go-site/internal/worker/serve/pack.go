@@ -23,6 +23,9 @@ func packPages(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 	rows, err := pool.Query(ctx, `SELECT edition FROM (
 		SELECT edition FROM wc_serve.profile_seen
 		UNION SELECT edition FROM wc.serve_item_applied
+		UNION SELECT source_game FROM marketlens_import.character_armory_builds
+		UNION SELECT source_game FROM marketlens_import.character_inspects
+		UNION SELECT 'forever' WHERE EXISTS (SELECT 1 FROM marketlens_import.forever_armory_profiles)
 	) e ORDER BY edition`)
 	if err != nil {
 		return 0, err
@@ -178,7 +181,17 @@ func readTalentBuilds(ctx context.Context, tx pgx.Tx, edition string) (talentPac
 			out.inspect++
 		}
 	}
-	return out, names, rows.Err()
+	if err := rows.Err(); err != nil {
+		return talentPack{}, nil, err
+	}
+	if len(out.rows) > 0 {
+		return out, names, nil
+	}
+	rows.Close()
+	// profile_seen stays empty where armory rows have no identity_id, because the
+	// feed and the class/race consumer key on that id. The page still packs the
+	// newest profiles directly.
+	return readArmoryTalents(ctx, tx, edition)
 }
 
 func writeTalents(ctx context.Context, tx pgx.Tx, edition string, now int64, pack talentPack, names []string) error {
@@ -277,7 +290,11 @@ func readGearBuilds(ctx context.Context, tx pgx.Tx, edition string) ([]gearBuild
 		return nil, nil, nil, err
 	}
 	flush()
-	return out, items, d, nil
+	if len(out) > 0 {
+		return out, items, d, nil
+	}
+	rows.Close()
+	return readArmoryGear(ctx, tx, edition)
 }
 
 func writeGear(ctx context.Context, tx pgx.Tx, edition string, now int64, rows []gearBuild, items []gearItem, d *dict) error {

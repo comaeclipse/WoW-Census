@@ -8,6 +8,43 @@ import (
 	"wowcensus.io/go-site/internal/worker/serve"
 )
 
+func TestPackPagesFromArmory(t *testing.T) {
+	d := testkit.New(t)
+	d.Exec(t, `INSERT INTO marketlens_import.character_armory_profiles
+		(source_game, public_id, region, character_id, realm_name, realm_slug, name, name_slug,
+		 fetched_at, profile_json, class_id, race_name, faction, level, last_login_at)
+		VALUES ('retail', 'aaaaaaaaaaaa', 'us', 7, 'Area 52', 'area-52', 'Ada', 'ada', now(), '{}', 2, 'Human', 'Alliance', 80, now())`)
+	d.Exec(t, `INSERT INTO marketlens_import.character_armory_builds
+		(source_game, region, character_id, snapshot_at, active_spec_id, has_spec, has_loadout,
+		 trees, entries, refs, ranks, default_points, descriptions)
+		VALUES ('retail', 'us', 7, now(), 70, true, false, '{}', '{}', '{}', '{}', '{}', '{}')`)
+	d.Exec(t, `INSERT INTO marketlens_import.armory_item_variants (variant_key, item_id, name, quality, lines)
+		VALUES ('k-pack', 19019, 'Thunderfury', 'EPIC', '{}')`)
+	d.Exec(t, `INSERT INTO marketlens_import.character_armory_gear
+		(source_game, region, character_id, ord, slot_type, item_id, variant_id, ilvl, enchants)
+		SELECT 'retail', 'us', 7, 0, 'MAIN_HAND', 19019, variant_id, 80, '{Enchanted: +5}'
+		FROM marketlens_import.armory_item_variants WHERE variant_key = 'k-pack'`)
+	var n int64
+	for _, j := range serve.Jobs() {
+		if j.Name != "serve_pack_pages" {
+			continue
+		}
+		var err error
+		n, err = j.Run(context.Background(), d.Pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n < 2 {
+		t.Fatalf("packed rows %d", n)
+	}
+	var tree string
+	if err := d.Pool.QueryRow(context.Background(), `SELECT val FROM wc.serve_talent_page_values
+		WHERE source_game = 'retail' AND field = 'classification'`).Scan(&tree); err != nil || tree != "Retribution" {
+		t.Fatalf("tree %q (%v)", tree, err)
+	}
+}
+
 func TestPackPagesFromProfiles(t *testing.T) {
 	d := testkit.New(t)
 	d.Exec(t, `INSERT INTO wc_serve.profile_seen

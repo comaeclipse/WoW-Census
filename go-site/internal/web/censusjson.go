@@ -253,31 +253,14 @@ func (s *Server) censusJSONFile(w http.ResponseWriter, r *http.Request) {
 
 // censusRealms is load_census()'s realm count and lastT.
 func (s *Server) censusRealms(ctx context.Context, source string) (int64, int64, error) {
-	rr, err := s.store.CensusRollups(ctx, source)
+	games, lastT, err := s.store.CensusRealmSources(ctx, source)
 	if err != nil {
 		return 0, 0, err
 	}
 	realms := map[string]bool{}
-	add := func(game string) {
+	for _, game := range games {
 		name, _ := splitRealmLabel(strings.TrimPrefix(game, "realm:"))
 		realms[name] = true
-	}
-	for _, r := range rr.Combos {
-		add(r.CGame)
-	}
-	for _, r := range rr.RaceWindows {
-		add(r.CGame)
-	}
-	var lastT int64
-	for _, r := range rr.Scans {
-		add(r.Game)
-		lastT = max(lastT, r.Last)
-	}
-	for _, g := range rr.GuildGames {
-		add(g)
-	}
-	for _, z := range rr.Zones {
-		add(z.CGame)
 	}
 	return int64(len(realms)), lastT, nil
 }
