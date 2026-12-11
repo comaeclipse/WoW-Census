@@ -17,10 +17,6 @@ func TestArmorySpecMatchesFullCount(t *testing.T) {
 	d := testkit.New(t)
 	ctx := context.Background()
 	d.Exec(t, `ALTER TABLE marketlens_import.character_armory_profiles ADD COLUMN IF NOT EXISTS active_spec_id integer;
-		CREATE TABLE marketlens_import.character_armory_slim (source_game text, region text, character_id bigint, snapshot_at timestamptz,
-		  specializations jsonb, PRIMARY KEY (source_game, region, character_id, snapshot_at));
-		CREATE TABLE marketlens_import.character_armory_builds (source_game text, region text, character_id bigint, snapshot_at timestamptz,
-		  trees smallint[] NOT NULL);
 		DELETE FROM wc.feed_consumer WHERE name <> 'armory_spec'`)
 	c := &feed.Consumer{Pool: d.Pool, Name: census.ArmoryConsumer, Owner: "t", Lease: time.Minute}
 	rng := rand.New(rand.NewSource(3))
@@ -46,7 +42,8 @@ func TestArmorySpecMatchesFullCount(t *testing.T) {
 					ON CONFLICT (source_game, region, character_id) DO UPDATE SET identity_id = excluded.identity_id,
 					  active_spec_id = excluded.active_spec_id, fetched_at = excluded.fetched_at`, e, cid, fmt.Sprint(rng.Intn(500)), id, spec)
 				if rng.Intn(3) == 0 {
-					d.Exec(t, `INSERT INTO marketlens_import.character_armory_slim VALUES ($1, 'us', $2, now(), $3) ON CONFLICT DO NOTHING`,
+					d.Exec(t, `INSERT INTO marketlens_import.character_armory_slim (source_game, region, character_id, snapshot_at, specializations)
+						VALUES ($1, 'us', $2, now(), $3) ON CONFLICT DO NOTHING`,
 						e, cid, `{"specializations":[{"loadouts":[{"selected_class_talents":[1]}]}]}`)
 				}
 				emit(t, d, e, id)

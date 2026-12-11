@@ -19,3 +19,24 @@ BEGIN
         DROP INDEX marketlens_import.census_guild_counts_realm;
     END IF;
 END $$;
+
+-- Profile talents and points as typed arrays (JSONB is for raw source
+-- documents only). Moved here from an edit to 3001, which is already applied
+-- on some databases. serve_class_race is registered disabled, so profile_seen
+-- is empty wherever this runs; the defaults only satisfy NOT NULL.
+ALTER TABLE wc_serve.profile_seen
+    DROP COLUMN talents,
+    DROP COLUMN points,
+    ADD COLUMN talent_node   text[] NOT NULL DEFAULT '{}',
+    ADD COLUMN talent_name   text[] NOT NULL DEFAULT '{}',
+    ADD COLUMN talent_icon   text[] NOT NULL DEFAULT '{}',
+    ADD COLUMN talent_branch text[] NOT NULL DEFAULT '{}',
+    ADD COLUMN talent_rank   int[] NOT NULL DEFAULT '{}',
+    ADD COLUMN talent_max    int[] NOT NULL DEFAULT '{}',
+    ADD COLUMN point_tree    text[] NOT NULL DEFAULT '{}',
+    ADD COLUMN point_spent   int[] NOT NULL DEFAULT '{}';
+ALTER TABLE wc_serve.profile_seen
+    ALTER COLUMN talent_node DROP DEFAULT, ALTER COLUMN talent_name DROP DEFAULT,
+    ALTER COLUMN talent_icon DROP DEFAULT, ALTER COLUMN talent_branch DROP DEFAULT,
+    ALTER COLUMN talent_rank DROP DEFAULT, ALTER COLUMN talent_max DROP DEFAULT,
+    ALTER COLUMN point_tree DROP DEFAULT, ALTER COLUMN point_spent DROP DEFAULT;
