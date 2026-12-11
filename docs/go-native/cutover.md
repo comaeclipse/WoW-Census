@@ -1,0 +1,114 @@
+# Cutover runbook: live PHP → Go server (107.170.47.7)
+
+ARCHITECTURE §10 step 4. Every production step needs the user's approval on the day. Live work goes through the wowcensus MCP tools (one connection, serial). The Go server gets one persistent SSH session.
+
+Names:
+- **live** = 162.243.9.180, PG16 `16/main`, DB `marketlens`;
+- **staging** = the Go server's PG16 `16/replica` on port 5433, DB `marketlens`, which subscribes to live (`docs/go-native/staging.md`).
+
+## 0. Go/no-go (all must hold)
+
+- [ ] **Codex:** every live writer has a Go job (tasking 2026-12-11 item 2), tested, with its enable config listed.
+- [ ] **Grok:** no page reads a PHP-computed table; the page comparison against live shows only cache-age differences.
+- [ ] **Parity:** census parity on staging against live is within `stat-corrections.md` for every edition, WoW: Forever guild scopes included.
+- [ ] **Staging steady state for 7 days:**
+  - feed lag p99 < 60 s;
+  - no consumer `last_error`;
+  - the ARCHITECTURE §9 metrics recorded in `wc.job_run` and `wc.server_health_sample`.
+- [ ] **Disk on the Go server:** after the first load, at least 15 GB free with the guard at 6 GiB.
+- [ ] **Rollback publisher ready on the Go server:** `wal_level=logical` on `16/replica`, which needs a restart of the Go server's PG16 and is done ahead of the day.
+- [ ] **Origin TLS:** live's Cloudflare origin certificate is installed on the Go server with a 443 listener, tested with `curl --resolve`.
+- [ ] **Secrets:** the user has run `wowcensus-install-secrets` (Discord, shoutbox hash key, admin hashes). `tools/import-community.py` has run once.
+- [ ] **Backup:** a fresh `pg_basebackup` of live, or a DigitalOcean snapshot of live, taken that day.
+
+## 1. Uploads first (no data loss)
+
+Companion uploads stay in R2 until acknowledged, and the pull job is paused next.
+
+1. Point `/upload` and `/discord/interactions` at the Go server (nginx on live: `proxy_pass` to the Go server for those two paths). The Go server only stores submissions; `ingest_submissions` stays disabled.
+2. Pause the companion pull task on the user's PC (Codex's scheduled task).
+
+## 2. Freeze live writers
+
+On live, stop and disable every writer timer:
+- `wowcensus-hourly-armory`, `-blizzard-discovery`, `-raiderio-discovery`, `-daily-auctions`, `-daily-professions`;
+- `-armory-spec-counts`, `-forever-class-profiles`, `-home-observations`, `-auction-retention`;
+- any census build.
+
+Then check:
+- `pg_stat_activity` shows no writer sessions (wowcensus role, non-idle);
+- no locks in `wowcensus-heavy.log`.
+
+PHP keeps serving read-only pages.
+
+## 3. Final sync
+
+1. On live: `SELECT pg_current_wal_lsn()`, written down as **L**.
+2. On staging: wait until `pg_stat_subscription.latest_end_lsn >= L` and `wc.feed_pending` has drained, i.e. no rows older than **L**'s time.
+
+## 4. Validate (serial; the large tables take minutes each)
+
+For every table in `pg_publication_tables WHERE pubname = 'wc_staging'`, run the same query on both sides:
+
+```sql
+SELECT count(*), sum(hashtext(t::text)::bigint) FROM marketlens_import.<table> t;
+```
+
+- Tables whose staging copy has extra Go-only columns compare on the published columns only: list them explicitly.
+- Any mismatch stops the cutover.
+
+**Sequences.** Logical replication does not carry them. On live:
+
+```sql
+SELECT format('SELECT setval(%L, %s, true);', s.schemaname || '.' || s.sequencename, coalesce(s.last_value, 1) + 1000)
+  FROM pg_sequences s WHERE s.schemaname = 'marketlens_import';
+```
+
+Run the output on staging, then check `nextval` is greater than `max(id)` for each owning column.
+
+## 5. Single writer
+
+On staging:
+
+```sql
+ALTER SUBSCRIPTION wc_staging DISABLE;
+ALTER SUBSCRIPTION wc_staging SET (slot_name = NONE);
+DROP SUBSCRIPTION wc_staging;
+```
+
+Then:
+1. Enable the Go jobs:
+   - Codex's ingest jobs, in the order Codex's report gives;
+   - `UPDATE wc.job SET enabled = true WHERE name IN ('auction_retention', 'data_retention')`;
+   - `ingest_submissions`.
+2. Start `wcingest`. `wcworker` is already running.
+3. Resume the companion pull task against the Go server.
+
+## 6. Rollback path
+
+1. **Go server:** create `PUBLICATION wc_rollback FOR TABLE <the wc_staging list>`, with column lists that leave out Go-only columns.
+2. **Live:** create `SUBSCRIPTION wc_rollback ... WITH (copy_data = false)` from the Go server, through a tunnel set up the other way.
+   - Live's PHP triggers do not fire for applied rows.
+   - Live then follows the Go system.
+3. **Rolling back:**
+   1. stop the Go writers;
+   2. wait for `wc_rollback` to catch up;
+   3. drop it;
+   4. re-enable the live timers and PHP;
+   5. switch the origin back.
+
+## 7. Switch the origin
+
+1. Cloudflare: point the `wowcensus.io` A record (proxied) at 107.170.47.7.
+2. Purge the cache.
+3. Watch the following, then remove the live nginx proxy for `/upload` and `/discord/interactions`:
+   - Go access logs;
+   - `wc.server_health_sample`;
+   - the feed lag;
+   - the error rate.
+
+## 8. After
+
+- Drop the logical slot `wc_staging` on live once `wc_rollback` is no longer needed. The 4 GB cap applies until then.
+- Live stays stopped but intact, as a backup, until the user approves retiring it (§10 step 5).
+- **Legacy bridge:** the triggers keep emitting for writes to `characters` and observations. Once Codex's ingest emits natively for every writer, drop the legacy triggers (`wc.install_legacy_feed` counterpart) so changes are not emitted twice. `wc.legacy_identity` stays: it maps the existing `characters` rows to identities.
