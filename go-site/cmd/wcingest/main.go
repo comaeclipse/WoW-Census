@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -24,12 +25,23 @@ import (
 	"wowcensus.io/go-site/db"
 	"wowcensus.io/go-site/internal/ingest"
 	"wowcensus.io/go-site/internal/ingest/armory"
+	"wowcensus.io/go-site/internal/ingest/auctionator"
 	"wowcensus.io/go-site/internal/ingest/auctions"
 	"wowcensus.io/go-site/internal/ingest/blizzard"
+	"wowcensus.io/go-site/internal/ingest/classicplus"
+	"wowcensus.io/go-site/internal/ingest/combatlog"
 	"wowcensus.io/go-site/internal/ingest/companion"
+	"wowcensus.io/go-site/internal/ingest/discovery"
+	"wowcensus.io/go-site/internal/ingest/dungeons"
+	"wowcensus.io/go-site/internal/ingest/foreverpulse"
+	"wowcensus.io/go-site/internal/ingest/inspects"
 	"wowcensus.io/go-site/internal/ingest/jobs"
+	"wowcensus.io/go-site/internal/ingest/ledger"
+	"wowcensus.io/go-site/internal/ingest/raiderio"
 	"wowcensus.io/go-site/internal/ingest/receive"
 	"wowcensus.io/go-site/internal/ingest/staging"
+	"wowcensus.io/go-site/internal/ingest/tw"
+	"wowcensus.io/go-site/internal/worker/sched"
 )
 
 func main() {
@@ -54,6 +66,13 @@ func run(ctx context.Context, args []string) error {
 	at := flags.String("at", "", "fixed capture timestamp for local API parity replay (RFC3339)")
 	rateAPI := flags.Float64("api-rate", 8, "Blizzard requests per second per credential")
 	sources := flags.String("source", "retail,mop-classic,forever", "comma-separated auction editions")
+	pages := flags.Int("pages", 4, "Raider.IO pages per region (1..10)")
+	expansion := flags.Int("expansion-id", 11, "Raider.IO expansion id")
+	inputEdition := flags.String("edition", "", "source client/edition for stage-file")
+	inputKind := flags.String("kind", "auto", "versioned adapter for stage-file, or auto")
+	inputRegion := flags.String("input-region", "", "explicit region provenance for offline source files")
+	accountID := flags.String("account-id", "", "original source account id for offline addon files")
+	uploadTime := flags.String("uploaded-at", "", "original manifest upload timestamp")
 	regions := flags.String("region", "us,eu,kr,tw", "comma-separated API regions")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
@@ -75,6 +94,44 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	switch args[0] {
+	case "stage-file":
+		if *file == "" || *inputEdition == "" {
+			return fmt.Errorf("stage-file requires -file and -edition")
+		}
+		if err := ingest.CheckDisk(s.Root); err != nil {
+			return err
+		}
+		f, err := os.Open(*file)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		raw, err := io.ReadAll(io.LimitReader(f, staging.MaxPayload+1))
+		if err != nil {
+			return err
+		}
+		kind := *inputKind
+		if kind == "auto" {
+			kind, err = classify(raw, filepath.Base(*file))
+			if err != nil {
+				return err
+			}
+		}
+		in := staging.Submission{Source: "offline", ID: staging.Hash(raw) + ":" + *inputEdition + ":" + kind, Edition: *inputEdition, Kind: kind, Filename: filepath.Base(*file), Payload: raw, Region: *inputRegion, AccountID: *accountID}
+		if *uploadTime != "" {
+			in.UploadedAt, err = time.Parse(time.RFC3339Nano, *uploadTime)
+			if err != nil {
+				return err
+			}
+		}
+		contextKey, _ := json.Marshal([]string{staging.Hash(raw), in.Edition, in.Kind, in.Region, in.AccountID, in.UploadedAt.Format(time.RFC3339Nano)})
+		in.ID = staging.Hash(contextKey)
+		key, err := s.Put(in)
+		if err != nil {
+			return err
+		}
+		fmt.Println(key)
+		return nil
 	case "validate":
 		if *file == "" {
 			return fmt.Errorf("-file is required")
@@ -225,7 +282,7 @@ func run(ctx context.Context, args []string) error {
 			return fmt.Errorf("trailing replay data")
 		}
 		return nil
-	case "run", "import", "hourly-armory", "daily-auctions", "daily-professions":
+	case "run", "import", "hourly-armory", "daily-auctions", "daily-professions", "blizzard-discovery", "raiderio-discovery":
 		dsn, err := localDSN()
 		if err != nil {
 			return err
@@ -255,14 +312,14 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		w := &ingest.Worker{Pool: pool, Spool: s, Adapters: map[string]ingest.Prepare{armory.Kind: armory.Prepare, armory.ResponseKind: armory.PrepareResult}, Plans: map[string]ingest.PreparePlan{companion.Kind: companion.Prepare, auctions.Kind: auctions.WithArchive(archive)}, Logf: log.Printf}
+		w := &ingest.Worker{Pool: pool, Spool: s, Adapters: map[string]ingest.Prepare{armory.Kind: armory.Prepare, armory.ResponseKind: armory.PrepareResult}, Plans: map[string]ingest.PreparePlan{companion.Kind: companion.Prepare, inspects.Kind: inspects.PrepareClient, ledger.Kind: ledger.Prepare, combatlog.Kind: combatlog.Prepare, classicplus.Kind: classicplus.Prepare, tw.Kind: tw.Prepare, auctionator.Kind: auctionator.Prepare, foreverpulse.VerifiedKind: foreverpulse.PrepareVerified, foreverpulse.WhoKind: foreverpulse.PrepareWho, dungeons.Kind: dungeons.Prepare, discovery.Kind: discovery.Prepare, auctions.Kind: auctions.WithArchive(archive)}, Logf: log.Printf}
 		w.Guard = func(ctx context.Context) error {
 			if err := ingest.CheckDisk(s.Root); err != nil {
 				return err
 			}
 			return ingest.Backpressure(ctx, pool)
 		}
-		if args[0] == "hourly-armory" || args[0] == "daily-auctions" || args[0] == "daily-professions" {
+		if args[0] == "hourly-armory" || args[0] == "daily-auctions" || args[0] == "daily-professions" || args[0] == "blizzard-discovery" || args[0] == "raiderio-discovery" {
 			var api jobs.API
 			if *responses != "" {
 				b, err := os.ReadFile(*responses)
@@ -274,6 +331,8 @@ func run(ctx context.Context, args []string) error {
 					return err
 				}
 				api = replay
+			} else if args[0] == "raiderio-discovery" {
+				api = &raiderio.Client{Key: config("RAIDERIO_API_KEY")}
 			} else {
 				client, err := blizzard.New(blizzard.CredentialsFromEnv(), *rateAPI)
 				if err != nil {
@@ -294,6 +353,12 @@ func run(ctx context.Context, args []string) error {
 			jobCtx, cancel := context.WithTimeout(ctx, 45*time.Minute)
 			defer cancel()
 			return runner.Exclusive(jobCtx, func() error {
+				if args[0] == "blizzard-discovery" {
+					return runner.BlizzardDiscovery(jobCtx, strings.Split(*regions, ","), *limit)
+				}
+				if args[0] == "raiderio-discovery" {
+					return runner.RaiderIODiscovery(jobCtx, strings.Split(*regions, ","), *pages, *expansion)
+				}
 				if args[0] == "daily-auctions" {
 					return runner.Auctions(jobCtx, strings.Split(*sources, ","), strings.Split(*regions, ","), *limit)
 				}
@@ -327,7 +392,45 @@ func run(ctx context.Context, args []string) error {
 			}
 			return w.Process(ctx, key)
 		}
-		return w.Run(ctx)
+		lazyAPI := func(raider bool) func() (jobs.API, error) {
+			return func() (jobs.API, error) {
+				if *responses != "" {
+					b, err := os.ReadFile(*responses)
+					if err != nil {
+						return nil, err
+					}
+					var replay jobs.ReplayAPI
+					if err = json.Unmarshal(b, &replay); err != nil {
+						return nil, err
+					}
+					return replay, nil
+				}
+				if raider {
+					return &raiderio.Client{Key: config("RAIDERIO_API_KEY")}, nil
+				}
+				client, err := blizzard.New(blizzard.CredentialsFromEnv(), *rateAPI)
+				if err != nil {
+					return nil, err
+				}
+				client.BridgeURL = config("ARMORY_WORKER_URL")
+				client.BridgeKey = config("ARMORY_WORKER_KEY")
+				return client, nil
+			}
+		}
+		schedule := jobs.Schedule{Worker: w, Blizzard: lazyAPI(false), RaiderIO: lazyAPI(true), StoragePath: s.Root, Limit: *limit, Regions: strings.Split(*regions, ","), Sources: strings.Split(*sources, ","), Pages: *pages, Expansion: *expansion}
+		if *at != "" {
+			captured, err := time.Parse(time.RFC3339Nano, *at)
+			if err != nil {
+				return err
+			}
+			schedule.Now = func() time.Time { return captured }
+		}
+		dataPath := config("WC_DATA_PATH")
+		if dataPath == "" {
+			dataPath = s.Root
+		}
+		scheduler := sched.Scheduler{Pool: pool, Areas: []string{"ingest"}, Jobs: schedule.Jobs(), DiskPath: dataPath, MinFree: 12 << 30, Logf: log.Printf}
+		return scheduler.Run(ctx)
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
@@ -366,4 +469,26 @@ func localDSN() (string, error) {
 		}
 	}
 	return dsn, nil
+}
+
+func classify(raw []byte, filename string) (string, error) {
+	text := string(raw)
+	if strings.HasPrefix(filename, "WoWCombatLog") && strings.HasSuffix(filename, ".txt") {
+		return combatlog.Kind, nil
+	}
+	for _, known := range []struct{ marker, kind string }{{"NameplateInspectDB", inspects.Kind}, {"ClassicPlus_Database", classicplus.Kind}, {"AuctionatorPrices", auctionator.Kind}, {"DungeonJournal", dungeons.Kind}, {"WoWCensusDB", companion.Kind}, {"JournalatorEntries", ledger.Kind}, {"JOURNALATOR_ARCHIVE", ledger.Kind}, {"TSMAccounting", ledger.Kind}, {"TradeSkillMasterDB", ledger.Kind}} {
+		if strings.Contains(text, known.marker+" =") || strings.Contains(text, known.marker+"=") {
+			return known.kind, nil
+		}
+	}
+	if strings.Contains(text, `"forever_pulse_id"`) && strings.Contains(text, `"verified_at_utc"`) {
+		return foreverpulse.VerifiedKind, nil
+	}
+	if strings.HasPrefix(strings.TrimSpace(text), "{") {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) == nil && fields["raw"] != nil && fields["summary"] != nil && fields["csv"] != nil {
+			return foreverpulse.WhoKind, nil
+		}
+	}
+	return "", fmt.Errorf("unknown offline source format; select a supported -kind explicitly")
 }

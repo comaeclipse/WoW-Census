@@ -26,6 +26,7 @@ type Bucket struct {
 	Characters        table
 	Population        table
 	RegionRealms      map[string]bool
+	Raw               table
 }
 
 func keys(m table) []string {
@@ -52,7 +53,7 @@ func Decode(payload []byte, edition string) ([]Bucket, error) {
 		return nil, fmt.Errorf("WoWCensusDB is required")
 	}
 	for name, value := range db {
-		if name != "settings" && name != "minimap" && name != "realms" && len(t(value)) > 0 {
+		if name != "settings" && name != "minimap" && name != "realms" && name != "market" && name != "auctionLog" && len(t(value)) > 0 {
 			return nil, fmt.Errorf("unimplemented source section %s", name)
 		}
 	}
@@ -62,7 +63,7 @@ func Decode(payload []byte, edition string) ([]Bucket, error) {
 		}
 	}
 	// Settings, minimap and empty ancillary tables are not source facts.
-	for _, name := range []string{"auctionLog", "market", "inspections", "inspect", "nameplateInspect", "professions", "dungeonRuns", "combatLogs"} {
+	for _, name := range []string{"inspections", "inspect", "nameplateInspect", "professions", "dungeonRuns", "combatLogs"} {
 		if len(t(db[name])) > 0 {
 			return nil, fmt.Errorf("unimplemented source section %s", name)
 		}
@@ -73,18 +74,13 @@ func Decode(payload []byte, edition string) ([]Bucket, error) {
 		identity := t(r["identity"])
 		pop := t(r["population"])
 		for name, value := range r {
-			if name != "identity" && name != "population" && (len(t(value)) > 0 || s(value) != "") {
+			if !marketField(name) && name != "identity" && name != "population" && (len(t(value)) > 0 || s(value) != "") {
 				return nil, fmt.Errorf("unimplemented collection section %s", name)
 			}
 		}
 		for name, value := range pop {
 			if name != "characters" && name != "charactersPacked" && name != "samples" && name != "sweeps" && len(t(value)) > 0 {
 				return nil, fmt.Errorf("unimplemented population section %s", name)
-			}
-		}
-		for _, name := range []string{"items", "itemsPacked", "sellers"} {
-			if len(t(r[name])) > 0 || s(r[name]) != "" {
-				return nil, fmt.Errorf("unimplemented market/seller data in %s", key)
 			}
 		}
 		region, game, realm, faction := s(identity["region"]), s(identity["game"]), s(identity["realmName"]), s(identity["faction"])
@@ -172,7 +168,7 @@ func Decode(payload []byte, edition string) ([]Bucket, error) {
 				storedKey = strings.Replace(key, ":classic-beta:", ":forever:", 1)
 			}
 		}
-		out = append(out, Bucket{Key: key, Source: source, Game: "realm:" + storedKey, Identity: identity, Characters: chars, Population: pop})
+		out = append(out, Bucket{Key: key, Source: source, Game: "realm:" + storedKey, Identity: identity, Characters: chars, Population: pop, Raw: r})
 	}
 	return out, nil
 }

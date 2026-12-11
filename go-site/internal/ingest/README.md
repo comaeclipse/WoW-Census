@@ -147,3 +147,156 @@ is a separate explicitly budgeted reconciliation, never a routine snapshot scan.
 The shared API rate limiter, disk/feed guard, durable staging and receipt
 transaction apply. Only raw profile/endpoint source rows are written; serving
 workers own profession catalogs, recipe tables and pages.
+
+## Discovery jobs
+
+`wcingest blizzard-discovery -region us,eu,kr,tw -limit 50` imports MoP PvP
+leaderboards and at most 50 due guild rosters per edition/region. Incoming Armory
+guild facts seed the indexed guild queue. Successful/403/404 guild checks wait
+seven days; transient failures remain retryable. No inventory aggregation runs.
+
+`wcingest raiderio-discovery -region us,eu,kr,tw -pages 4 -expansion-id 11`
+rotates up to ten pages per region through the current season's 50-page cursor.
+Banned members, foreign-region members and incomplete identities are excluded.
+The cursor commits only after every page's staged source evidence is imported.
+The client uses four requests/second, three attempts and bounded Retry-After
+handling. Blizzard uses the shared credential limiter. Both jobs use the area
+lock, disk guard, feed backpressure and durable chunk/file receipts.
+
+Discovery probes incoming natural keys and source indexes instead of scanning
+characters, rosters or profile inventories. Existing inventories/guild catalogs
+need a separately budgeted initial queue backfill during cutover. Derived home
+observations and guild counts remain worker-owned.
+
+## Remaining source-path inventory and port order
+
+The read-only local snapshot's `local_imports` has 5,998 population, 1,365 market,
+1,346 inspect and 120 seller imports. Independent source ledgers contain 1,107
+ledger files, 71 combat logs, 42 ClassicPlus sources, 34 Auctionator price sources,
+19 verified external sources and 16 external /who sources. Counts measure retained
+imports, not characters, current traffic or an exact recurring schedule. Companion
+census/ledger/combat paths run on each pull; discovery and auctions/professions
+have daily timers. Use those cadences first, retained source counts second.
+
+| Priority / source path | Authoritative targets | Derived work left to workers | Native status |
+| --- | --- | --- | --- |
+| Existing: `pull-companion-uploads.py`, `ingest-saves.py`, `import-savedvariables-pg.py`, `import-functions.py`; desktop `write-session-save.js` and addon/session saves | `characters`, daily/location observations, `pop_samples`, sweeps/queries, collection realms, datasets, source/receipt ledgers | All census counts, aliases and membership | Census ported; ancillary save sections below pending |
+| Existing: NameplateInspect Lua / `export-local-inspects.mjs`, `site/src/inspects.mjs` import route | `character_inspects`, `inspect_talents` | Catalog enrichment/build classification | Ported, stable identity reads in 2009 |
+| 1: market snapshots from saves, `import-forever-ah-csv-pg.py`, `import-retail-ah-api-pg.py`, `import-scan-rows-pg.py` | `local_auction_snapshots`, datasets, provenance | `items`, `history`, current market summaries | API jobs and save snapshots/row scans ported; standalone CSV adapter pending |
+| 2: `import-journalator-pg.py`: Journalator archives/decoded uploads, TSM CSV/decoded accounting, Auctionator posting rows, WoWCensus native auctionLog and copied `market` ledgers | `addon_ledger_events`, `addon_ledger_sources` | `addon_auction_sales`, `addon_loot_sources`, `addon_loot_items`, sale-time matching | Ported source events: copied/native logs, decoded Journalator, compressed archives and TSM CSV; one event/key pipeline |
+| 3: `import-combatlog-pg.py`, companion anonymized WoWCombatLog text | `combatlog_files` and per-file `combatlog_npc_names`, `_levels`, `_abilities`, `_places`, `_instances`, `_mechanics`; retained raw file | Cross-file bestiary, class spell summaries (`combatlog-player-stats.py`), place inference | Ported with typed content generations |
+| 4: `import-classicplus-pg.py` / `export-classicplus-savedvariables.js` | `external_classicplus_sources`, `external_classicplus_characters`, source ledger | `merge-classicplus-pg.py` census reconciliation | Ported with alias folding; day-precision source facts remain distinct |
+| 5: `import-auctionator-prices-pg.py` | `auctionator_price_sources`, `auctionator_price_days` | Auction-house matching and price summaries | Ported; requires explicit account/region provenance |
+| 6: `import-foreverpulse-verified-pg.py` | `external_verified_sources`, `external_verified_characters`, source ledger | External-to-census reconciliation | Ported JSONL; verified API evidence, not /who |
+| 7: `import-foreverpulse-who-pg.py` | `external_who_sources`, `external_who_batches`, `external_who_sightings`, source ledger | External-to-census reconciliation | Ported reviewed capture; scope and batch conflicts checked |
+| 8: `import-dungeon-runs-pg.py`, DungeonJournal character runLog uploads | `dungeon_runs`, `dungeon_run_kills`, `dungeon_run_loot` | Cross-uploader run grouping and dungeon summaries | Ported source run/key facts; grouping remains worker-owned |
+| 9: `build-forever-dungeons.py`, `import-dungeon-guides-pg.py` | Raw journal/guide source documents and provenance | `forever_dungeons`, bosses/loot/quests/rewards, guides/paragraphs/portraits | Pending source document adapter; existing builders mix source and derived work |
+| 10: `import-classic-appearance-pg.py`, `import-appearance-pilots-pg.py` | `character_appearance_observations`, `character_appearance_skin_choices` and capture provenance | Appearance catalog/summary tables | Pending |
+| 11: `import-character-bundle.py`, `import-guild-rosters-bundle.py`, `import-saved-classic-guild.py`, `sync-guild-activity.py`, Armory crawl/mass/batch/workspace/push tools | Profiles, guild roster snapshots, source guild/activity documents, fetch evidence | Armory/census merge, activity/home/rollups and cache builds | Profile adapter ported; bundle/guild source adapters pending |
+| 12: `import-tw-csv-pg.py` | External TW source and character observations | Census reconciliation | Ported offline CSV; 3,558 retained source rows match Python |
+
+`import-live.py` is a transport/deployment wrapper rather than a separate data
+format. It must not be invoked by native jobs. `push-armory-pg.py` and repair,
+merge, cleanup and rebuild scripts are operator migrations/reconciliation, not
+routine queue consumers. PHP/JS historical HTTP import routes for census, market,
+sellers and inspects share the same source families above. `/upload` and Discord
+already store/ack only; downstream classification must finish every nonempty
+source section before acknowledging a combined receipt. Unsupported sections stay
+staged and unacknowledged; silently ignoring them is prohibited.
+
+Market save observations use the original eight-value price points; packed ML1
+and MLR1 row scans are decoded without add-on execution. Row-scan consumers must
+join `ingest_row_scan_state.completed`; a declared scan can precede its chunked
+rows for compatibility with the legacy parent FK. Seller source documents are
+retained in `ingest_seller_observations`, without writing seller summaries.
+
+Ledger submissions use `addon_ledger_v1`, with explicit `region` provenance on the
+submission or the save's own market/auction identity context. Source events retain
+the Python event keys and occurrence accounting. Region-unknown files remain
+staged. Combined WoWCensus files run their census, market and ledger plans before
+the final shared receipt/outbox transaction. No `addon_auction_sales`, loot rollup,
+`items` or `history` rows are written. Initial source-only parity databases have
+no running aggregate consumer; feed behavior is verified by isolated tests.
+
+Combat logs use `combatlog_v1`, the original filename and explicit client edition.
+Typed children are `ingest_combatlog_npc_*`; consumers join their content hash to
+`combatlog_files.content_sha256`. A final hash switch publishes a complete staged
+generation. Existing legacy child tables remain untouched. Raw files remain in
+the durable spool; no cross-file summaries or inferred instance/place rebuild run.
+
+ClassicPlus uses `classicplus_v1` and keeps its exact packed provenance in the
+external source tables. Nameless realm aliases require one same-id/same-region
+named realm; overlapping copies choose the later day, sightings, then level.
+Shared identities are resolved before writes, with source rows remaining isolated
+from canonical /who/census observations. Reconciliation is worker-owned.
+
+Auctionator daily prices use `auctionator_prices_v1`, with `account_id`, `region`
+and the manifest's `uploaded_at` on the submission. Unknown-region sources stay
+staged; the parser never guesses an economy's region. Install ids match Python's
+hash, day offsets start at 2020-01-01, and older uploads cannot overwrite newer
+days. These are install/economy observations, not verified auction-house scans;
+the feed house component is `auctionator:<region>:<economy>-<faction>`.
+
+Forever Pulse verified JSONL uses `foreverpulse_verified_v1`; the reviewed manual
+/who export uses `foreverpulse_who_v1` (`raw` base64, `summary`, `csv`). The raw
+SHA, reviewed scope, counts, batch metadata and observation conflicts are checked.
+Channel rosters are never imported as /who. Verified name reuse requires explicit
+`replace_reused_names`, matching Python's opt-in. Newer source evidence stays in
+external provenance tables and emits shared character ids; no census merge runs.
+The staging payload budget is 64 MiB; larger offline exports need source batches.
+
+Dungeon character run logs use `dungeon_runs_v1` with the original manifest's
+`account_id`. Run and kill keys match Python without storing player names. Source
+summaries, kills and most-complete loot observations emit `dungeon_run` after
+change guards. The legacy required `group_key` initially equals the run key;
+cross-uploader grouping belongs to serving. No bestiary place inference runs.
+
+## Live Armory storage contract
+
+`live-columns-2026-12-10.csv` is the captured pg_catalog column contract.
+Migration 2019 copies the live write-time source typing functions and triggers,
+without backfills, inventory scans or role changes. It types gear/variants,
+profession tiers, titles, details, slim builds and Forever talent tooltips and
+clears/trims raw columns exactly as those definitions do. In particular the
+Forever definition retains its small other endpoints; it is not a blanket column
+drop. Migration 2006's checksum stays unchanged.
+
+Full response bodies live once per hash in `ingest_armory_documents`; the scoped
+`ingest_armory_document_refs` points to them and carries checked_at. Missing
+standard endpoint responses are preserved from these indexed refs rather than
+reading cleared snapshot JSON. Direct profile batches retain the full document
+here too. The forward deduplication migration is capped at 5,000 native docs;
+larger existing inventories require a separately budgeted migration.
+
+## Ingest scheduler
+
+`wcingest run` uses `internal/worker/sched` for the `ingest` area as `wc_ingest`,
+with the same pool of at most four connections. Migration 2021 registers
+`ingest_submissions`, `hourly_armory`, `daily_auctions`, `daily_professions`,
+`blizzard_discovery` and `raiderio_discovery`, all disabled. Deployment owns
+activation. Disabled jobs never construct API clients or make requests.
+
+The shared scheduler renews the area lease and writes `wc.job_run` duration,
+rows_in, WAL and temp deltas. API jobs keep rate limits and disk/feed waits, with
+a 45-minute run budget; the source-file pass has a 45-second budget and bounded
+attempt count, rotating past retained failures. Manual local replay commands
+share an additional process lock with scheduled work. `WC_DATA_PATH` selects the
+PostgreSQL data volume for the scheduler's 12 GiB disk floor (otherwise spool
+volume). Existing job-specific guards remain enabled.
+
+`wcingest stage-file -file <save> -edition <client> -spool <path>` classifies and
+durably queues supported offline files without a database. Use `-input-region`,
+`-account-id` and `-uploaded-at` for original provenance where required, or an
+explicit versioned `-kind`. Inspect client saves retain beta/live/Hardcore source
+routing. Unknown formats remain unimported; HTTP reception still only stores.
+
+### Taiwan character CSV
+
+`stage-file -edition forever -input-region tw -kind tw_characters_csv_v1`
+accepts the legacy Taiwan export. Imports preserve Python's per-slug maxima,
+first/last sightings, nullable attributes and first name. Shared identities resolve
+before source writes; source rows emit changed `character` ids and incrementally
+seed the hourly Armory queue instead of scanning the candidate inventory.
+Batches contain at most 100 rows. The receipt records completed chunks atomically.
+No census reconciliation is performed. The retained 395 KB export matches Python
+on all 3,558 rows; repeat imports emit nothing.

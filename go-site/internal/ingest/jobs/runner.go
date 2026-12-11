@@ -23,6 +23,7 @@ type API interface {
 	Get(context.Context, string) (blizzard.Response, error)
 }
 type Runner struct {
+	Rows        int64
 	Worker      *ingest.Worker
 	API         API
 	StoragePath string
@@ -92,7 +93,10 @@ func (r *Runner) store(ctx context.Context, result armory.Result) error {
 	if err != nil {
 		return err
 	}
-	return r.Worker.Process(ctx, key)
+	if err := r.Worker.Process(ctx, key); err != nil {
+		return err
+	}
+	return r.countReceipt(ctx, key)
 }
 
 type Candidate struct {

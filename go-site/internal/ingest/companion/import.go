@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"wowcensus.io/go-site/internal/ingest"
+	"wowcensus.io/go-site/internal/ingest/ledger"
 	"wowcensus.io/go-site/internal/ingest/staging"
 	"wowcensus.io/go-site/internal/worker/feed"
 	"wowcensus.io/go-site/internal/worker/identity"
@@ -45,7 +46,7 @@ func dayValues(v any) (int64, int64, int64) {
 }
 func iso(at int64) string { return time.Unix(at, 0).UTC().Format("2006-01-02T15:04:05Z") }
 
-func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
+func Prepare(prepareCtx context.Context, in staging.Submission) ([]ingest.Apply, error) {
 	if in.Receipt != nil && (in.Receipt.ID != in.ID || in.Receipt.Edition != in.Edition || in.Receipt.SHA256 != staging.Hash(in.Payload)) {
 		return nil, fmt.Errorf("source receipt does not match save")
 	}
@@ -196,6 +197,16 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 		batch := ops[start:end]
 		plan = append(plan, func(ctx context.Context, tx pgx.Tx) (int64, error) { return apply(ctx, tx, batch) })
 	}
+	ledgerPlans, err := ledger.Prepare(prepareCtx, in)
+	if err != nil {
+		return nil, err
+	}
+	plan = append(plan, ledgerPlans...)
+	market, err := prepareMarket(in, buckets)
+	if err != nil {
+		return nil, err
+	}
+	plan = append(plan, market...)
 	plan = append(plan, func(ctx context.Context, tx pgx.Tx) (int64, error) {
 		_, err := tx.Exec(ctx, `INSERT INTO marketlens_import.local_source_files(sha256,relative_path,source_modified_utc,bytes) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, staging.Hash(in.Payload), "companion/"+in.ID+"/WoWCensus.lua", iso(time.Now().Unix()), len(in.Payload))
 		if err != nil {

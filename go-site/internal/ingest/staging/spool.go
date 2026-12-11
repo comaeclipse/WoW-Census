@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 	"wowcensus.io/go-site/internal/ingest/bundle"
 )
 
@@ -23,14 +24,18 @@ var ErrConflict = errors.New("submission id already has different contents")
 // Submission retains source identity independently of the transport filename.
 // Kind names a versioned import adapter, not a new change-feed kind.
 type Submission struct {
-	Source   string          `json:"source"`
-	ID       string          `json:"id"`
-	Edition  string          `json:"edition"`
-	Kind     string          `json:"kind"`
-	Payload  []byte          `json:"payload"`
-	Filename string          `json:"filename,omitempty"`
-	Author   string          `json:"author,omitempty"`
-	Receipt  *bundle.Receipt `json:"receipt,omitempty"`
+	Source             string          `json:"source"`
+	ID                 string          `json:"id"`
+	Edition            string          `json:"edition"`
+	Kind               string          `json:"kind"`
+	Payload            []byte          `json:"payload"`
+	Filename           string          `json:"filename,omitempty"`
+	Author             string          `json:"author,omitempty"`
+	Region             string          `json:"region,omitempty"`
+	AccountID          string          `json:"account_id,omitempty"`
+	UploadedAt         time.Time       `json:"uploaded_at,omitempty"`
+	ReplaceReusedNames bool            `json:"replace_reused_names,omitempty"`
+	Receipt            *bundle.Receipt `json:"receipt,omitempty"`
 }
 
 func (s Submission) Validate() error {
@@ -41,6 +46,9 @@ func (s Submission) Validate() error {
 	}
 	if len(s.Payload) == 0 || len(s.Payload) > MaxPayload {
 		return fmt.Errorf("payload size outside limits")
+	}
+	if len(s.Region) > 5 || len(s.AccountID) > 256 {
+		return fmt.Errorf("oversized source provenance")
 	}
 	if len(s.Filename) > 256 || len(s.Author) > 256 {
 		return fmt.Errorf("oversized source metadata")
