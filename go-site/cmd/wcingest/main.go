@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -65,6 +66,11 @@ func run(ctx context.Context, args []string) error {
 	sources := flags.String("source", "retail,mop-classic,forever", "comma-separated auction editions")
 	pages := flags.Int("pages", 4, "Raider.IO pages per region (1..10)")
 	expansion := flags.Int("expansion-id", 11, "Raider.IO expansion id")
+	inputEdition := flags.String("edition", "", "source client/edition for stage-file")
+	inputKind := flags.String("kind", "auto", "versioned adapter for stage-file, or auto")
+	inputRegion := flags.String("input-region", "", "explicit region provenance for offline source files")
+	accountID := flags.String("account-id", "", "original source account id for offline addon files")
+	uploadTime := flags.String("uploaded-at", "", "original manifest upload timestamp")
 	regions := flags.String("region", "us,eu,kr,tw", "comma-separated API regions")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
@@ -86,6 +92,44 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	switch args[0] {
+	case "stage-file":
+		if *file == "" || *inputEdition == "" {
+			return fmt.Errorf("stage-file requires -file and -edition")
+		}
+		if err := ingest.CheckDisk(s.Root); err != nil {
+			return err
+		}
+		f, err := os.Open(*file)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		raw, err := io.ReadAll(io.LimitReader(f, staging.MaxPayload+1))
+		if err != nil {
+			return err
+		}
+		kind := *inputKind
+		if kind == "auto" {
+			kind, err = classify(raw, filepath.Base(*file))
+			if err != nil {
+				return err
+			}
+		}
+		in := staging.Submission{Source: "offline", ID: staging.Hash(raw) + ":" + *inputEdition + ":" + kind, Edition: *inputEdition, Kind: kind, Filename: filepath.Base(*file), Payload: raw, Region: *inputRegion, AccountID: *accountID}
+		if *uploadTime != "" {
+			in.UploadedAt, err = time.Parse(time.RFC3339Nano, *uploadTime)
+			if err != nil {
+				return err
+			}
+		}
+		contextKey, _ := json.Marshal([]string{staging.Hash(raw), in.Edition, in.Kind, in.Region, in.AccountID, in.UploadedAt.Format(time.RFC3339Nano)})
+		in.ID = staging.Hash(contextKey)
+		key, err := s.Put(in)
+		if err != nil {
+			return err
+		}
+		fmt.Println(key)
+		return nil
 	case "validate":
 		if *file == "" {
 			return fmt.Errorf("-file is required")
@@ -266,7 +310,7 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		w := &ingest.Worker{Pool: pool, Spool: s, Adapters: map[string]ingest.Prepare{armory.Kind: armory.Prepare, armory.ResponseKind: armory.PrepareResult}, Plans: map[string]ingest.PreparePlan{companion.Kind: companion.Prepare, inspects.Kind: inspects.Prepare, ledger.Kind: ledger.Prepare, combatlog.Kind: combatlog.Prepare, classicplus.Kind: classicplus.Prepare, auctionator.Kind: auctionator.Prepare, foreverpulse.VerifiedKind: foreverpulse.PrepareVerified, foreverpulse.WhoKind: foreverpulse.PrepareWho, dungeons.Kind: dungeons.Prepare, discovery.Kind: discovery.Prepare, auctions.Kind: auctions.WithArchive(archive)}, Logf: log.Printf}
+		w := &ingest.Worker{Pool: pool, Spool: s, Adapters: map[string]ingest.Prepare{armory.Kind: armory.Prepare, armory.ResponseKind: armory.PrepareResult}, Plans: map[string]ingest.PreparePlan{companion.Kind: companion.Prepare, inspects.Kind: inspects.PrepareClient, ledger.Kind: ledger.Prepare, combatlog.Kind: combatlog.Prepare, classicplus.Kind: classicplus.Prepare, auctionator.Kind: auctionator.Prepare, foreverpulse.VerifiedKind: foreverpulse.PrepareVerified, foreverpulse.WhoKind: foreverpulse.PrepareWho, dungeons.Kind: dungeons.Prepare, discovery.Kind: discovery.Prepare, auctions.Kind: auctions.WithArchive(archive)}, Logf: log.Printf}
 		w.Guard = func(ctx context.Context) error {
 			if err := ingest.CheckDisk(s.Root); err != nil {
 				return err
@@ -385,4 +429,26 @@ func localDSN() (string, error) {
 		}
 	}
 	return dsn, nil
+}
+
+func classify(raw []byte, filename string) (string, error) {
+	text := string(raw)
+	if strings.HasPrefix(filename, "WoWCombatLog") && strings.HasSuffix(filename, ".txt") {
+		return combatlog.Kind, nil
+	}
+	for _, known := range []struct{ marker, kind string }{{"NameplateInspectDB", inspects.Kind}, {"ClassicPlus_Database", classicplus.Kind}, {"AuctionatorPrices", auctionator.Kind}, {"DungeonJournal", dungeons.Kind}, {"WoWCensusDB", companion.Kind}, {"JournalatorEntries", ledger.Kind}, {"JOURNALATOR_ARCHIVE", ledger.Kind}, {"TSMAccounting", ledger.Kind}, {"TradeSkillMasterDB", ledger.Kind}} {
+		if strings.Contains(text, known.marker+" =") || strings.Contains(text, known.marker+"=") {
+			return known.kind, nil
+		}
+	}
+	if strings.Contains(text, `"forever_pulse_id"`) && strings.Contains(text, `"verified_at_utc"`) {
+		return foreverpulse.VerifiedKind, nil
+	}
+	if strings.HasPrefix(strings.TrimSpace(text), "{") {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) == nil && fields["raw"] != nil && fields["summary"] != nil && fields["csv"] != nil {
+			return foreverpulse.WhoKind, nil
+		}
+	}
+	return "", fmt.Errorf("unknown offline source format; select a supported -kind explicitly")
 }

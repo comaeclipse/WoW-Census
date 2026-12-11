@@ -329,6 +329,9 @@ func decode(in staging.Submission) (string, string, []event, error) {
 		if region == "" {
 			region = source.Text(body["region"])
 		}
+		if _, ok := body["events"]; !ok {
+			return "", "", nil, fmt.Errorf("decoded ledger events required")
+		}
 		out := []event{}
 		for _, v := range values(body["events"]) {
 			e := obj(v)
