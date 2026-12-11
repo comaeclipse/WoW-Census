@@ -158,3 +158,11 @@ as part of a code deployment.
 - Drop the logical slot `wc_staging` on live once `wc_rollback` is no longer needed. The 4 GB cap applies until then.
 - Live stays stopped but intact, as a backup, until the user approves retiring it (§10 step 5).
 - **Legacy bridge:** the triggers keep emitting for writes to `characters` and observations. Once Codex's ingest emits natively for every writer, drop the legacy triggers (`wc.install_legacy_feed` counterpart) so changes are not emitted twice. `wc.legacy_identity` stays: it maps the existing `characters` rows to identities.
+
+## Cutover log, 2026-12-11
+
+- 21:33 UTC live frozen: 9 writer timers disabled, cron `wowcensus-data` and `wowcensus-census-dirty-compact` renamed `*.cutover-disabled`; PC companion pull task disabled.
+- Final LSN 1D9/B2B23FF0 reached on the Go server; `validate`: 156 tables, 0 mismatches.
+- 22:04 `sequences` (5 advanced), `single-writer` (subscription `wc_staging` dropped), 13 writer jobs enabled, `wcingest` enabled and started.
+- 22:06 Cloudflare: `wowcensus.io` and `www` A records -> 107.170.47.7 (proxied), cache purged. `d.wowcensus.io` still points at live.
+- Not yet done: `wc_rollback` publication/subscription (§7); live's `wc_staging` slot still exists (drop after rollback is settled, §9).
