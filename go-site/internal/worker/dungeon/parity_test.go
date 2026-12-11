@@ -15,7 +15,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	ingestcl "wowcensus.io/go-site/internal/ingest/combatlog"
 	ingestcat "wowcensus.io/go-site/internal/ingest/dungeoncatalog"
+	ingestdg "wowcensus.io/go-site/internal/ingest/dungeons"
 	"wowcensus.io/go-site/internal/ingest/staging"
 	"wowcensus.io/go-site/internal/testkit"
 	"wowcensus.io/go-site/internal/worker/dungeon"
@@ -494,6 +496,136 @@ print(json.dumps(out))
 		 ORDER BY file_key, class_file, level, mode, spell_id, name, periodic`)
 	sort.Strings(got)
 	compareRowLists(t, "combatlog_class_spells (Python vs Go)", want, got)
+
+	// Full end-to-end pipeline: ingest/combatlog.Prepare -> ingest_combatlog_class_spells
+	// -> feed 'combatlog' -> dungeon.ApplyCombatLogs (as wc_worker) -> combatlog_class_spells.
+	d2 := testkit.New(t)
+	wp2 := workerPool(t, d2)
+	clConsumer := &feed.Consumer{Pool: wp2, Name: dungeon.CombatLogConsumer, Owner: "e2e", Lease: time.Minute}
+	var e2eDurs []time.Duration
+	for idx, p := range logPaths {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plans, err := ingestcl.Prepare(ctx, staging.Submission{
+			Source: "parity", ID: fmt.Sprintf("log-%d", idx), Kind: ingestcl.Kind,
+			Edition: "forever", Filename: filepath.Base(p), Payload: raw,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runPlans(t, d2.Pool, plans)
+		t0 := time.Now()
+		n, err := clConsumer.Process(ctx, 1, dungeon.ApplyCombatLogs)
+		dur := time.Since(t0)
+		if err != nil || n != 1 {
+			t.Fatalf("e2e combatlog %s: n=%d err=%v", p, n, err)
+		}
+		e2eDurs = append(e2eDurs, dur)
+	}
+	logLatencies(t, fmt.Sprintf("e2e ingest->consumer (%d logs)", len(e2eDurs)), e2eDurs)
+	gotE2E := queryRowStrings(t, d2.Pool, `
+		SELECT file_key, class_file, level, mode, spell_id, name, periodic, events, amount, crits, low, high, overheal
+		  FROM marketlens_import.combatlog_class_spells
+		 ORDER BY file_key, class_file, level, mode, spell_id, name, periodic`)
+	sort.Strings(gotE2E)
+	compareRowLists(t, "combatlog_class_spells (Python vs Go ingest+consumer)", want, gotE2E)
+
+	// Re-importing the same combat log must change nothing and emit nothing.
+	_ = drainInvalidations(t, d2.Pool)
+	raw0, err := os.ReadFile(logPaths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	plansRe, err := ingestcl.Prepare(ctx, staging.Submission{
+		Source: "parity", ID: "reimport-0", Kind: ingestcl.Kind,
+		Edition: "forever", Filename: filepath.Base(logPaths[0]), Payload: raw0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runPlans(t, d2.Pool, plansRe)
+	var pending int
+	if err := d2.Pool.QueryRow(ctx, `SELECT count(*) FROM wc.feed_pending WHERE consumer = $1`, dungeon.CombatLogConsumer).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending != 0 {
+		t.Fatalf("re-importing unchanged combat log queued %d feed items, want 0", pending)
+	}
+	gotAfterRe := queryRowStrings(t, d2.Pool, `
+		SELECT file_key, class_file, level, mode, spell_id, name, periodic, events, amount, crits, low, high, overheal
+		  FROM marketlens_import.combatlog_class_spells
+		 ORDER BY file_key, class_file, level, mode, spell_id, name, periodic`)
+	sort.Strings(gotAfterRe)
+	compareRowLists(t, "combatlog_class_spells after re-import", want, gotAfterRe)
+}
+
+func TestReuploadGroupedRunIsNoOp(t *testing.T) {
+	d := testkit.New(t)
+	ctx := context.Background()
+	wp := workerPool(t, d)
+
+	mkSave := func(char string, created, killAt int64) []byte {
+		return []byte(`DungeonJournal={character="` + char + `",realm="Realm",characterData={runLog={runs={{dungeon="The Deadmines",map=36,created=` +
+			jsonInt(created) + `,lastSeen=` + jsonInt(killAt+10) + `,completed=true,deaths=0,kills={{t=` + jsonInt(killAt) +
+			`,b="Edwin VanCleef",m="Edwin VanCleef",loot={{id=5191,count=1,link="|cnIQ3:|Hitem:5191:0|h[Cruel Barb]|h"}}}}}}}}}`)
+	}
+	saveA := mkSave("Alice", 1794000000, 1794000500)
+	saveB := mkSave("Bob", 1794000005, 1794000515)
+	for _, tc := range []struct {
+		acc string
+		raw []byte
+	}{{"acctA", saveA}, {"acctB", saveB}} {
+		plans, err := ingestdg.Prepare(ctx, staging.Submission{
+			Source: "test", ID: tc.acc, Kind: ingestdg.Kind, Edition: "forever",
+			AccountID: tc.acc, Payload: tc.raw,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runPlans(t, d.Pool, plans)
+	}
+	if n := drainConsumer(t, wp, dungeon.RunConsumer, dungeon.ApplyRuns); n != 2 {
+		t.Fatalf("claimed %d runs, want 2", n)
+	}
+	var groupKey string
+	var distinctGroups int
+	if err := d.Pool.QueryRow(ctx, `SELECT min(group_key), count(DISTINCT group_key) FROM marketlens_import.dungeon_runs`).Scan(&groupKey, &distinctGroups); err != nil || distinctGroups != 1 {
+		t.Fatalf("groups=%d (%v), want 1", distinctGroups, err)
+	}
+
+	// Re-upload BOTH runs (including the non-representative member whose run_key != group_key).
+	// Ingest must leave group_key intact and emit 0 feed items.
+	_ = drainInvalidations(t, d.Pool)
+	for _, tc := range []struct {
+		acc string
+		raw []byte
+	}{{"acctA", saveA}, {"acctB", saveB}} {
+		plans, err := ingestdg.Prepare(ctx, staging.Submission{
+			Source: "test", ID: tc.acc + "-dup", Kind: ingestdg.Kind, Edition: "forever",
+			AccountID: tc.acc, Payload: tc.raw,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runPlans(t, d.Pool, plans)
+	}
+	var pending int
+	if err := d.Pool.QueryRow(ctx, `SELECT count(*) FROM wc.feed_pending WHERE consumer = $1`, dungeon.RunConsumer).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending != 0 {
+		t.Fatalf("re-uploading grouped runs queued %d feed items, want 0", pending)
+	}
+	var groupAfter string
+	var distinctAfter int
+	if err := d.Pool.QueryRow(ctx, `SELECT min(group_key), count(DISTINCT group_key) FROM marketlens_import.dungeon_runs`).Scan(&groupAfter, &distinctAfter); err != nil {
+		t.Fatal(err)
+	}
+	if distinctAfter != 1 || groupAfter != groupKey {
+		t.Fatalf("after re-upload: distinct=%d group=%q, want 1 and %q", distinctAfter, groupAfter, groupKey)
+	}
 }
 
 func TestParityPlayerJournalKillsWithPython(t *testing.T) {

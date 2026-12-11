@@ -384,6 +384,12 @@ func applyIngestClassSpells(ctx context.Context, tx pgx.Tx, fileKey, sourceGame,
 		return err
 	}
 
+	// Clear this file's prior known-spell contribution before resolving
+	// unattributed spells so a re-upload never self-bootstraps from its old generation.
+	if err := updateFileSpellClasses(ctx, tx, fileKey, sourceGame, nil); err != nil {
+		return err
+	}
+
 	// Resolve any unattributed spells (class_file == '') via wc.combatlog_known_spell.
 	needLookup := map[int]struct{}{}
 	for _, r := range list {

@@ -36,4 +36,27 @@ func TestRunAndLootDuplicate(t *testing.T) {
 		}
 		version = v
 	}
+
+	// Simulate dungeon_run consumer updating group_key to a canonical group representative;
+	// re-uploading the same save must leave group_key intact and emit nothing.
+	d.Exec(t, `UPDATE marketlens_import.dungeon_runs SET group_key = '0000000000000000000000000000000000000000000000000000000000000001'`)
+	in3 := staging.Submission{Source: "fixture", ID: "after-group", Edition: "forever", AccountID: "install", Kind: Kind, Payload: raw}
+	key3, err := spool.Put(in3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = w.Process(context.Background(), key3); err != nil {
+		t.Fatal(err)
+	}
+	var gk string
+	var vAfter int64
+	if err = d.Pool.QueryRow(context.Background(), `SELECT (SELECT group_key FROM marketlens_import.dungeon_runs), (SELECT sum(version) FROM wc.feed_pending)`).Scan(&gk, &vAfter); err != nil {
+		t.Fatal(err)
+	}
+	if gk != "0000000000000000000000000000000000000000000000000000000000000001" {
+		t.Fatalf("duplicate upload overwrote group_key: got %q", gk)
+	}
+	if vAfter != version {
+		t.Fatalf("duplicate upload of grouped run emitted feed: version %d -> %d", version, vAfter)
+	}
 }
