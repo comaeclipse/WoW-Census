@@ -330,7 +330,22 @@ def dungeons(args):
     (args.inputs/'dungeon-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
     if report['differences']:raise SystemExit(1)
 
+def tw(args):
+    f=Path(r'C:\Users\skarz\Documents\MarketLensData\imports\20261116-tw-names\tw_names.csv')
+    legacy=runpy.run_path(str(REPO/'tools/import-tw-csv-pg.py'))
+    legacy['main'].__globals__['DATA_DIR']=args.inputs/'python-tw-archive'
+    previous=sys.argv;sys.argv=['import-tw',str(f),'--no-candidates','--dsn',f'host=127.0.0.1 port=5433 user=skarz dbname={args.reference}']
+    try:legacy['main']()
+    finally:sys.argv=previous
+    envelope=args.inputs/'tw-submission.json';envelope.write_text(json.dumps({'source':'parity-tw','id':hashlib.sha256(f.read_bytes()).hexdigest(),'edition':'forever','region':'tw','filename':f.name,'kind':'tw_characters_csv_v1','uploaded_at':AT,'payload':base64.b64encode(f.read_bytes()).decode()}),encoding='utf-8')
+    env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
+    run([args.binary,'import','-file',envelope,'-spool',args.inputs/'native-tw-spool'],env)
+    report=compare(args.native,args.reference,['external_tw_characters'],exclude=('imported_at',))
+    (args.inputs/'tw-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
+    if report['differences']:raise SystemExit(1)
+
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions','discovery','market','ledger','combatlog','classicplus','auctionator','foreverpulse','dungeons']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions,'discovery':discovery,'market':market,'ledger':ledger,'combatlog':combatlog,'classicplus':classicplus,'auctionator':auctionator,'foreverpulse':foreverpulse,'dungeons':dungeons}[args.job](args)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions','discovery','market','ledger','combatlog','classicplus','auctionator','foreverpulse','dungeons','tw']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions,'discovery':discovery,'market':market,'ledger':ledger,'combatlog':combatlog,'classicplus':classicplus,'auctionator':auctionator,'foreverpulse':foreverpulse,'dungeons':dungeons,'tw':tw}[args.job](args)
 
 if __name__=='__main__':main()

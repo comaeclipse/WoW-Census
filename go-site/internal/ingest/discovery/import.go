@@ -53,7 +53,7 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 		return nil, fmt.Errorf("invalid discovery capture")
 	}
 	if g := c.Guild; g != nil && g.Status == 200 && c.Source == "forever" && g.Ruleset == "" {
-		return nil, fmt.Errorf("Forever guild ruleset is required")
+		return nil, fmt.Errorf("forever guild ruleset is required")
 	}
 	if c.Provider == "raiderio" && (c.Source != "retail" || c.Season == "") {
 		return nil, fmt.Errorf("invalid Raider.IO scope")

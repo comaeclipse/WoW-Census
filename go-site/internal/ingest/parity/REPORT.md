@@ -137,3 +137,12 @@ gear/variant, profession-tier/title/slim/build and Forever talent columns. A
 nonempty fixture proves two source scopes share equipment/profession bodies in
 the hash store (four blobs, six refs), typed rows are filled, raw standard
 snapshot columns are cleared and full profile bodies are not retained there.
+
+## Taiwan export parity
+
+The retained 395,190-byte `tw_names.csv` (SHA starting `7796e3d8`) matches
+`import-tw-csv-pg.py` on all 3,558 `external_tw_characters` rows. Full source-column
+hashes match, excluding only import timestamps and native identity ids. Python's
+candidate-queue option is disabled for the comparison; native incrementally
+queues the same incoming names in `hourly_armory_queue`. Tests cover merged
+sightings, conflicting name slugs, resolved ids and zero duplicate emissions.

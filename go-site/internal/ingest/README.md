@@ -193,7 +193,7 @@ have daily timers. Use those cadences first, retained source counts second.
 | 9: `build-forever-dungeons.py`, `import-dungeon-guides-pg.py` | Raw journal/guide source documents and provenance | `forever_dungeons`, bosses/loot/quests/rewards, guides/paragraphs/portraits | Pending source document adapter; existing builders mix source and derived work |
 | 10: `import-classic-appearance-pg.py`, `import-appearance-pilots-pg.py` | `character_appearance_observations`, `character_appearance_skin_choices` and capture provenance | Appearance catalog/summary tables | Pending |
 | 11: `import-character-bundle.py`, `import-guild-rosters-bundle.py`, `import-saved-classic-guild.py`, `sync-guild-activity.py`, Armory crawl/mass/batch/workspace/push tools | Profiles, guild roster snapshots, source guild/activity documents, fetch evidence | Armory/census merge, activity/home/rollups and cache builds | Profile adapter ported; bundle/guild source adapters pending |
-| 12: `import-tw-csv-pg.py` | External TW source and character observations | Census reconciliation | Pending manual/offline adapter |
+| 12: `import-tw-csv-pg.py` | External TW source and character observations | Census reconciliation | Ported offline CSV; 3,558 retained source rows match Python |
 
 `import-live.py` is a transport/deployment wrapper rather than a separate data
 format. It must not be invoked by native jobs. `push-armory-pg.py` and repair,
@@ -289,3 +289,14 @@ durably queues supported offline files without a database. Use `-input-region`,
 `-account-id` and `-uploaded-at` for original provenance where required, or an
 explicit versioned `-kind`. Inspect client saves retain beta/live/Hardcore source
 routing. Unknown formats remain unimported; HTTP reception still only stores.
+
+### Taiwan character CSV
+
+`stage-file -edition forever -input-region tw -kind tw_characters_csv_v1`
+accepts the legacy Taiwan export. Imports preserve Python's per-slug maxima,
+first/last sightings, nullable attributes and first name. Shared identities resolve
+before source writes; source rows emit changed `character` ids and incrementally
+seed the hourly Armory queue instead of scanning the candidate inventory.
+Batches contain at most 100 rows. The receipt records completed chunks atomically.
+No census reconciliation is performed. The retained 395 KB export matches Python
+on all 3,558 rows; repeat imports emit nothing.
