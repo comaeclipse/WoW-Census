@@ -32,18 +32,18 @@ def connect(db,readonly=False):
     return psycopg2.connect(host='127.0.0.1',port=5433,user='skarz',dbname=db,
                            options='-cdefault_transaction_read_only=on' if readonly else '')
 
-def rows(db,table,columns):
+def rows(db,table,columns,where=""):
     with connect(db,True) as c,c.cursor() as q:
-        q.execute('SELECT '+','.join(columns)+' FROM marketlens_import.'+table)
+        q.execute('SELECT '+','.join(columns)+' FROM marketlens_import.'+table+(' WHERE '+where if where else ''))
         return sorted(json.dumps(dict(zip(columns,row)),ensure_ascii=False,sort_keys=True,default=str,separators=(',',':')) for row in q)
 
-def compare(native,reference,tables,exclude=()):
+def compare(native,reference,tables,exclude=(),where=None):
     report={};differences={}
     with connect(reference,True) as c,c.cursor() as q:
         for table in tables:
             q.execute('SELECT column_name FROM information_schema.columns WHERE table_schema=%s AND table_name=%s ORDER BY ordinal_position',('marketlens_import',table))
             columns=[r[0] for r in q if r[0] not in ('identity_id','content_sha256','checked_at',*exclude)]
-            a,b=rows(reference,table,columns),rows(native,table,columns)
+            filter=(where or {}).get(table,"");a,b=rows(reference,table,columns,filter),rows(native,table,columns,filter)
             report[table]={'python_rows':len(a),'native_rows':len(b),'python_sha256':hashlib.sha256('\n'.join(a).encode()).hexdigest(),'native_sha256':hashlib.sha256('\n'.join(b).encode()).hexdigest(),'equal':a==b}
             if a!=b:differences[table]={'python_only':sorted(set(a)-set(b))[:2],'native_only':sorted(set(b)-set(a))[:2]}
     return dict(tables=report,differences=differences)
@@ -204,7 +204,51 @@ def discovery(args):
     (args.inputs/'discovery-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
     if report['differences']:raise SystemExit(1)
 
+
+def market(args):
+    lua=b'WoWCensusDB = {realms = {["us:retail:ParityRealm-Alliance"] = {identity={region="us",regionID=1,game="retail",realmName="ParityRealm",faction="Alliance"},items={["900011"]={name="Parity Item",class={market="Test"},snaps={{t=1796932800,q=5,a=2,s=1,l=10,m=20,w=18,tc=100},{t=1797019200,q=6,a=3,s=2,l=12,m=21,w=19,tc=90}}}}}}}'
+    f=args.inputs/'market-parity.lua';f.write_bytes(lua)
+    body=json.loads(run(['node',REPO/'tools/export-realm-from-savedvariables.js',f]))
+    legacy=runpy.run_path(str(REPO/'tools/import-savedvariables-pg.py'))
+    with connect(args.reference) as c:
+        with c.cursor() as q:q.execute('SET search_path TO marketlens_import')
+        legacy['legacy'].import_market(legacy['PgDb'](c),body,hashlib.sha256(lua).hexdigest(),'retail')
+    envelope=args.inputs/'market-submission.json';envelope.write_text(json.dumps({'source':'parity-market','id':'market-v1','edition':'retail','kind':'wowcensus_save_v1','payload':base64.b64encode(lua).decode()}),encoding='utf-8')
+    env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
+    run([args.binary,'import','-file',envelope,'-spool',args.inputs/'native-market-spool'],env)
+    report=compare(args.native,args.reference,['local_auction_snapshots','datasets'],where={'datasets':"game='realm:us:retail:ParityRealm'"})
+    report['note']='Market dataset compared; separate empty raw collection dataset is census source bookkeeping.'
+    (args.inputs/'market-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
+    if report['differences']:raise SystemExit(1)
+
+
+def ledger(args):
+    legacy=runpy.run_path(str(REPO/'tools/import-journalator-pg.py'))
+    f=Path(r'C:\Users\skarz\Documents\MarketLensData\companion-uploads\addons-20261210-125242\forever\journalator\0682f8dc-89a5-42c4-bc72-c5f2f2dd20c1.lua')
+    raw=f.read_bytes();digest=hashlib.sha256(raw).hexdigest()
+    if digest!='445eea9cd9a36fd50d5064856df414a375dd90feac640528b3a9b0c204beb0d5':raise ValueError('retained source changed')
+    kind,edition,_,events=legacy['rows_from_file'](f)
+    # Region verified by read-only source_sha256 lookup in the retained local import.
+    region='us';occ={};new=0
+    with connect(args.reference) as c,c.cursor() as q:
+        legacy['schema'](q)
+        for section,row in events:
+            t=legacy['to_int'](row.get('t'))
+            if t is None:continue
+            row['t']=t;keyed=legacy['key_row'](section,row)
+            base=(edition,region,keyed.get('realm'),row.get('char'),section,t,json.dumps(legacy['identity'](section,keyed),sort_keys=True))
+            occ[base]=occ.get(base,0)+1;key=legacy['event_key'](edition,region,section,keyed,occ[base])
+            item,name,qty,money=legacy['measures'](section,row)
+            q.execute('INSERT INTO marketlens_import.addon_ledger_events(event_key,edition,source_game,region,realm,faction,character,section,t,item_id,item_name,quantity,money,row,source_sha256) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING',(key,edition,legacy['source_game_for'](edition,row.get('realm')),region,row.get('realm'),row.get('faction'),row.get('char'),section,t,item,name,qty,money,Json(row),digest));new+=q.rowcount
+        q.execute('INSERT INTO marketlens_import.addon_ledger_sources(sha256,kind,path,edition,region,rows,new_rows) VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING',(digest,kind,str(f),edition,region,len(events),new))
+    envelope=args.inputs/'ledger-submission.json';envelope.write_text(json.dumps({'source':'parity-ledger','id':'retained-journalator-v1','edition':'forever','region':region,'filename':str(f),'kind':'addon_ledger_v1','payload':base64.b64encode(raw).decode()}),encoding='utf-8')
+    env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
+    run([args.binary,'import','-file',envelope,'-spool',args.inputs/'native-ledger-spool'],env)
+    report=compare(args.native,args.reference,['addon_ledger_events','addon_ledger_sources'],exclude=('imported_at',))
+    (args.inputs/'ledger-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
+    if report['differences']:raise SystemExit(1)
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions','discovery']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions,'discovery':discovery}[args.job](args)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions','discovery','market','ledger']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions,'discovery':discovery,'market':market,'ledger':ledger}[args.job](args)
 
 if __name__=='__main__':main()

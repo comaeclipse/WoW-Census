@@ -58,3 +58,21 @@ actual Python `QUEUE`, `SEED`, `character_row`, `guild_roster_record` and
 Queue/exclusion, duplicate suppression and transactional cursor behavior are
 also covered by PostgreSQL integration tests. The bounded fixture does not prove
 full-inventory exclusion parity before historical identity mappings are backfilled.
+
+## Frequent save paths
+
+- Save-market fixture: two new price observations and one market dataset match
+  the actual Python importer by row hash. The separate empty raw census collection
+  dataset is source bookkeeping and excluded from the market dataset comparison.
+- Retained Journalator upload `445eea9c…`: all 179 ledger events and its one source
+  ledger row match the Python parsing, keys, measures and writer statements. Region
+  `us` was verified from the source SHA's imported local facts, not inferred from
+  the filename. Import timestamps are excluded. The raw source is retained at its
+  original companion-upload path; no live service was used.
+- TSM/native fixtures verify duplicate source events, TSM realm/faction splitting
+  and the Python event-key hash. Compressed Journalator decoding tests print
+  encoding/raw DEFLATE/LibSerialize and reject cyclic references.
+
+Source-only parity disables aggregate consumers in the isolated native fixture;
+production resource guards remain enabled. Integration tests register their own
+consumers and verify unchanged imports do not bump feed versions.

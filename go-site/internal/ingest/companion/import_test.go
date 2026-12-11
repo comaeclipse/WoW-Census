@@ -171,7 +171,7 @@ func TestForeverBetaRoutingMatchesLegacySessionTimes(t *testing.T) {
 func TestRejectsUnknownIdentityAndUnimplementedFacts(t *testing.T) {
 	for _, body := range []string{
 		`WoWCensusDB={realms={["eu:retail:Other-Alliance"]={identity={region="eu",game="retail",realmName="Test Realm",faction="Alliance"}}}}`,
-		`WoWCensusDB={realms={},auctionLog={unhandled={}}}`,
+		`WoWCensusDB={realms={},professions={unhandled={}}}`,
 		`WoWCensusDB=(function() return {} end)()`,
 	} {
 		if _, err := Decode([]byte(body), "retail"); err == nil {

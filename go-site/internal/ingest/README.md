@@ -182,8 +182,8 @@ have daily timers. Use those cadences first, retained source counts second.
 | --- | --- | --- | --- |
 | Existing: `pull-companion-uploads.py`, `ingest-saves.py`, `import-savedvariables-pg.py`, `import-functions.py`; desktop `write-session-save.js` and addon/session saves | `characters`, daily/location observations, `pop_samples`, sweeps/queries, collection realms, datasets, source/receipt ledgers | All census counts, aliases and membership | Census ported; ancillary save sections below pending |
 | Existing: NameplateInspect Lua / `export-local-inspects.mjs`, `site/src/inspects.mjs` import route | `character_inspects`, `inspect_talents` | Catalog enrichment/build classification | Ported, stable identity reads in 2009 |
-| 1: market snapshots from saves, `import-forever-ah-csv-pg.py`, `import-retail-ah-api-pg.py`, `import-scan-rows-pg.py` | `local_auction_snapshots`, datasets, provenance | `items`, `history`, current market summaries | API jobs ported; save/CSV adapters pending |
-| 2: `import-journalator-pg.py`: Journalator archives/decoded uploads, TSM CSV/decoded accounting, Auctionator posting rows, WoWCensus native auctionLog and copied `market` ledgers | `addon_ledger_events`, `addon_ledger_sources` | `addon_auction_sales`, `addon_loot_sources`, `addon_loot_items`, sale-time matching | Pending; one shared event/key pipeline |
+| 1: market snapshots from saves, `import-forever-ah-csv-pg.py`, `import-retail-ah-api-pg.py`, `import-scan-rows-pg.py` | `local_auction_snapshots`, datasets, provenance | `items`, `history`, current market summaries | API jobs and save snapshots/row scans ported; standalone CSV adapter pending |
+| 2: `import-journalator-pg.py`: Journalator archives/decoded uploads, TSM CSV/decoded accounting, Auctionator posting rows, WoWCensus native auctionLog and copied `market` ledgers | `addon_ledger_events`, `addon_ledger_sources` | `addon_auction_sales`, `addon_loot_sources`, `addon_loot_items`, sale-time matching | Ported source events: copied/native logs, decoded Journalator, compressed archives and TSM CSV; one event/key pipeline |
 | 3: `import-combatlog-pg.py`, companion anonymized WoWCombatLog text | `combatlog_files` and per-file `combatlog_npc_names`, `_levels`, `_abilities`, `_places`, `_instances`, `_mechanics`; retained raw file | Cross-file bestiary, class spell summaries (`combatlog-player-stats.py`), place inference | Pending |
 | 4: `import-classicplus-pg.py` / `export-classicplus-savedvariables.js` | `external_classicplus_sources`, `external_classicplus_characters`, source ledger | `merge-classicplus-pg.py` census reconciliation | Pending; day-precision source facts remain distinct |
 | 5: `import-auctionator-prices-pg.py` | `auctionator_price_sources`, `auctionator_price_days` | Auction-house matching and price summaries | Pending; requires account/region provenance |
@@ -203,3 +203,17 @@ sellers and inspects share the same source families above. `/upload` and Discord
 already store/ack only; downstream classification must finish every nonempty
 source section before acknowledging a combined receipt. Unsupported sections stay
 staged and unacknowledged; silently ignoring them is prohibited.
+
+Market save observations use the original eight-value price points; packed ML1
+and MLR1 row scans are decoded without add-on execution. Row-scan consumers must
+join `ingest_row_scan_state.completed`; a declared scan can precede its chunked
+rows for compatibility with the legacy parent FK. Seller source documents are
+retained in `ingest_seller_observations`, without writing seller summaries.
+
+Ledger submissions use `addon_ledger_v1`, with explicit `region` provenance on the
+submission or the save's own market/auction identity context. Source events retain
+the Python event keys and occurrence accounting. Region-unknown files remain
+staged. Combined WoWCensus files run their census, market and ledger plans before
+the final shared receipt/outbox transaction. No `addon_auction_sales`, loot rollup,
+`items` or `history` rows are written. Initial source-only parity databases have
+no running aggregate consumer; feed behavior is verified by isolated tests.
