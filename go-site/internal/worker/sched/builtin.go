@@ -18,9 +18,10 @@ func HealthSample(diskPath string, free func(string) (uint64, error)) Job {
 		if err != nil {
 			return 0, err
 		}
-		// pg_stat_statements is optional; the name must exist when the statement is planned.
+		// pg_stat_statements is optional: the extension must exist and its library be loaded.
 		var pss bool
-		if err := pool.QueryRow(ctx, `SELECT to_regclass('pg_stat_statements') IS NOT NULL`).Scan(&pss); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT to_regclass('pg_stat_statements') IS NOT NULL
+			AND current_setting('shared_preload_libraries') ~ 'pg_stat_statements'`).Scan(&pss); err != nil {
 			return 0, err
 		}
 		execMS := "NULL::double precision"
