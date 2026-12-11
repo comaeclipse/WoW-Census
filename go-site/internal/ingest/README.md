@@ -185,7 +185,7 @@ have daily timers. Use those cadences first, retained source counts second.
 | 1: market snapshots from saves, `import-forever-ah-csv-pg.py`, `import-retail-ah-api-pg.py`, `import-scan-rows-pg.py` | `local_auction_snapshots`, datasets, provenance | `items`, `history`, current market summaries | API jobs and save snapshots/row scans ported; standalone CSV adapter pending |
 | 2: `import-journalator-pg.py`: Journalator archives/decoded uploads, TSM CSV/decoded accounting, Auctionator posting rows, WoWCensus native auctionLog and copied `market` ledgers | `addon_ledger_events`, `addon_ledger_sources` | `addon_auction_sales`, `addon_loot_sources`, `addon_loot_items`, sale-time matching | Ported source events: copied/native logs, decoded Journalator, compressed archives and TSM CSV; one event/key pipeline |
 | 3: `import-combatlog-pg.py`, companion anonymized WoWCombatLog text | `combatlog_files` and per-file `combatlog_npc_names`, `_levels`, `_abilities`, `_places`, `_instances`, `_mechanics`; retained raw file | Cross-file bestiary, class spell summaries (`combatlog-player-stats.py`), place inference | Ported with typed content generations |
-| 4: `import-classicplus-pg.py` / `export-classicplus-savedvariables.js` | `external_classicplus_sources`, `external_classicplus_characters`, source ledger | `merge-classicplus-pg.py` census reconciliation | Pending; day-precision source facts remain distinct |
+| 4: `import-classicplus-pg.py` / `export-classicplus-savedvariables.js` | `external_classicplus_sources`, `external_classicplus_characters`, source ledger | `merge-classicplus-pg.py` census reconciliation | Ported with alias folding; day-precision source facts remain distinct |
 | 5: `import-auctionator-prices-pg.py` | `auctionator_price_sources`, `auctionator_price_days` | Auction-house matching and price summaries | Pending; requires account/region provenance |
 | 6: `import-foreverpulse-verified-pg.py` | `external_verified_sources`, `external_verified_characters`, source ledger | External-to-census reconciliation | Pending; verified API evidence, not /who |
 | 7: `import-foreverpulse-who-pg.py` | `external_who_sources`, `external_who_batches`, `external_who_sightings`, source ledger | External-to-census reconciliation | Pending; preserve scope and batch conflict checks |
@@ -223,3 +223,9 @@ Typed children are `ingest_combatlog_npc_*`; consumers join their content hash t
 `combatlog_files.content_sha256`. A final hash switch publishes a complete staged
 generation. Existing legacy child tables remain untouched. Raw files remain in
 the durable spool; no cross-file summaries or inferred instance/place rebuild run.
+
+ClassicPlus uses `classicplus_v1` and keeps its exact packed provenance in the
+external source tables. Nameless realm aliases require one same-id/same-region
+named realm; overlapping copies choose the later day, sightings, then level.
+Shared identities are resolved before writes, with source rows remaining isolated
+from canonical /who/census observations. Reconciliation is worker-owned.

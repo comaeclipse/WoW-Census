@@ -266,7 +266,19 @@ def combatlog(args):
     (args.inputs/'combatlog-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
     if report['differences']:raise SystemExit(1)
 
+
+def classicplus(args):
+    f=Path(r'C:\Users\skarz\Documents\MarketLensData\imports-classicplus\20261111-122826\ClassicPlus-1569959782176268360.lua')
+    raw=f.read_bytes()
+    run([sys.executable,REPO/'tools/import-classicplus-pg.py',f,'--dsn',f'host=127.0.0.1 port=5433 user=skarz dbname={args.reference}','--archive',args.inputs/'python-classicplus-archive'])
+    envelope=args.inputs/'classicplus-submission.json';envelope.write_text(json.dumps({'source':'parity-classicplus','id':'retained-classicplus-v1','edition':'forever','filename':f.name,'kind':'classicplus_v1','payload':base64.b64encode(raw).decode()}),encoding='utf-8')
+    env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
+    run([args.binary,'import','-file',envelope,'-spool',args.inputs/'native-classicplus-spool'],env)
+    report=compare(args.native,args.reference,['external_classicplus_sources','external_classicplus_characters'],exclude=('archive_path','imported_at'))
+    (args.inputs/'classicplus-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
+    if report['differences']:raise SystemExit(1)
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions','discovery','market','ledger','combatlog']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions,'discovery':discovery,'market':market,'ledger':ledger,'combatlog':combatlog}[args.job](args)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions','discovery','market','ledger','combatlog','classicplus']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions,'discovery':discovery,'market':market,'ledger':ledger,'combatlog':combatlog,'classicplus':classicplus}[args.job](args)
 
 if __name__=='__main__':main()

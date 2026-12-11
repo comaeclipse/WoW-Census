@@ -86,3 +86,11 @@ on all 153 rows: one file header, 53 NPC names, 12 levels, 12 abilities, 11 plac
 Import timestamps and generation hashes are excluded. The fixture covers
 single-digit dates and backslash-quoted names. Integration tests verify partial
 chunks stay unpublished and duplicates do not emit again.
+
+## ClassicPlus parity
+
+A retained 2.66 MB ClassicPlus save matches the complete Python/Node import on
+one source row and all 7,165 character rows. Archive paths/import timestamps and
+native identity ids are excluded; all source identity, day, level, guild, count
+and version fields match. Integration tests cover alias folding, region conflicts,
+duplicates and stable-id emissions.
