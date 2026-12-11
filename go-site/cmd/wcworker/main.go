@@ -30,6 +30,7 @@ import (
 	"wowcensus.io/go-site/db"
 	"wowcensus.io/go-site/internal/ingest/disk"
 	"wowcensus.io/go-site/internal/worker/census"
+	"wowcensus.io/go-site/internal/worker/dungeon"
 	"wowcensus.io/go-site/internal/worker/legacy"
 	"wowcensus.io/go-site/internal/worker/maint"
 	"wowcensus.io/go-site/internal/worker/sched"
@@ -57,6 +58,7 @@ func run(ctx context.Context) error {
 	consumers := []sched.Consumer{{Name: census.Consumer, Batch: 500, Apply: census.Apply},
 		{Name: census.ArmoryConsumer, Batch: 1000, Apply: census.ApplyArmory}}
 	consumers = append(consumers, serve.Consumers(pool)...)
+	consumers = append(consumers, dungeon.Consumers()...)
 	// The legacy bridge only has work where the legacy feed triggers are installed (staging).
 	var bridged bool
 	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'wc_feed_ins'

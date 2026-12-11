@@ -18,8 +18,8 @@ func TestMigrationsAreNumberedAndOwned(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, m := range all {
-		if m.Version < 1000 || m.Version > 3999 {
-			t.Errorf("%04d_%s: outside the owned ranges 1000-3999", m.Version, m.Name)
+		if m.Version < 1000 || m.Version > 4999 {
+			t.Errorf("%04d_%s: outside the owned ranges 1000-4999", m.Version, m.Name)
 		}
 	}
 }
