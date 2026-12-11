@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"wowcensus.io/go-site/internal/ingest"
+	"wowcensus.io/go-site/internal/ingest/source"
 	"wowcensus.io/go-site/internal/ingest/staging"
 	"wowcensus.io/go-site/internal/worker/feed"
 	"wowcensus.io/go-site/internal/worker/identity"
@@ -261,6 +262,7 @@ func prepareProfiles(_ context.Context, in staging.Submission, resolve Resolve, 
 			ids[i] = allIDs[len(collisions)+j]
 		}
 		var keys []string
+		var activity source.Activity
 		for j, c := range collisions {
 			v := batch[c.index]
 			if !v.record.FetchedAt.After(c.fetched) {
@@ -330,11 +332,15 @@ func prepareProfiles(_ context.Context, in staging.Submission, resolve Resolve, 
 					return 0, err
 				}
 			}
+			activity.Time(ids[i], login)
 			if keepDocuments {
 				if _, err := retainDocument(ctx, tx, r.Source, r.Region, p.ID, "profile", v.hash, r.FetchedAt, r.Profile); err != nil {
 					return 0, err
 				}
 			}
+		}
+		if err := activity.Record(ctx, tx, in.Edition, true); err != nil {
+			return 0, err
 		}
 		if err := feed.Emit(ctx, tx, "armory_profile", in.Edition, keys); err != nil {
 			return 0, err

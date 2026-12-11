@@ -300,3 +300,46 @@ seed the hourly Armory queue instead of scanning the candidate inventory.
 Batches contain at most 100 rows. The receipt records completed chunks atomically.
 No census reconciliation is performed. The retained 395 KB export matches Python
 on all 3,558 rows; repeat imports emit nothing.
+
+## Homepage activity coverage (round 2)
+
+Each adapter calls `wc.record_activity` through `source.Activity` in its source
+write transaction. The database owns the future and 16-day filters. Integration
+fixtures run writes as `wc_ingest`, inspect evidence inside the transaction,
+verify it is invisible outside it, and roll back both source and activity.
+
+| Importer | Activity evidence | Listed-only evidence |
+| --- | --- | --- |
+| Standard Armory profiles and responses (hourly, profession/other endpoint captures) | Profile/snapshot last login | None; fetch time is not play |
+| Forever Armory responses/profiles/snapshots | Last login | None |
+| Inspects, including complete client saves | Captured epoch seconds | None |
+| ClassicPlus | Last seen UTC day; surname joined exactly as the reference does | None |
+| Taiwan export | First and last seen | None |
+| Forever Pulse verified | Last login | Verified timestamp |
+| Forever Pulse reviewed /who | Batch last observed timestamp | None |
+| Blizzard PvP/discovery and Raider.IO | None | Every incoming listing, including previously queued/known identities |
+| Blizzard guild rosters, including Forever | Member login when supplied | Store time for each member |
+| Companion seller observations | First/last seen plus each history stamp | None |
+| Companion census population and desktop/session census saves | Consumer-owned; deliberately no importer call | Consumer-owned |
+| Companion item/row scans, daily auctions, Auctionator prices, Journalator/TSM/native ledgers | None: these price/event formats do not provide a verified player identity plus play timestamp in the reference activity function | None |
+| NPC-only combat logs and dungeon runs | None: no reference activity source; private uploader/group hashes are not shared character identities | None |
+
+Legacy reference source handling: `homepage_guild_observations` and
+`homepage_leaderboard_observations` are derived materializations; their incoming
+roster/listing facts now record directly, without copying legacy UUIDs or scanning
+those tables. Standalone `guild_roster_snapshots` / `guild_roster_activity` and
+`forever_armory_guild_rosters` bundle transports are not yet adapters; the native
+discovery roster path stores the corresponding typed member evidence when
+provided. No login is fabricated from a roster listing. Census character,
+location/daily observation, and sweep sources remain owned by the census consumer.
+
+Migration 2024 invalidates both owners for identity changes, and the current owner
+on deletion, across every identity-keyed ingest source. Profiles invalidate all
+four character/profile/inspect/profession kinds. House/run/file keys retain their
+own key domain. The move-A-to-B-then-delete test covers both owners. Native spec
+captures fill typed `active_spec_id`; a missing specialization field preserves
+it. Existing live typing triggers populate selected class talents and typed builds
+(tree 0), and an end-to-end native fetch/consumer test verifies spec/talent totals.
+
+`dungeon_catalog` is registered in 2024: edition `forever`, key the catalog or guide
+scope, never a content hash. Registration does not enable a serving consumer.

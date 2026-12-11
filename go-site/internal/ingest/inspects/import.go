@@ -347,6 +347,7 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 				return 0, err
 			}
 			var changed int64
+			var activity source.Activity
 			for i, row := range rows {
 				row["identity_id"] = ids[i]
 				var schema int64
@@ -369,6 +370,7 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 				}
 				changed += n
 				if n > 0 {
+					activity.Add(ids[i], source.Int(row["captured_at"]))
 					for _, v := range batch[i].nodes {
 						t := object(v)
 						node := map[string]any{"source_game": in.Edition, "guid": row["guid"], "captured_at": row["captured_at"], "node_id": t["node"], "tree_id": t["tree"], "spell_id": t["spell"], "name": t["name"], "rank": t["rank"], "max_rank": t["max"], "x": t["x"], "y": t["y"], "entry_id": t["entry"], "definition_id": t["definition"], "groups_json": source.JSON(t["groups"])}
@@ -381,7 +383,7 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 					}
 				}
 			}
-			return changed, nil
+			return changed, activity.Record(ctx, tx, in.Edition, true)
 		})
 	}
 	return plans, nil

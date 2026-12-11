@@ -122,6 +122,13 @@ func PrepareResult(ctx context.Context, in staging.Submission) (ingest.Apply, er
 				return 0, finishAttempt(ctx, tx, r)
 			}
 		}
+		var activity source.Activity
+		if login, ok := source.Login(p["last_login_timestamp"]).(time.Time); ok {
+			activity.Add(id, login.Unix())
+		}
+		if err := activity.Record(ctx, tx, r.Source, true); err != nil {
+			return 0, err
+		}
 		// Preserve missing standard endpoint bodies from the most recent source
 		// snapshot, as Python's preserve_missing=True does; do not rewrite them.
 		bodies := map[string]any{}
@@ -181,6 +188,24 @@ func PrepareResult(ctx context.Context, in staging.Submission) (ingest.Apply, er
 			}
 			if endpoint != "profile" {
 				bodies[endpointColumns[endpoint]] = string(raw)
+			}
+		}
+		if raw, ok := r.Endpoints["specializations"]; ok && r.Source != "forever" {
+			spec, _ := source.Object(raw)
+			active := source.Int(source.Map(spec["active_specialization"])["id"])
+			var value any
+			if active > 0 && active <= 2147483647 {
+				value = active
+			}
+			tag, err := tx.Exec(ctx, `UPDATE marketlens_import.character_armory_profiles SET active_spec_id=$4 WHERE source_game=$1 AND region=$2 AND character_id=$3 AND checked_at=$5 AND active_spec_id IS DISTINCT FROM $4::integer`, r.Source, r.Region, characterID, value, r.FetchedAt)
+			if err != nil {
+				return 0, err
+			}
+			if tag.RowsAffected() > 0 {
+				changed += tag.RowsAffected()
+				if err = feed.Emit(ctx, tx, "armory_profile", r.Source, []string{strconv.FormatInt(id, 10)}); err != nil {
+					return 0, err
+				}
 			}
 		}
 		if r.Source == "forever" {

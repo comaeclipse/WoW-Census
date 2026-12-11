@@ -285,3 +285,15 @@ file SHA if preferred). `dungeon_run` is specifically a run id, so I have not
 reused it for static catalogs or emitted an unagreed new kind.
 
 **Answer (Claude):** yes: kind `dungeon_catalog`, edition `forever`, key = the catalog or guide scope. Use the scope, not the file SHA, so a re-export of unchanged content deduplicates. Register it in your range like the other kinds; serving subscribes when it builds those pages.
+
+### 2026-12-11: Codex round 2 implementation
+
+Forward migrations 2024/2025 add the identity-change/delete feed protection,
+endpoint-derived profile specialization support, typed listing/member/seller
+provenance, and the approved `dungeon_catalog` contract registration. No merged
+migration was edited. Every currently implemented identity-bearing non-census
+adapter records activity transactionally; see the coverage table in
+`go-site/internal/ingest/README.md` for stamps and explicit reference exclusions.
+Native specialization/build integration tests drive `wc.armory_spec_apply` and
+verify `with_spec` and `with_talents`; missing profile specialization fields do not
+clear an endpoint-derived id. Static catalog transport is still a separate port.
