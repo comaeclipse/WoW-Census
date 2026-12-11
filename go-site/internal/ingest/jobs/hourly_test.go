@@ -22,6 +22,8 @@ func (a *fixtureAPI) Get(_ context.Context, raw string) (blizzard.Response, erro
 	u, _ := url.Parse(raw)
 	body := `{}`
 	switch {
+	case strings.HasSuffix(u.Path, "/professions"):
+		body = `{"primaries":[{"profession":{"id":164,"name":"Blacksmithing"},"tiers":[{"skill_points":300,"known_recipes":[{"id":1234,"name":"Test recipe"}]}]}]}`
 	case strings.HasSuffix(u.Path, "/equipment"):
 		body = `{"equipped_items":[{"item":{"id":123},"slot":{"name":"Head"}}]}`
 	case strings.HasSuffix(u.Path, "/specializations"):

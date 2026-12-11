@@ -37,12 +37,12 @@ def rows(db,table,columns):
         q.execute('SELECT '+','.join(columns)+' FROM marketlens_import.'+table)
         return sorted(json.dumps(dict(zip(columns,row)),ensure_ascii=False,sort_keys=True,default=str,separators=(',',':')) for row in q)
 
-def compare(native,reference,tables):
+def compare(native,reference,tables,exclude=()):
     report={};differences={}
     with connect(reference,True) as c,c.cursor() as q:
         for table in tables:
             q.execute('SELECT column_name FROM information_schema.columns WHERE table_schema=%s AND table_name=%s ORDER BY ordinal_position',('marketlens_import',table))
-            columns=[r[0] for r in q if r[0] not in ('identity_id','content_sha256','checked_at')]
+            columns=[r[0] for r in q if r[0] not in ('identity_id','content_sha256','checked_at',*exclude)]
             a,b=rows(reference,table,columns),rows(native,table,columns)
             report[table]={'python_rows':len(a),'native_rows':len(b),'python_sha256':hashlib.sha256('\n'.join(a).encode()).hexdigest(),'native_sha256':hashlib.sha256('\n'.join(b).encode()).hexdigest(),'equal':a==b}
             if a!=b:differences[table]={'python_only':sorted(set(a)-set(b))[:2],'native_only':sorted(set(b)-set(a))[:2]}
@@ -128,7 +128,37 @@ def auctions(args):
     (args.inputs/'auction-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report['tables']))
     if report['differences']:raise SystemExit(1)
 
+
+def professions(args):
+    legacy=runpy.run_path(str(REPO/'tools/daily-forever-professions.py'))
+    item=json.loads((args.inputs/'forever-capture.json').read_text(encoding='utf-8'))
+    p=item['profile'];region=item['region'];name=p['name_search'];slug=legacy['FOREVER']['slugify'](name)
+    doc=item['endpoints']['professions']
+    if not doc:raise ValueError('retained profession capture required')
+    at='2026-12-10T23:00:00+00:00'
+    url=lambda endpoint='':legacy['FOREVER']['api_url'](region,slug,endpoint)
+    responses={url():{'Status':200,'Body':p},url('professions'):{'Status':200,'Body':doc}}
+    class API:
+        def get(self,url):
+            r=responses[url];return r['Status'],r['Body'],None
+    status,result=legacy['pull'](API(),(region,name,slug,p['id']))
+    if status!=200:raise ValueError(status)
+    result['fetched_at']=at
+    with connect(args.reference) as c,c.cursor() as q:
+        q.execute('INSERT INTO marketlens_import.forever_armory_runs(requested,options) VALUES(1,%s) RETURNING run_id',(Json({'source':'daily-professions'}),));run_id=q.fetchone()[0]
+        legacy['FOREVER']['store_result'](q,run_id,result,7)
+        q.execute('CREATE TABLE IF NOT EXISTS marketlens_import.forever_profession_checks(region text,character_id bigint,checked_at timestamptz,status integer,PRIMARY KEY(region,character_id))')
+        q.execute('INSERT INTO marketlens_import.forever_profession_checks VALUES(%s,%s,%s,200) ON CONFLICT(region,character_id) DO UPDATE SET checked_at=excluded.checked_at,status=200',(region,p['id'],at))
+    f=args.inputs/'profession-responses.json';f.write_text(json.dumps(responses,ensure_ascii=False),encoding='utf-8')
+    env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
+    run([args.binary,'daily-professions','-limit','1','-spool',args.inputs/'native-profession-spool','-responses',f,'-at',at],env)
+    report=compare(args.native,args.reference,['forever_armory_snapshots','forever_armory_items','forever_armory_talents','forever_profession_checks'],exclude=('run_id',))
+    report['profile']=compare(args.native,args.reference,['forever_armory_profiles'],exclude=('run_id','fetched_at'))
+    report['note']='Unchanged profile updates checked_at only in Go; legacy also rewrites fetched_at/run_id. Run ledger ids are operational metadata.'
+    (args.inputs/'profession-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
+    if report['differences'] or report['profile']['differences']:raise SystemExit(1)
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions}[args.job](args)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions}[args.job](args)
 
 if __name__=='__main__':main()

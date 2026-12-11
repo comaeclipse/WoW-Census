@@ -134,3 +134,16 @@ scans appear in `ingest_auction_documents`; consumers use that completion marker
 API bytes remain in the durable spool; large captures use hash-verified archive
 references under `api-documents`. The job writes no `items`, `history`, census
 aggregate or serving rows. Cache/page rebuilding remains serving-owned.
+
+## Daily professions job
+
+`wcingest daily-professions -limit 1000` rotates eligible Forever profiles using
+an indexed due queue: four previously sampled profiles per first sample. Success
+and other checks wait 23 hours; 404 waits seven days. It verifies the returned
+Armory id before accepting professions. Successful identical endpoint responses
+advance check/rotation timestamps without new snapshots or feed events.
+Profile changes seed this queue incrementally; initial legacy inventory backfill
+is a separate explicitly budgeted reconciliation, never a routine snapshot scan.
+The shared API rate limiter, disk/feed guard, durable staging and receipt
+transaction apply. Only raw profile/endpoint source rows are written; serving
+workers own profession catalogs, recipe tables and pages.

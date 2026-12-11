@@ -253,9 +253,12 @@ func finishAttempt(ctx context.Context, tx pgx.Tx, r Result) error {
 	case 200, 403, 404, 409:
 		due = r.FetchedAt.Add(7 * 24 * time.Hour)
 	}
-	_, err := tx.Exec(ctx, `UPDATE marketlens_import.hourly_armory_queue SET due_at=$5,last_status=$6 WHERE source=$1 AND region=$2 AND realm_key=lower($3) AND name_key=lower($4)`, r.Source, r.Region, r.Realm, r.Name, due, r.Status)
-	if err != nil {
-		return err
+	var err error
+	if r.Job != "professions" {
+		_, err = tx.Exec(ctx, `UPDATE marketlens_import.hourly_armory_queue SET due_at=$5,last_status=$6 WHERE source=$1 AND region=$2 AND realm_key=lower($3) AND name_key=lower($4) AND due_at<$5`, r.Source, r.Region, r.Realm, r.Name, due, r.Status)
+		if err != nil {
+			return err
+		}
 	}
 	if r.Job == "professions" {
 		_, err = source.Upsert(ctx, tx, "forever_profession_checks", []string{"region", "character_id"}, map[string]any{"region": r.Region, "character_id": r.CharacterID, "status": r.Status, "checked_at": r.FetchedAt}, "excluded.checked_at>forever_profession_checks.checked_at")
@@ -266,7 +269,7 @@ func finishAttempt(ctx context.Context, tx pgx.Tx, r Result) error {
 		if r.Status == 404 {
 			due = r.FetchedAt.Add(7 * 24 * time.Hour)
 		}
-		_, err = tx.Exec(ctx, `UPDATE marketlens_import.ingest_profession_queue SET due_at=$3,last_status=$4 WHERE region=$1 AND character_id=$2`, r.Region, r.CharacterID, due, r.Status)
+		_, err = tx.Exec(ctx, `UPDATE marketlens_import.ingest_profession_queue SET due_at=$3,last_status=$4,last_sample_at=CASE WHEN $4=200 THEN $5 ELSE last_sample_at END WHERE region=$1 AND character_id=$2 AND due_at<$3`, r.Region, r.CharacterID, due, r.Status, r.FetchedAt)
 	}
 	return err
 }

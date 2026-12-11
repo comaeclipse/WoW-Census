@@ -225,7 +225,7 @@ func run(ctx context.Context, args []string) error {
 			return fmt.Errorf("trailing replay data")
 		}
 		return nil
-	case "run", "import", "hourly-armory", "daily-auctions":
+	case "run", "import", "hourly-armory", "daily-auctions", "daily-professions":
 		dsn, err := localDSN()
 		if err != nil {
 			return err
@@ -262,7 +262,7 @@ func run(ctx context.Context, args []string) error {
 			}
 			return ingest.Backpressure(ctx, pool)
 		}
-		if args[0] == "hourly-armory" || args[0] == "daily-auctions" {
+		if args[0] == "hourly-armory" || args[0] == "daily-auctions" || args[0] == "daily-professions" {
 			var api jobs.API
 			if *responses != "" {
 				b, err := os.ReadFile(*responses)
@@ -296,6 +296,9 @@ func run(ctx context.Context, args []string) error {
 			return runner.Exclusive(jobCtx, func() error {
 				if args[0] == "daily-auctions" {
 					return runner.Auctions(jobCtx, strings.Split(*sources, ","), strings.Split(*regions, ","), *limit)
+				}
+				if args[0] == "daily-professions" {
+					return runner.Professions(jobCtx, *limit)
 				}
 				return runner.Hourly(jobCtx, *limit)
 			})

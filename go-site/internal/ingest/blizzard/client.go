@@ -44,10 +44,10 @@ type Client struct {
 
 func New(credentials []Credential, rate float64) (*Client, error) {
 	if rate <= 0 || rate > 100 {
-		return nil, fmt.Errorf("Blizzard rate must be in (0,100]")
+		return nil, fmt.Errorf("blizzard rate must be in (0,100]")
 	}
 	if len(credentials) == 0 {
-		return nil, fmt.Errorf("Blizzard credentials are required")
+		return nil, fmt.Errorf("blizzard credentials are required")
 	}
 	c := &Client{Rate: rate}
 	for _, v := range credentials {
@@ -158,7 +158,7 @@ func (c *Client) token(ctx context.Context, s *slot) (string, error) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := c.http().Do(req)
 	if err != nil {
-		return "", fmt.Errorf("Blizzard OAuth transport failed")
+		return "", fmt.Errorf("blizzard OAuth transport failed")
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -166,7 +166,7 @@ func (c *Client) token(ctx context.Context, s *slot) (string, error) {
 		return "", err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("Blizzard OAuth status %d", resp.StatusCode)
+		return "", fmt.Errorf("blizzard OAuth status %d", resp.StatusCode)
 	}
 	var in struct {
 		Token   string `json:"access_token"`
@@ -238,7 +238,7 @@ func (c *Client) Get(ctx context.Context, raw string) (Response, error) {
 			return Response{}, err
 		}
 		if len(b) > 64<<20 {
-			return Response{}, fmt.Errorf("Blizzard response exceeds 64 MiB budget")
+			return Response{}, fmt.Errorf("blizzard response exceeds 64 MiB budget")
 		}
 		if resp.StatusCode == http.StatusUnauthorized {
 			s.mu.Lock()
@@ -263,7 +263,7 @@ func (c *Client) Get(ctx context.Context, raw string) (Response, error) {
 		}
 		return Response{resp.StatusCode, b, resp.Header.Clone()}, nil
 	}
-	return Response{}, fmt.Errorf("Blizzard request retry budget exhausted")
+	return Response{}, fmt.Errorf("blizzard request retry budget exhausted")
 }
 
 func (c *Client) bridge(ctx context.Context, raw string) (Response, error) {
@@ -291,7 +291,7 @@ func (c *Client) bridge(ctx context.Context, raw string) (Response, error) {
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := c.http().Do(req)
 		if err != nil {
-			return Response{}, fmt.Errorf("Armory bridge transport failed")
+			return Response{}, fmt.Errorf("armory bridge transport failed")
 		}
 		b, err := io.ReadAll(io.LimitReader(resp.Body, (64<<20)+1))
 		resp.Body.Close()
@@ -299,7 +299,7 @@ func (c *Client) bridge(ctx context.Context, raw string) (Response, error) {
 			return Response{}, err
 		}
 		if len(b) > 64<<20 {
-			return Response{}, fmt.Errorf("Armory bridge response exceeds budget")
+			return Response{}, fmt.Errorf("armory bridge response exceeds budget")
 		}
 		var in struct {
 			Status int             `json:"status"`
@@ -320,5 +320,5 @@ func (c *Client) bridge(ctx context.Context, raw string) (Response, error) {
 		}
 		return Response{status, in.Body, resp.Header.Clone()}, nil
 	}
-	return Response{}, fmt.Errorf("Armory bridge retry budget exhausted")
+	return Response{}, fmt.Errorf("armory bridge retry budget exhausted")
 }
