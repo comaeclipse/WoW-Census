@@ -205,7 +205,7 @@ func (c *Client) Get(ctx context.Context, raw string) (Response, error) {
 	default:
 		return Response{}, fmt.Errorf("invalid Blizzard API region")
 	}
-	if c.BridgeURL != "" && (region == "us" || region == "eu") {
+	if c.BridgeURL != "" && (region == "us" || region == "eu") && bridgeable(u) {
 		return c.bridge(ctx, raw)
 	}
 	for attempt := 0; attempt < 5; attempt++ {
@@ -321,4 +321,8 @@ func (c *Client) bridge(ctx context.Context, raw string) (Response, error) {
 		return Response{status, in.Body, resp.Header.Clone()}, nil
 	}
 	return Response{}, fmt.Errorf("armory bridge retry budget exhausted")
+}
+
+func bridgeable(u *url.URL) bool {
+	return strings.HasPrefix(u.Path, "/profile/wow/character/") && strings.HasPrefix(u.Query().Get("namespace"), "profile")
 }
