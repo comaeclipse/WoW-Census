@@ -57,7 +57,7 @@ func Decode(payload []byte, edition string) ([]Bucket, error) {
 		return nil, fmt.Errorf("WoWCensusDB is required")
 	}
 	for name, value := range db {
-		if name != "settings" && name != "minimap" && name != "realms" && name != "market" && name != "auctionLog" && len(t(value)) > 0 {
+		if name != "settings" && name != "minimap" && name != "realms" && name != "market" && name != "auctionLog" && name != "leveling" && len(t(value)) > 0 {
 			return nil, fmt.Errorf("unimplemented source section %s", name)
 		}
 	}
