@@ -1,41 +1,59 @@
 """Stream a compressed pg_basebackup of live (wowcensus.io) to this PC.
-Runs pg_basebackup on live as postgres (peer auth), -Ft to stdout, -X fetch with a temporary physical
-slot holding WAL, rate-capped, zstd/gzip compressed on live. One SSH connection, dropped slot after.
-Usage: python stream-backup.py OUTDIR"""
-import hashlib, importlib.util, sys, time
+
+pg_basebackup runs on live as postgres (peer auth), tar format to stdout, -X fetch, rate-capped and zstd
+compressed on live, and streams over one OpenSSH connection with keepalives. A temporary physical slot
+holds the WAL the backup needs; it is created and always dropped through the wowcensus-mcp daemon's held
+connection, so cleanup works even if the stream breaks. Live hashes the compressed stream as it sends it; the PC compares that with what arrived.
+
+    python tools/stream-live-backup.py OUTDIR [RATE]      RATE default 30M
+"""
+import hashlib, json, subprocess, sys, time
 from datetime import datetime, timezone
-spec = importlib.util.spec_from_file_location("wm", r"C:/Users/skarz/Documents/Projects/MarketLens/tools/wowcensus-mcp.py")
-m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-live = m.REMOTES["live"]
-out = sys.argv[1]
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+HOST = "root@162.243.9.180"
+
+
+def daemon(command: str, timeout: int = 60) -> str:
+    r = subprocess.run([sys.executable, str(ROOT / "tools/wowcensus-mcp.py"), "call", "run",
+                        json.dumps({"command": command, "timeout_s": timeout})], capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(r.stdout + r.stderr)
+    return r.stdout.strip()
+
+
+out = Path(sys.argv[1]); rate = sys.argv[2] if len(sys.argv) > 2 else "30M"
+out.mkdir(parents=True, exist_ok=True)
 stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%MZ")
-code, comp = live.run("command -v zstd >/dev/null && echo zstd || echo gzip", 30)
-comp = comp.strip()
-ext = "zst" if comp == "zstd" else "gz"
-cmd_c = "zstd -1 -T1 -q -c" if comp == "zstd" else "gzip -1 -c"
 slot = "backup_" + stamp.lower()
-print(live.run(f"sudo -u postgres psql -XAt -c \"select pg_create_physical_replication_slot('{slot}', true)\"", 30))
-path = f"{out}/live-base-{stamp}.tar.{ext}"
-h = hashlib.sha256(); n = 0; t0 = time.time()
+path = out / f"live-base-{stamp}.tar.zst"
+print(daemon(f"sudo -u postgres psql -XAt -c \"select pg_create_physical_replication_slot('{slot}', true)\""), flush=True)
+rc, t0, n, h = 1, time.time(), 0, hashlib.sha256()
 try:
-    t = live.transport()
-    ch = t.open_session(timeout=30)
-    ch.exec_command(f"set -o pipefail; sudo -u postgres pg_basebackup -D - -Ft -X fetch -c fast -r 30M -l wowcensus-{stamp} | {cmd_c}")
+    remote = (f"set -o pipefail; sudo -u postgres pg_basebackup -D - -Ft -X fetch -c fast -r {rate} "
+              f"-l wowcensus-{stamp} | zstd -1 -T1 -q -c | tee >(sha256sum > /tmp/{slot}.sha256)")
+    p = subprocess.Popen(["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=8",
+                          "-o", "TCPKeepAlive=yes", HOST, remote], stdout=subprocess.PIPE)
     with open(path, "wb") as f:
         while True:
-            b = ch.recv(1 << 20)
+            b = p.stdout.read(1 << 20)
             if not b:
                 break
             f.write(b); h.update(b); n += len(b)
             if n // (1 << 30) != (n - len(b)) // (1 << 30):
-                print(f"{n >> 30} GB in {int(time.time()-t0)} s", flush=True)
-    err = ch.recv_stderr(65536).decode(errors="replace")
-    rc = ch.recv_exit_status()
-    ch.close()
+                print(f"{n >> 30} GB in {int(time.time() - t0)} s", flush=True)
+    rc = p.wait()
 finally:
-    print(live.run(f"sudo -u postgres psql -XAt -c \"select pg_drop_replication_slot('{slot}')\"", 30))
-print(f"exit {rc}; {n/1e9:.2f} GB -> {path} in {int(time.time()-t0)} s; sha256 {h.hexdigest()}")
-if err.strip():
-    print("stderr:", err[-2000:])
-open(path + ".sha256", "w").write(f"{h.hexdigest()}  {path.split('/')[-1]}\n")
+    print(daemon(f"pkill -f 'pg_basebackup -D - -Ft -X fetch -c fast -r {rate} -l wowcensus-{stamp}' ; "
+                 f"sudo -u postgres psql -XAt -c \"select pg_drop_replication_slot('{slot}') from pg_replication_slots "
+                 f"where slot_name = '{slot}'\"; echo slot dropped"), flush=True)
+print(f"exit {rc}; {n / 1e9:.2f} GB -> {path} in {int(time.time() - t0)} s; sha256 {h.hexdigest()}", flush=True)
+if rc == 0:
+    (path.parent / (path.name + ".sha256")).write_text(f"{h.hexdigest()}  {path.name}\n")
+    time.sleep(2)
+    remote_sum = daemon(f"cut -c1-64 /tmp/{slot}.sha256; rm -f /tmp/{slot}.sha256").split()[0]
+    ok = remote_sum == h.hexdigest()
+    print("sha256 on live:", remote_sum, "match" if ok else "MISMATCH", flush=True)
+    rc = 0 if ok else 3
 sys.exit(rc)
