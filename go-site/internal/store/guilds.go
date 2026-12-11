@@ -153,31 +153,58 @@ func (s *Store) RosterActivity(ctx context.Context, source string, req []RosterR
 		profile, profileSource, nameRealm = "forever_armory_profiles", "AND $2::text IS NOT NULL", ""
 	}
 	payload, _ := json.Marshal(req)
-	// Use the (source_game, lower(name), last_seen DESC) index with LATERAL LIMIT 1,
-	// skipping rows that cannot beat an Armory/activity login timestamp, and checking
-	// datasets so only rows of the edition's own collections count (stat-corrections §2).
-	rows, err := s.db.Query(ctx, `WITH requested AS (
-			SELECT * FROM jsonb_to_recordset($1::jsonb) r(region text, character_id bigint, name_key text, realm_key text)
-		), activity AS (
-			SELECT r.region, r.character_id,
-				greatest(extract(epoch FROM p.last_login_at), extract(epoch FROM v.last_login_at), s.last_seen)::bigint AS last_seen
-			FROM requested r
-			LEFT JOIN marketlens_import.`+profile+` p ON p.region=r.region AND p.character_id=r.character_id `+profileSource+`
-			LEFT JOIN marketlens_import.guild_roster_activity v ON v.source_game=$2 AND v.region=r.region AND v.character_id=r.character_id
-			LEFT JOIN LATERAL (
-				SELECT ch.last_seen
+	// For non-Forever editions, character_key is "<source>:<realm_key>:<name_key>", so a single
+	// batched lookup through characters_character_key avoids scanning every realm sharing a name.
+	// For WoW: Forever (no stable realms), use the (source_game, lower(name), last_seen DESC) index.
+	var q string
+	if !forever {
+		q = `WITH requested AS (
+				SELECT region, character_id, name_key, realm_key,
+					$2 || ':' || realm_key || ':' || name_key AS ckey
+				FROM jsonb_to_recordset($1::jsonb) r(region text, character_id bigint, name_key text, realm_key text)
+			), sighting AS (
+				SELECT ch.character_key, marketlens_import.collection_region_at(ch.game, ch.last_seen) AS region,
+					max(ch.last_seen) AS last_seen
 				FROM marketlens_import.characters ch
-				WHERE ch.source_game=$2 AND lower(ch.name)=r.name_key AND ch.last_seen>=$3
-				  AND ch.last_seen > greatest(extract(epoch FROM p.last_login_at),
-				      extract(epoch FROM v.last_login_at), '-infinity'::numeric)
-				  AND marketlens_import.collection_region_at(ch.game, ch.last_seen)=r.region `+nameRealm+`
-				  AND EXISTS (SELECT 1 FROM marketlens_import.datasets d
-				      WHERE d.game=ch.game AND d.source_game=ch.source_game)
-				ORDER BY ch.last_seen DESC
-				LIMIT 1
-			) s ON true
-		)
-		SELECT region, character_id, last_seen FROM activity WHERE last_seen>=$3`, string(payload), source, cutoff)
+				JOIN marketlens_import.datasets d ON d.game=ch.game AND d.source_game=ch.source_game
+				WHERE ch.source_game=$2
+				  AND ch.character_key = ANY(ARRAY(SELECT ckey FROM requested WHERE realm_key <> ''))
+				  AND ch.last_seen>=$3
+				GROUP BY 1, 2
+			), activity AS (
+				SELECT r.region, r.character_id,
+					greatest(extract(epoch FROM p.last_login_at), extract(epoch FROM v.last_login_at), s.last_seen)::bigint AS last_seen
+				FROM requested r
+				LEFT JOIN marketlens_import.` + profile + ` p ON p.region=r.region AND p.character_id=r.character_id ` + profileSource + `
+				LEFT JOIN marketlens_import.guild_roster_activity v ON v.source_game=$2 AND v.region=r.region AND v.character_id=r.character_id
+				LEFT JOIN sighting s ON s.character_key=r.ckey AND s.region=r.region
+			)
+			SELECT region, character_id, last_seen FROM activity WHERE last_seen>=$3`
+	} else {
+		q = `WITH requested AS (
+				SELECT * FROM jsonb_to_recordset($1::jsonb) r(region text, character_id bigint, name_key text, realm_key text)
+			), activity AS (
+				SELECT r.region, r.character_id,
+					greatest(extract(epoch FROM p.last_login_at), extract(epoch FROM v.last_login_at), s.last_seen)::bigint AS last_seen
+				FROM requested r
+				LEFT JOIN marketlens_import.` + profile + ` p ON p.region=r.region AND p.character_id=r.character_id ` + profileSource + `
+				LEFT JOIN marketlens_import.guild_roster_activity v ON v.source_game=$2 AND v.region=r.region AND v.character_id=r.character_id
+				LEFT JOIN LATERAL (
+					SELECT ch.last_seen
+					FROM marketlens_import.characters ch
+					WHERE ch.source_game=$2 AND lower(ch.name)=r.name_key AND ch.last_seen>=$3
+					  AND ch.last_seen > greatest(extract(epoch FROM p.last_login_at),
+					      extract(epoch FROM v.last_login_at), '-infinity'::numeric)
+					  AND marketlens_import.collection_region_at(ch.game, ch.last_seen)=r.region ` + nameRealm + `
+					  AND EXISTS (SELECT 1 FROM marketlens_import.datasets d
+					      WHERE d.game=ch.game AND d.source_game=ch.source_game)
+					ORDER BY ch.last_seen DESC
+					LIMIT 1
+				) s ON true
+			)
+			SELECT region, character_id, last_seen FROM activity WHERE last_seen>=$3`
+	}
+	rows, err := s.db.Query(ctx, q, string(payload), source, cutoff)
 	if err != nil {
 		if missingTable(err) {
 			return out, nil
