@@ -1,0 +1,14 @@
+[Unit]
+Description=WoWCensus native ingest writer
+After=postgresql@16-replica.service
+
+[Service]
+User=postgres
+EnvironmentFile=-/srv/wcstaging/wcingest.env
+Environment=WC_INGEST_TARGET=production
+ExecStart=/srv/wcstaging/wcingest run
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

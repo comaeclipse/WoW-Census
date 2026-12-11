@@ -177,6 +177,15 @@ Migration 1011 merges WoW: Forever guilds across collector realms, as `guild_sco
 
 ## Open questions
 
+### 2026-12-11: Codex third-task status
+
+Branch `go-native-codex-3` completed the live read-only inventory and placed the
+disabled `wcingest` unit, env template, and writer-enable SQL on the Go server.
+It is **not ready to merge**: R2 parity has not been executed, and the live
+inventory still has data-bearing appearance-pilot and standalone guild/activity
+bundle adapters marked missing. The inventory and explicit retire candidates are
+in `docs/go-native/php-inventory.md`.
+
 ### 2026-12-10: seen activity (Grok)
 
 The seen-activity chart (first-seen cohorts, and the 7-day and 30-day spans) was `marketlens_import.census_seen_rows`. That is not one of the `wc.census_cnt_*` counters or `wc.census_latest`, so the page is empty instead of reading the retired table. Which counter should it read?

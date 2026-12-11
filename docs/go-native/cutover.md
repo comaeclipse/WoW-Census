@@ -120,7 +120,17 @@ Then:
 2. Start `wcingest`. `wcworker` is already running.
 3. Resume the companion pull task against the Go server.
 
-## 6. Rollback path
+## 6. Production unit and enablement artifacts
+
+The disabled production unit is `go-site/deploy/wcingest.service`; install it as
+`/etc/systemd/system/wcingest.service`. Copy
+`go-site/deploy/wcingest.env.example` to `/srv/wcstaging/wcingest.env` and fill
+the values from the deployment secret store. The exact writer update is in
+`go-site/deploy/enable-writers.sql`; review it after the PHP freeze and apply it
+only after the subscriber has drained. Do not enable or start these artifacts
+as part of a code deployment.
+
+## 7. Rollback path
 
 1. **Go server:** create `PUBLICATION wc_rollback FOR TABLE <the wc_staging list>`, with column lists that leave out Go-only columns.
 2. **Live:** create `SUBSCRIPTION wc_rollback ... WITH (copy_data = false)` from the Go server, through a tunnel set up the other way.
@@ -133,7 +143,7 @@ Then:
    4. re-enable the live timers and PHP;
    5. switch the origin back.
 
-## 7. Switch the origin
+## 8. Switch the origin
 
 1. Cloudflare: point the `wowcensus.io` A record (proxied) at 107.170.47.7.
 2. Purge the cache.
@@ -143,7 +153,7 @@ Then:
    - the feed lag;
    - the error rate.
 
-## 8. After
+## 9. After
 
 - Drop the logical slot `wc_staging` on live once `wc_rollback` is no longer needed. The 4 GB cap applies until then.
 - Live stays stopped but intact, as a backup, until the user approves retiring it (§10 step 5).
