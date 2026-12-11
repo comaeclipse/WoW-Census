@@ -74,6 +74,9 @@ func (s *Server) refreshServePages(ctx context.Context) {
 		s.storeOne(ctx, "prof:"+ed.Key, func(ctx context.Context) (professionsBody, error) {
 			return s.professionsBody(ctx, &ed)
 		})
+		s.storeOne(ctx, "combos:"+ed.Key, func(ctx context.Context) (combosBody, error) {
+			return s.combosModel(ed)(ctx)
+		})
 	}
 }
 

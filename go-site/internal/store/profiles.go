@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -359,9 +360,18 @@ type ComboRow struct {
 }
 
 // RecentInspectCount is Data.php recent_inspect_count(): players inspected in the 14 days before the newest inspect.
+// Reads the precomputed column in wc.serve_source_fresh when populated.
 func (s *Store) RecentInspectCount(ctx context.Context, source string) (int64, error) {
+	var cached *int64
+	err := s.db.QueryRow(ctx, `SELECT recent_inspects FROM wc.serve_source_fresh WHERE edition = $1`, source).Scan(&cached)
+	if err == nil && cached != nil {
+		return *cached, nil
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) && !missingTable(err) {
+		return 0, err
+	}
 	var n int64
-	err := s.db.QueryRow(ctx, `SELECT count(DISTINCT guid) FROM marketlens_import.character_inspects WHERE source_game = $1
+	err = s.db.QueryRow(ctx, `SELECT count(DISTINCT guid) FROM marketlens_import.character_inspects WHERE source_game = $1
 		AND captured_at >= (SELECT max(captured_at) FROM marketlens_import.character_inspects WHERE source_game = $1) - 14*86400`, source).Scan(&n)
 	return n, err
 }

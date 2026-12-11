@@ -595,7 +595,7 @@ func mdRaceCompact(groups []*mdGroup) string {
 
 func (s *Server) mdCombos(ctx context.Context, ed *store.Edition) (string, error) {
 	var body combosBody
-	if _, err := cache.Get(ctx, s.cache, "skin:combos:"+ed.Key, &body, s.combosModel(*ed)); err != nil {
+	if _, err := cache.Get(ctx, s.cache, "skin:combos:"+ed.Key, &body, s.storedOr("combos:"+ed.Key, s.combosModel(*ed))); err != nil {
 		return "", err
 	}
 	seo := seoLabel(ed.Label)
