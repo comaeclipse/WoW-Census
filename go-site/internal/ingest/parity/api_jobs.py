@@ -291,7 +291,32 @@ def auctionator(args):
     (args.inputs/'auctionator-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
     if report['differences']:raise SystemExit(1)
 
+
+def foreverpulse(args):
+    legacy=runpy.run_path(str(REPO/'tools/import-foreverpulse-verified-pg.py'))
+    original=Path(r'C:\Users\skarz\Documents\MarketLensData\imports\foreverpulse-verified-1364dc8806aa\verified-20261114-all-clean.jsonl')
+    with original.open('rb') as stream:raw=b''.join(next(stream) for _ in range(100))
+    sample=args.inputs/'verified-sample-100.jsonl';sample.write_bytes(raw)
+    globals=legacy['main'].__globals__;globals['DATA']=args.inputs/'python-foreverpulse-archive'
+    previous=sys.argv;sys.argv=['import-verified',str(sample),'--dsn',f'host=127.0.0.1 port=5433 user=skarz dbname={args.reference}']
+    try:legacy['main']()
+    finally:sys.argv=previous
+    env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
+    def native(kind,payload,filename,id):
+        envelope=args.inputs/(id+'-submission.json');envelope.write_text(json.dumps({'source':'parity-pulse','id':id,'edition':'forever','filename':filename,'kind':kind,'payload':base64.b64encode(payload).decode()}),encoding='utf-8');run([args.binary,'import','-file',envelope,'-spool',args.inputs/'native-pulse-spool'],env)
+    native('foreverpulse_verified_v1',raw,sample.name,'verified-sample-100')
+    who=runpy.run_path(str(REPO/'tools/import-foreverpulse-who-pg.py'));g=who['main'].__globals__
+    rawpath=Path(r'C:\Users\skarz\Documents\MarketLensData\imports\foreverpulse-b8febc1f1b07\ForeverPulse.lua')
+    output=Path(r'C:\Users\skarz\Documents\Codex\2026-11-05\de-2\outputs')
+    g['SOURCE']=rawpath;g['OUTPUT']=output;g['DATA']=args.inputs/'python-foreverpulse-archive';g['DSN']=f'host=127.0.0.1 port=5433 user=skarz dbname={args.reference}'
+    who['main']()
+    payload=json.dumps({'raw':base64.b64encode(rawpath.read_bytes()).decode(),'summary':json.loads((output/'foreverpulse-cleaning-summary.json').read_text(encoding='utf-8')),'csv':(output/'foreverpulse-who-batches.csv').read_text(encoding='utf-8')}).encode()
+    native('foreverpulse_who_v1',payload,'ForeverPulse-reviewed.json','reviewed-who-batches')
+    report=compare(args.native,args.reference,['external_verified_sources','external_verified_characters','external_who_sources','external_who_batches','external_who_sightings'],exclude=('imported_at',))
+    (args.inputs/'foreverpulse-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
+    if report['differences']:raise SystemExit(1)
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions','discovery','market','ledger','combatlog','classicplus','auctionator']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions,'discovery':discovery,'market':market,'ledger':ledger,'combatlog':combatlog,'classicplus':classicplus,'auctionator':auctionator}[args.job](args)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions','discovery','market','ledger','combatlog','classicplus','auctionator','foreverpulse']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions,'discovery':discovery,'market':market,'ledger':ledger,'combatlog':combatlog,'classicplus':classicplus,'auctionator':auctionator,'foreverpulse':foreverpulse}[args.job](args)
 
 if __name__=='__main__':main()

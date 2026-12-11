@@ -24,17 +24,18 @@ var ErrConflict = errors.New("submission id already has different contents")
 // Submission retains source identity independently of the transport filename.
 // Kind names a versioned import adapter, not a new change-feed kind.
 type Submission struct {
-	Source     string          `json:"source"`
-	ID         string          `json:"id"`
-	Edition    string          `json:"edition"`
-	Kind       string          `json:"kind"`
-	Payload    []byte          `json:"payload"`
-	Filename   string          `json:"filename,omitempty"`
-	Author     string          `json:"author,omitempty"`
-	Region     string          `json:"region,omitempty"`
-	AccountID  string          `json:"account_id,omitempty"`
-	UploadedAt time.Time       `json:"uploaded_at,omitempty"`
-	Receipt    *bundle.Receipt `json:"receipt,omitempty"`
+	Source             string          `json:"source"`
+	ID                 string          `json:"id"`
+	Edition            string          `json:"edition"`
+	Kind               string          `json:"kind"`
+	Payload            []byte          `json:"payload"`
+	Filename           string          `json:"filename,omitempty"`
+	Author             string          `json:"author,omitempty"`
+	Region             string          `json:"region,omitempty"`
+	AccountID          string          `json:"account_id,omitempty"`
+	UploadedAt         time.Time       `json:"uploaded_at,omitempty"`
+	ReplaceReusedNames bool            `json:"replace_reused_names,omitempty"`
+	Receipt            *bundle.Receipt `json:"receipt,omitempty"`
 }
 
 func (s Submission) Validate() error {

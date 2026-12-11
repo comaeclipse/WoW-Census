@@ -187,8 +187,8 @@ have daily timers. Use those cadences first, retained source counts second.
 | 3: `import-combatlog-pg.py`, companion anonymized WoWCombatLog text | `combatlog_files` and per-file `combatlog_npc_names`, `_levels`, `_abilities`, `_places`, `_instances`, `_mechanics`; retained raw file | Cross-file bestiary, class spell summaries (`combatlog-player-stats.py`), place inference | Ported with typed content generations |
 | 4: `import-classicplus-pg.py` / `export-classicplus-savedvariables.js` | `external_classicplus_sources`, `external_classicplus_characters`, source ledger | `merge-classicplus-pg.py` census reconciliation | Ported with alias folding; day-precision source facts remain distinct |
 | 5: `import-auctionator-prices-pg.py` | `auctionator_price_sources`, `auctionator_price_days` | Auction-house matching and price summaries | Ported; requires explicit account/region provenance |
-| 6: `import-foreverpulse-verified-pg.py` | `external_verified_sources`, `external_verified_characters`, source ledger | External-to-census reconciliation | Pending; verified API evidence, not /who |
-| 7: `import-foreverpulse-who-pg.py` | `external_who_sources`, `external_who_batches`, `external_who_sightings`, source ledger | External-to-census reconciliation | Pending; preserve scope and batch conflict checks |
+| 6: `import-foreverpulse-verified-pg.py` | `external_verified_sources`, `external_verified_characters`, source ledger | External-to-census reconciliation | Ported JSONL; verified API evidence, not /who |
+| 7: `import-foreverpulse-who-pg.py` | `external_who_sources`, `external_who_batches`, `external_who_sightings`, source ledger | External-to-census reconciliation | Ported reviewed capture; scope and batch conflicts checked |
 | 8: `import-dungeon-runs-pg.py`, DungeonJournal character runLog uploads | `dungeon_runs`, `dungeon_run_kills`, `dungeon_run_loot` | Cross-uploader run grouping and dungeon summaries | Pending; source run/key facts only |
 | 9: `build-forever-dungeons.py`, `import-dungeon-guides-pg.py` | Raw journal/guide source documents and provenance | `forever_dungeons`, bosses/loot/quests/rewards, guides/paragraphs/portraits | Pending source document adapter; existing builders mix source and derived work |
 | 10: `import-classic-appearance-pg.py`, `import-appearance-pilots-pg.py` | `character_appearance_observations`, `character_appearance_skin_choices` and capture provenance | Appearance catalog/summary tables | Pending |
@@ -236,3 +236,11 @@ staged; the parser never guesses an economy's region. Install ids match Python's
 hash, day offsets start at 2020-01-01, and older uploads cannot overwrite newer
 days. These are install/economy observations, not verified auction-house scans;
 the feed house component is `auctionator:<region>:<economy>-<faction>`.
+
+Forever Pulse verified JSONL uses `foreverpulse_verified_v1`; the reviewed manual
+/who export uses `foreverpulse_who_v1` (`raw` base64, `summary`, `csv`). The raw
+SHA, reviewed scope, counts, batch metadata and observation conflicts are checked.
+Channel rosters are never imported as /who. Verified name reuse requires explicit
+`replace_reused_names`, matching Python's opt-in. Newer source evidence stays in
+external provenance tables and emits shared character ids; no census merge runs.
+The staging payload budget is 64 MiB; larger offline exports need source batches.

@@ -102,3 +102,14 @@ on 25,011 daily price observations and its source row. Both use explicit US
 region provenance verified against the local source ledger, the original account
 manifest and upload timestamp. Only import timestamps are excluded. Integration
 tests verify duplicate suppression and older-upload guards.
+
+## Forever Pulse parity
+
+- Verified: a 100-row sample from the retained Blizzard-verified JSONL matches
+  the Python CLI's source row and all 100 character rows, including KR/US scopes.
+- Reviewed /who: the original 5.31 MB source and matching reviewed export match
+  Python on one source row, 19 batches and all 19,879 sightings.
+
+Import timestamps and native identity ids are excluded. Integration tests cover
+duplicates, explicit verified-name replacement and conflicting batch sightings.
+No channel-roster observations or census reconciliation were performed.
