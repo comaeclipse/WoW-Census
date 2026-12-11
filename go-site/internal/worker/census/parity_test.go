@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -136,7 +137,7 @@ func TestParityWithLegacySnapshot(t *testing.T) {
 			t.Errorf("%s differs from the source", label)
 		}
 	}
-	legacy := fmt.Sprintf(`SELECT c0.source_game, coalesce(a.alias, c0.game) cg, c0.race, c0.class_file, c0.guild,
+	legacy := fmt.Sprintf(`SELECT c0.source_game, coalesce(a.alias, c0.game) cg, c0.race, c0.class_file, c0.guild, c0.name, c0.last_seen,
 		    row_number() OVER (PARTITION BY c0.source_game,
 		      CASE WHEN c0.source_game = 'mop-classic' THEN '' ELSE coalesce(a.alias, c0.game) END, c0.character_key
 		      ORDER BY c0.last_seen DESC, c0.game COLLATE "C") rn,
@@ -151,6 +152,21 @@ func TestParityWithLegacySnapshot(t *testing.T) {
 	cmp("guilds",
 		`SELECT source_game, cg, guild, count(*) FROM (`+legacy+`) x WHERE rn = 1 AND counted AND btrim(coalesce(guild, '')) <> '' GROUP BY 1, 2, 3`,
 		`SELECT edition, cgame, guild, n FROM wc.census_cnt_guild`)
+	if slices.Contains(editions, "forever") {
+		// guild_member_counts(): distinct names per merged (scope, guild), with guild_scope()'s rule.
+		scope := `CASE WHEN m IS NOT NULL AND lower(m[1]) <> 'au' THEN 'forever:' || lower(m[1]) || ':'
+		    || CASE lower(m[2]) WHEN 'rp pvp' THEN 'RP-PvP' WHEN 'pvp' THEN 'PvP' WHEN 'pve' THEN 'PvE' ELSE 'RP' END
+		    || ':' || coalesce(m[3], '') ELSE cg END`
+		merged := `SELECT x.*, ` + scope + ` scope FROM (` + legacy + `) x,
+		    regexp_match(x.cg, 'CAMWOW\s+(US|EU|KR|TW|AU)\d*\s+(?:Realm|서버)\s+\d+\s+(RP PvP|PvP|PvE|RP)(?:-([^-]*))?$', 'i') m
+		  WHERE x.source_game = 'forever' AND rn = 1 AND counted AND btrim(coalesce(guild, '')) <> ''`
+		cmp("forever guild scopes",
+			`SELECT 'forever', scope, guild, count(DISTINCT lower(name)) FROM (`+merged+`) y GROUP BY 2, 3`,
+			`SELECT edition, scope, guild, n FROM wc.census_cnt_guild_scope`)
+		cmp("forever guild scopes, active since 2026-09-23",
+			`SELECT 'forever', scope, guild, count(DISTINCT lower(name)) FROM (`+merged+`) y WHERE last_seen >= 1790139600 GROUP BY 2, 3`,
+			`SELECT edition, scope, guild, n_active FROM wc.census_cnt_guild_scope WHERE n_active > 0`)
+	}
 	// seen_activity_rows() on the source (pairs are collection + character key there,
 	// collection + identity here: identity merges make the only differences).
 	srcSight := fmt.Sprintf(`SELECT d.source_game edition, coalesce(a.alias, x.game) g, x.k, x.dy FROM (

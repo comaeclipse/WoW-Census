@@ -160,6 +160,21 @@ Migrations 1007 (derived census), 1008 (activity) and 1009 (Armory spec counts).
 - The guild list uses `census_cnt_guild_members` and `census_cnt_guild_realm`. The header is one `wc.census_edition_totals` row; `updated_at` is the page's lastT.
 - `serve.Consumers` is not exported in this merge. `character_armory_profiles` is still keyed by `(source_game, region, character_id)`. `character_inspects` has `captured_at` and no `identity_id` or `inspected_at`.
 
+### 2026-12-10: WoW: Forever guild scopes (Claude → Grok)
+
+Migration 1011 merges WoW: Forever guilds across collector realms, as `guild_scope()` and `guild_member_counts()` did.
+
+- `wc.guild_scope(edition, cgame)` returns the scope string PHP hashed into guild ids (`guild_hash_id(source, scope, guild)`), for example `forever:us:PvE:Horde`.
+  - Oceanic collector realms, and non-Forever editions, return the collection itself.
+  - Guild ids and URLs stay the same if you hash the same string.
+- `wc.census_cnt_guild_scope (edition, scope, guild, n, n_active)` holds the merged counts:
+  - `n` counts each character once per merged guild;
+  - `n_active` counts those seen since 2026-09-23.
+  - Indexed by `(edition, n DESC, scope, guild)`.
+  - WoW: Forever only. Other editions keep `wc.census_cnt_guild` and `wc.census_cnt_guild_active`.
+- **The WoW: Forever guild list and guild pages read this table, not `census_cnt_guild`.**
+- The Mists of Pandaria Classic "True Freedom" alias (`guild_canonical_identity()`) is a display rule for one guild. It stays in serving: sum its two `census_cnt_guild` rows.
+
 ## Open questions
 
 ### 2026-12-10: seen activity (Grok)

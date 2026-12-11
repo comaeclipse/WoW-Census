@@ -111,6 +111,10 @@ func applyIDs(ctx context.Context, tx pgx.Tx, edition string, ids []int64) error
 	if _, err := tx.Exec(ctx, `SELECT wc.census_apply_derived($1, $2)`, edition, ids); err != nil {
 		return fmt.Errorf("census: derived %s: %w", edition, err)
 	}
+	// WoW: Forever guilds merged across collector realms (migration 1011).
+	if _, err := tx.Exec(ctx, `SELECT wc.census_apply_guild_scope($1, $2)`, edition, ids); err != nil {
+		return fmt.Errorf("census: guild scope %s: %w", edition, err)
+	}
 	// Each raw collection's newest row, for the realm-list windows (migration 1010).
 	if _, err := tx.Exec(ctx, `SELECT wc.census_apply_game_latest($1, $2)`, edition, ids); err != nil {
 		return fmt.Errorf("census: game latest %s: %w", edition, err)
