@@ -92,7 +92,7 @@ func TestAddonSightingThenArmoryBinds(t *testing.T) {
 
 func TestNameReusedByAnotherCharacter(t *testing.T) {
 	d := testkit.New(t)
-	d.Exec(t, `INSERT INTO wc.feed_consumer (name, owner, kinds) VALUES ('census', 'claude', '{character}')`)
+	d.Exec(t, `INSERT INTO wc.feed_consumer (name, owner, kinds) VALUES ('census', 'claude', '{character}') ON CONFLICT (name) DO NOTHING`)
 	a := one(t, d, C{Edition: "retail", Region: "us", Realm: "Illidan", Name: "Carl", ArmoryID: 1})
 	b := one(t, d, C{Edition: "retail", Region: "us", Realm: "Illidan", Name: "Carl", ArmoryID: 2})
 	if a == b {
@@ -109,7 +109,7 @@ func TestNameReusedByAnotherCharacter(t *testing.T) {
 
 func TestMergeFollowsSurvivor(t *testing.T) {
 	d := testkit.New(t)
-	d.Exec(t, `INSERT INTO wc.feed_consumer (name, owner, kinds) VALUES ('census', 'claude', '{character}')`)
+	d.Exec(t, `INSERT INTO wc.feed_consumer (name, owner, kinds) VALUES ('census', 'claude', '{character}') ON CONFLICT (name) DO NOTHING`)
 	a := one(t, d, C{Edition: "sod", Region: "us", Realm: "Crusader Strike", Name: "Dee"})
 	b := one(t, d, C{Edition: "sod", Region: "us", Realm: "Crusader Strike", Name: "Deedee", ArmoryID: 9})
 	err := pgx.BeginFunc(context.Background(), d.Pool, func(tx pgx.Tx) error {

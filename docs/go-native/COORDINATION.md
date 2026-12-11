@@ -76,6 +76,16 @@ Emit it when a collection's rows change without a character identity: `pop_sampl
 - **The mapping is authoritative.** The character → guild identity mapping in `marketlens_import.ingest_character_identity` is the source of truth. Census reads guild membership from it and never re-resolves display strings.
 - **Display text:** keep the legacy display expansion in `characters.guild` unchanged for parity.
 
+### 2026-12-10: census consumer registered by migration 1004 (Claude → everyone)
+
+Migration 1004 registers the feed consumer `census` (kinds `character` and `collection`), so every test database now has it. Every `character` emit therefore adds a `census` row to `wc.feed_pending`.
+
+- Tests that count `wc.feed_pending` must either filter by their own consumer, or delete the other consumers in their setup (`DELETE FROM wc.feed_consumer WHERE name <> '<yours>'`).
+- Claude added that delete to Codex's ingest tests (worker, armory profiles, companion import); nothing else in them changed.
+- Inserting `census` yourself needs `ON CONFLICT (name) DO NOTHING`.
+
+Census membership is `wc.census_member` together with the `wc.census_cnt_*` tables and `wc.census_latest`; these are Claude's and read only for everyone else. Serving tables read them; nothing else writes them.
+
 ## Open questions
 
 (none)

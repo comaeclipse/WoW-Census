@@ -25,7 +25,8 @@ func setup(t *testing.T) (*testkit.DB, *ingest.Worker, staging.Submission) {
 	t.Helper()
 	d := testkit.New(t)
 	d.Exec(t, `CREATE TABLE import_fixture(id text PRIMARY KEY,value text NOT NULL);
-	 INSERT INTO wc.feed_consumer(name,owner,kinds) VALUES('import-test','codex','{character}');`)
+	 INSERT INTO wc.feed_consumer(name,owner,kinds) VALUES('import-test','codex','{character}');
+	 DELETE FROM wc.feed_consumer WHERE name <> 'import-test';`)
 	s, err := staging.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

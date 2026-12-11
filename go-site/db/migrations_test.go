@@ -44,7 +44,7 @@ func TestRoleSettingsAndPrivileges(t *testing.T) {
 	d := testkit.New(t)
 	ctx := context.Background()
 	d.Exec(t, `CREATE TABLE wc.t_probe (id int); CREATE TABLE wc_serve.t_page (id int);
-		INSERT INTO wc.feed_consumer (name, owner, kinds) VALUES ('census', 'claude', '{character}')`)
+		INSERT INTO wc.feed_consumer (name, owner, kinds) VALUES ('census', 'claude', '{character}') ON CONFLICT (name) DO NOTHING`)
 
 	want := map[string]map[string]string{
 		"wc_web":    {"statement_timeout": "3s", "lock_timeout": "1s", "idle_in_transaction_session_timeout": "10s", "default_transaction_read_only": "on", "search_path": "wc_serve, wc, marketlens_import, public"},

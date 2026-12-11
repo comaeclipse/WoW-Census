@@ -1,0 +1,101 @@
+package census
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strconv"
+
+	"github.com/jackc/pgx/v5"
+
+	"wowcensus.io/go-site/internal/worker/feed"
+)
+
+// Consumer is the census feed consumer (wc.feed_consumer 'census',
+// kinds character and collection). Schema: db/migrations/1004_census_member.sql.
+const Consumer = "census"
+
+// CollectionChunk bounds the identities one collection reconcile recomputes
+// per pass; a larger collection keeps its item pending and continues.
+const CollectionChunk = 5000
+
+// Apply recomputes the census members of a claimed batch inside the feed
+// transaction (wc.census_apply), and reconciles collection-level changes in
+// bounded chunks.
+func Apply(ctx context.Context, tx pgx.Tx, items []feed.Item) error {
+	byEdition := map[string][]int64{}
+	for _, it := range items {
+		switch it.Kind {
+		case "character":
+			id, err := strconv.ParseInt(it.Key, 10, 64)
+			if err != nil {
+				return fmt.Errorf("census: character key %q is not an identity id", it.Key)
+			}
+			byEdition[it.Edition] = append(byEdition[it.Edition], id)
+		case "collection":
+			if err := reconcileCollection(ctx, tx, it.Edition, it.Key); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("census: unexpected kind %q", it.Kind)
+		}
+	}
+	editions := make([]string, 0, len(byEdition))
+	for e := range byEdition {
+		editions = append(editions, e)
+	}
+	sort.Strings(editions)
+	for _, e := range editions {
+		ids := byEdition[e]
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		if _, err := tx.Exec(ctx, `SELECT wc.census_apply($1, $2)`, e, ids); err != nil {
+			return fmt.Errorf("census: apply %s: %w", e, err)
+		}
+	}
+	return nil
+}
+
+// reconcileCollection recomputes every identity with rows in one raw
+// collection (its datasets membership, alias or sweep facts changed), at most
+// CollectionChunk per pass. While identities remain it re-emits its own item,
+// which keeps it pending (its version moves on) for the next pass.
+func reconcileCollection(ctx context.Context, tx pgx.Tx, edition, game string) error {
+	var after int64
+	if err := tx.QueryRow(ctx, `INSERT INTO wc.census_collection_cursor (edition, game) VALUES ($1, $2)
+		ON CONFLICT (edition, game) DO UPDATE SET after = wc.census_collection_cursor.after RETURNING after`,
+		edition, game).Scan(&after); err != nil {
+		return err
+	}
+	src := `SELECT id FROM wc.legacy_identity WHERE source_game = $1 AND game = $2 AND id > $3
+	  UNION SELECT identity FROM wc.census_member WHERE edition = $1 AND game = $2 AND identity > $3`
+	var hasIngest bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('marketlens_import.ingest_character_identity') IS NOT NULL`).Scan(&hasIngest); err != nil {
+		return err
+	}
+	if hasIngest {
+		src += ` UNION SELECT identity_id FROM marketlens_import.ingest_character_identity
+		  WHERE source_game = $1 AND game = $2 AND identity_id > $3`
+	}
+	rows, err := tx.Query(ctx, `SELECT id FROM (`+src+`) x ORDER BY id LIMIT $4`, edition, game, after, CollectionChunk)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return err
+	}
+	if len(ids) > 0 {
+		if _, err := tx.Exec(ctx, `SELECT wc.census_apply($1, $2)`, edition, ids); err != nil {
+			return fmt.Errorf("census: reconcile %s %s: %w", edition, game, err)
+		}
+	}
+	if len(ids) < CollectionChunk {
+		_, err := tx.Exec(ctx, `DELETE FROM wc.census_collection_cursor WHERE edition = $1 AND game = $2`, edition, game)
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE wc.census_collection_cursor SET after = $3 WHERE edition = $1 AND game = $2`,
+		edition, game, ids[len(ids)-1]); err != nil {
+		return err
+	}
+	return feed.Emit(ctx, tx, "collection", edition, []string{game})
+}

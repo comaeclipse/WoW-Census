@@ -23,7 +23,7 @@ CREATE TABLE realm_count (realm text PRIMARY KEY, n bigint NOT NULL);
 CREATE TABLE applied (id text PRIMARY KEY, realm text);
 CREATE TABLE realm_count_b (realm text PRIMARY KEY, n bigint NOT NULL);
 CREATE TABLE applied_b (id text PRIMARY KEY, realm text);
-INSERT INTO wc.feed_consumer (name, owner, kinds) VALUES ('census', 'claude', '{character}'), ('other', 'grok', '{character}');
+INSERT INTO wc.feed_consumer (name, owner, kinds) VALUES ('census', 'claude', '{character}'), ('other', 'grok', '{character}') ON CONFLICT (name) DO NOTHING;
 `
 
 func setup(t *testing.T) *testkit.DB {

@@ -24,7 +24,8 @@ const sample = `WoWCensusDB = { realms = {
 
 func TestNativeCensusImportAndDuplicateReceipts(t *testing.T) {
 	d := testkit.New(t)
-	d.Exec(t, `INSERT INTO wc.feed_consumer(name,owner,kinds) VALUES('ingest-test','claude','{character,guild}')`)
+	d.Exec(t, `INSERT INTO wc.feed_consumer(name,owner,kinds) VALUES('ingest-test','claude','{character,guild}');
+	 DELETE FROM wc.feed_consumer WHERE name <> 'ingest-test'`)
 	s, err := staging.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +70,8 @@ func TestNativeCensusImportAndDuplicateReceipts(t *testing.T) {
 
 func TestIdentityReassignmentEmitsPreviousAndCurrentIDs(t *testing.T) {
 	d := testkit.New(t)
-	d.Exec(t, `INSERT INTO wc.feed_consumer(name,owner,kinds) VALUES('remap-test','claude','{character,guild}')`)
+	d.Exec(t, `INSERT INTO wc.feed_consumer(name,owner,kinds) VALUES('remap-test','claude','{character,guild}');
+	 DELETE FROM wc.feed_consumer WHERE name <> 'remap-test'`)
 	spool, err := staging.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

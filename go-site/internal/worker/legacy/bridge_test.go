@@ -36,7 +36,7 @@ CREATE FUNCTION marketlens_import.collection_region_at(collection_game text, obs
 CREATE TABLE marketlens_import.census_aliases (seq int NOT NULL, old_game text NOT NULL, alias text NOT NULL);
 INSERT INTO marketlens_import.census_aliases VALUES (1, 'realm:Whitemane-Alliance', 'realm:us:classic:Whitemane-Alliance');
 SELECT wc.install_legacy_feed();
-INSERT INTO wc.feed_consumer (name, owner, kinds) VALUES ('census', 'claude', '{character}');
+INSERT INTO wc.feed_consumer (name, owner, kinds) VALUES ('census', 'claude', '{character}') ON CONFLICT (name) DO NOTHING;
 `
 
 func setup(t *testing.T) *testkit.DB {
