@@ -14,6 +14,7 @@ after a failed connect refuses to try again for COOLDOWN_S (the live sshd bans b
     python tools/wowcensus-mcp.py daemon     run the daemon in the foreground
     python tools/wowcensus-mcp.py status     is the daemon up, is SSH connected
     python tools/wowcensus-mcp.py stop       stop the daemon (closes the SSH connection)
+    python tools/wowcensus-mcp.py call TOOL '{"server":"go",...}' [-]   one tool call (stdin = command/sql)
 
 The daemon also forwards 127.0.0.1:47616 to live's PostgreSQL over the same connection and serves two
 token-guarded plain HTTP endpoints for tools/import-live.py (/live/pg hands it the database password,
@@ -839,6 +840,22 @@ def stop() -> None:
           + (f"; still listening: {sorted(left)}" if left else ""))
 
 
+async def call_cli(tool: str, args: str) -> None:
+    """One tool call through the daemon's shared connections, for scripts. A bash command or SQL can be
+    given on stdin as "-": call run '{"server":"go"}' - < script.sh"""
+    ensure_daemon()
+    arguments = json.loads(args) if args.strip() else {}
+    if "-" in sys.argv[4:]:
+        field = {"run": "command", "query_db": "sql", "job_start": "command"}.get(tool, "command")
+        arguments[field] = sys.stdin.read()
+    async with client_session()() as s:
+        res = await s.call_tool(tool, arguments)
+    for c in res.content:
+        print(getattr(c, "text", c))
+    if res.isError:
+        sys.exit(1)
+
+
 def main() -> None:
     import anyio
 
@@ -854,6 +871,8 @@ def main() -> None:
         anyio.run(status)
     elif cmd == "stop":
         stop()
+    elif cmd == "call" and len(sys.argv) > 2:
+        anyio.run(call_cli, sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "")
     else:
         print(__doc__)
 
