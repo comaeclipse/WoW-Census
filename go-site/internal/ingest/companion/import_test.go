@@ -139,7 +139,7 @@ func TestGuildSuffixStorageKeepsIdentityInputsRaw(t *testing.T) {
 	if err = d.Pool.QueryRow(context.Background(), `SELECT name_key FROM wc.guild_name`).Scan(&identityName); err != nil {
 		t.Fatal(err)
 	}
-	if guild != "Guild-Test Realm" || identityName != "guild-testrealm" {
+	if guild != "Guild-Test Realm" || identityName != "guild" {
 		t.Fatal(guild, identityName)
 	}
 }

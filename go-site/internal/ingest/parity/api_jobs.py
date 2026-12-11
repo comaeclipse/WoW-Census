@@ -1,0 +1,164 @@
+"""Local-only native job / actual legacy writer comparisons on identical API bodies.
+
+Inputs are retained captures, never live fetches. Native HTTP replay has no
+network fallback. Write targets are isolated wc_test_codex_* databases only.
+"""
+import argparse
+import base64
+from datetime import datetime,timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import urllib.parse
+from types import SimpleNamespace
+
+import psycopg2
+from psycopg2.extras import Json
+
+REPO=Path(__file__).resolve().parents[4]
+AT='2026-12-10T22:00:00+00:00'
+
+def run(args,env=None):
+    p=subprocess.run(list(map(str,args)),cwd=REPO,env=env,capture_output=True,text=True,encoding='utf-8')
+    if p.returncode:raise RuntimeError((p.stderr or p.stdout)[-2000:])
+    return p.stdout
+
+def connect(db,readonly=False):
+    if not db.startswith('wc_test_codex_'):raise ValueError('job parity writes require isolated Codex fixture databases')
+    return psycopg2.connect(host='127.0.0.1',port=5433,user='skarz',dbname=db,
+                           options='-cdefault_transaction_read_only=on' if readonly else '')
+
+def rows(db,table,columns):
+    with connect(db,True) as c,c.cursor() as q:
+        q.execute('SELECT '+','.join(columns)+' FROM marketlens_import.'+table)
+        return sorted(json.dumps(dict(zip(columns,row)),ensure_ascii=False,sort_keys=True,default=str,separators=(',',':')) for row in q)
+
+def compare(native,reference,tables,exclude=()):
+    report={};differences={}
+    with connect(reference,True) as c,c.cursor() as q:
+        for table in tables:
+            q.execute('SELECT column_name FROM information_schema.columns WHERE table_schema=%s AND table_name=%s ORDER BY ordinal_position',('marketlens_import',table))
+            columns=[r[0] for r in q if r[0] not in ('identity_id','content_sha256','checked_at',*exclude)]
+            a,b=rows(reference,table,columns),rows(native,table,columns)
+            report[table]={'python_rows':len(a),'native_rows':len(b),'python_sha256':hashlib.sha256('\n'.join(a).encode()).hexdigest(),'native_sha256':hashlib.sha256('\n'.join(b).encode()).hexdigest(),'equal':a==b}
+            if a!=b:differences[table]={'python_only':sorted(set(a)-set(b))[:2],'native_only':sorted(set(b)-set(a))[:2]}
+    return dict(tables=report,differences=differences)
+
+def hourly(args):
+    legacy=runpy.run_path(str(REPO/'tools/hourly-armory-refresh.py'))
+    with connect(args.reference) as c,c.cursor() as q:
+        legacy['STANDARD']['schema'](q);legacy['FOREVER']['schema'](q);q.execute(legacy['SCHEMA'])
+        q.execute('INSERT INTO marketlens_import.forever_armory_runs(requested,options) VALUES(1,%s) RETURNING run_id',(Json({'source':'hourly'}),));run_id=q.fetchone()[0]
+    captures=[json.loads((args.inputs/(source+'-capture.json')).read_text(encoding='utf-8')) for source in ('retail','forever')]
+    responses={};candidates=[]
+    class API:
+        def get(self,url):
+            response=responses[url];return response['Status'],response['Body']
+    for item in captures:
+        source=item['source'];p=item['profile'];region=item['region'];realm=(p.get('realm') or {}).get('name','')
+        name=' '.join((p.get('name_search') or f"{p.get('name','')} {p.get('surname','')}").split()) if source=='forever' else p['name']
+        candidate=(source,region,realm,name,realm.lower(),name.lower());candidates.append(candidate)
+        if source=='forever':
+            url=lambda endpoint='':legacy['FOREVER']['api_url'](region,legacy['FOREVER']['slugify'](name),endpoint)
+        else:
+            url=lambda endpoint='':legacy['STANDARD']['api_url'](source,region,legacy['STANDARD']['slugify'](realm),'-'.join(name.lower().replace("'",'').split()),endpoint)
+        responses[url()]={'Status':200,'Body':p,'Header':{}}
+        for endpoint in legacy['ENDPOINTS']:
+            body=item['endpoints'].get(endpoint)
+            responses[url(endpoint)]={'Status':200 if body is not None else 404,'Body':body,'Header':{}}
+    response_file=args.inputs/'hourly-responses.json';response_file.write_text(json.dumps(responses,ensure_ascii=False),encoding='utf-8')
+    for db in (args.native,args.reference):
+        with connect(db) as c,c.cursor() as q:
+            for candidate in candidates:q.execute('INSERT INTO marketlens_import.hourly_armory_queue(source,region,realm,name,realm_key,name_key) VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING',candidate)
+    with connect(args.reference) as c,c.cursor() as q:
+        for candidate in candidates:
+            result=legacy['fetch'](API(),candidate);result['fetched_at']=AT
+            legacy['save'](q,candidate,result,run_id,False)
+    env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
+    run([args.binary,'hourly-armory','-limit','2','-spool',args.inputs/'native-spool','-responses',response_file,'-at',AT],env)
+    report=compare(args.native,args.reference,['character_armory_profiles','character_armory_snapshots','character_armory_items','forever_armory_profiles','forever_armory_snapshots','forever_armory_items','forever_armory_talents'])
+    (args.inputs/'hourly-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+    print(json.dumps(report['tables']))
+    if report['differences']:raise SystemExit(1)
+
+def auctions(args):
+    legacy=runpy.run_path(str(REPO/'tools/daily-auction-refresh.py'))
+    body={'auctions':[{'id':1,'item':{'id':900001},'quantity':2,'unit_price':300},{'id':2,'item':{'id':900001},'quantity':3,'buyout':1200},{'id':3,'item':{'id':900002},'quantity':1,'bid':77},{'id':4,'item':{'id':82800,'pet_species_id':41},'quantity':1,'buyout':222}]}
+    forever={'auctions':[{'id':1,'item':{'id':900001},'quantity':2,'unit_price':300},{'id':2,'item':{'id':900001},'quantity':3,'buyout':1200},{'id':3,'item':{'id':900002},'quantity':1,'buyout':77}]}
+    commodities={'auctions':[{'id':5,'item':{'id':900001},'quantity':4,'unit_price':250}]}
+    responses={};payloads={}
+    def add(path,ns,body,stamp=None):
+        url=f'https://us.api.blizzard.com/data/wow/{path}?namespace={ns}-us&locale=en_US'
+        raw=json.dumps(body,ensure_ascii=False).encode();headers={'Last-Modified':stamp} if stamp else {}
+        responses[url]={'Status':200,'Body':body,'Header':{k:[v] for k,v in headers.items()}};payloads[url]=(raw,headers)
+    stamp='Thu, 10 Dec 2026 21:00:00 GMT'
+    for ns in ['dynamic','dynamic-classic']:
+        add('connected-realm/index',ns,{'connected_realms':[{'href':'https://us.api.blizzard.com/data/wow/connected-realm/42'}]})
+        add('connected-realm/42',ns,{'realms':[{'name':'Test Realm'}]})
+        add('connected-realm/42/auctions',ns,body,stamp)
+    add('auctions/commodities','dynamic',body,stamp)
+    add('ruleset/1/auctions/','dynamic-forever',{'auctions':[{'id':111},{'id':112}]})
+    for house in [111,112]:
+        add(f'ruleset/1/auctions/{house}','dynamic-forever',forever,stamp)
+        add(f'ruleset/1/auctions/{house}/commodities','dynamic-forever',commodities,stamp)
+    response_file=args.inputs/'auction-responses.json';response_file.write_text(json.dumps(responses,ensure_ascii=False),encoding='utf-8')
+    catalog=args.inputs/'empty-retail-catalog.json';catalog.write_text('{}',encoding='utf-8');os.environ['WOWCENSUS_RETAIL_REALMS']=str(catalog)
+    def request(url,**kwargs):
+        if url=='https://oauth.battle.net/token':return b'{"access_token":"fixture"}',{}
+        return payloads[url]
+    legacy['API']['credentials']=lambda:('fixture','fixture');legacy['API']['request']=request
+    with connect(args.reference) as c,c.cursor() as q:legacy['HOUSES']['ensure'](q)
+    for db in [args.reference,args.native]:
+        with connect(db) as c,c.cursor() as q:
+            q.execute("SELECT market FROM marketlens_import.forever_auction_house_markets WHERE region='us' AND house_id=111");market=q.fetchone()[0]
+            q.execute("INSERT INTO marketlens_import.datasets(game,source_game,updated_at) VALUES(%s,'forever','2026-12-09T00:00:00Z') ON CONFLICT DO NOTHING",('realm:'+market,))
+    c=connect(args.reference)
+    try:
+        with c.cursor() as q:mapping=legacy['HOUSES']['verified_markets'](q)
+        failures=legacy['refresh_markets'](c,SimpleNamespace(region=['us'],market=None,limit=2,publish=False),['retail','mop-classic','forever'],mapping)
+        if failures:raise ValueError('legacy auction refresh failed')
+    finally:c.close()
+    env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
+    run([args.binary,'daily-auctions','-limit','2','-source','retail,mop-classic,forever','-region','us','-spool',args.inputs/'native-auction-spool','-responses',response_file,'-at',AT],env)
+    report=compare(args.native,args.reference,['local_auction_snapshots','datasets'])
+    (args.inputs/'auction-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report['tables']))
+    if report['differences']:raise SystemExit(1)
+
+
+def professions(args):
+    legacy=runpy.run_path(str(REPO/'tools/daily-forever-professions.py'))
+    item=json.loads((args.inputs/'forever-capture.json').read_text(encoding='utf-8'))
+    p=item['profile'];region=item['region'];name=p['name_search'];slug=legacy['FOREVER']['slugify'](name)
+    doc=item['endpoints']['professions']
+    if not doc:raise ValueError('retained profession capture required')
+    at='2026-12-10T23:00:00+00:00'
+    url=lambda endpoint='':legacy['FOREVER']['api_url'](region,slug,endpoint)
+    responses={url():{'Status':200,'Body':p},url('professions'):{'Status':200,'Body':doc}}
+    class API:
+        def get(self,url):
+            r=responses[url];return r['Status'],r['Body'],None
+    status,result=legacy['pull'](API(),(region,name,slug,p['id']))
+    if status!=200:raise ValueError(status)
+    result['fetched_at']=at
+    with connect(args.reference) as c,c.cursor() as q:
+        q.execute('INSERT INTO marketlens_import.forever_armory_runs(requested,options) VALUES(1,%s) RETURNING run_id',(Json({'source':'daily-professions'}),));run_id=q.fetchone()[0]
+        legacy['FOREVER']['store_result'](q,run_id,result,7)
+        q.execute('CREATE TABLE IF NOT EXISTS marketlens_import.forever_profession_checks(region text,character_id bigint,checked_at timestamptz,status integer,PRIMARY KEY(region,character_id))')
+        q.execute('INSERT INTO marketlens_import.forever_profession_checks VALUES(%s,%s,%s,200) ON CONFLICT(region,character_id) DO UPDATE SET checked_at=excluded.checked_at,status=200',(region,p['id'],at))
+    f=args.inputs/'profession-responses.json';f.write_text(json.dumps(responses,ensure_ascii=False),encoding='utf-8')
+    env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
+    run([args.binary,'daily-professions','-limit','1','-spool',args.inputs/'native-profession-spool','-responses',f,'-at',at],env)
+    report=compare(args.native,args.reference,['forever_armory_snapshots','forever_armory_items','forever_armory_talents','forever_profession_checks'],exclude=('run_id',))
+    report['profile']=compare(args.native,args.reference,['forever_armory_profiles'],exclude=('run_id','fetched_at'))
+    report['note']='Unchanged profile updates checked_at only in Go; legacy also rewrites fetched_at/run_id. Run ledger ids are operational metadata.'
+    (args.inputs/'profession-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
+    if report['differences'] or report['profile']['differences']:raise SystemExit(1)
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions}[args.job](args)
+
+if __name__=='__main__':main()

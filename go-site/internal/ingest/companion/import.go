@@ -57,13 +57,23 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 	// actually present in the imported character facts. Build that catalog from
 	// this bounded input, rather than scanning/re-writing all stored characters.
 	knownRealms := map[string]string{}
+	regionRealms := map[string]map[string]bool{}
 	for _, b := range buckets {
+		region := s(b.Identity["region"])
+		if regionRealms[region] == nil {
+			regionRealms[region] = map[string]bool{}
+		}
+		regionRealms[region][realmKey(s(b.Identity["realmName"]))] = true
 		for _, key := range keys(b.Characters) {
 			realm := displayRealm(s(t(b.Characters[key])["realm"]), b.Identity)
+			regionRealms[region][realmKey(realm)] = true
 			if strings.Contains(realm, " ") {
 				knownRealms[realmKey(realm)] = realm
 			}
 		}
+	}
+	for i := range buckets {
+		buckets[i].RegionRealms = regionRealms[s(buckets[i].Identity["region"])]
 	}
 	var ops []operation
 	add := func(b *Bucket, name, cols, conflict string, row []any, merge map[string]string, key string) {
@@ -167,9 +177,11 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 			}
 			add(b, "population_sweeps", "game,source_game,sweep_id,started_at,completed_at,status,label,faction,query_count,character_count,capped_count", "game,source_game,sweep_id", []any{b.Game, b.Source, id, n(sw["startedAt"]), nonzero(n(sw["completedAt"])), status, s(sw["label"]), s(sw["faction"]), int64(len(queries)), int64(len(observed)), capped}, map[string]string{"started_at": "LEAST(population_sweeps.started_at,excluded.started_at)", "completed_at": "NULLIF(GREATEST(COALESCE(population_sweeps.completed_at,0),COALESCE(excluded.completed_at,0)),0)", "status": "CASE WHEN population_sweeps.status IN ('complete','partial') THEN population_sweeps.status ELSE excluded.status END", "label": "excluded.label", "faction": "excluded.faction", "query_count": "GREATEST(population_sweeps.query_count,excluded.query_count)", "character_count": "GREATEST(population_sweeps.character_count,excluded.character_count)", "capped_count": "GREATEST(population_sweeps.capped_count,excluded.capped_count)"}, "")
 		}
+		var updated any
 		if latest > 0 {
-			add(b, "datasets", "game,source_game,updated_at", "game", []any{b.Game, b.Source, iso(latest)}, map[string]string{"source_game": "CASE WHEN datasets.updated_at IS NULL OR excluded.updated_at>datasets.updated_at THEN excluded.source_game ELSE datasets.source_game END", "updated_at": "GREATEST(datasets.updated_at,excluded.updated_at)"}, "")
+			updated = iso(latest)
 		}
+		add(b, "datasets", "game,source_game,updated_at", "game", []any{b.Game, b.Source, updated}, map[string]string{"source_game": "CASE WHEN datasets.updated_at IS NULL OR excluded.updated_at>datasets.updated_at THEN excluded.source_game ELSE datasets.source_game END", "updated_at": "GREATEST(datasets.updated_at,excluded.updated_at)"}, "")
 	}
 	sort.SliceStable(ops, func(i, j int) bool {
 		a, b := ops[i], ops[j]
@@ -258,6 +270,19 @@ func apply(ctx context.Context, tx pgx.Tx, ops []operation) (int64, error) {
 		}
 		characters = append(characters, identity.Character{Edition: r.b.Source, Region: s(r.b.Identity["region"]), Realm: realm, Name: s(r.c["name"])})
 		if name := s(r.c["guild"]); name != "" {
+			guildRealm := realm
+			if at := strings.LastIndex(name, "-"); at > 0 {
+				suffix := name[at+1:]
+				known := r.b.RegionRealms[realmKey(suffix)]
+				if !known {
+					if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM marketlens_import.census_collection_realms WHERE region=$1 AND wc.realm_key(realm_name)=wc.realm_key($2))`, s(r.b.Identity["region"]), suffix).Scan(&known); err != nil {
+						return 0, err
+					}
+				}
+				if known {
+					name, guildRealm = name[:at], suffix
+				}
+			}
 			ruleset := ""
 			if r.b.Source == "forever" {
 				label := s(r.b.Identity["realmName"])
@@ -275,7 +300,7 @@ func apply(ctx context.Context, tx pgx.Tx, ops []operation) (int64, error) {
 				}
 			}
 			guildIndex[key] = len(guilds)
-			guilds = append(guilds, identity.Guild{Edition: r.b.Source, Region: s(r.b.Identity["region"]), Realm: realm, Name: name, Ruleset: ruleset, Faction: s(r.b.Identity["faction"])})
+			guilds = append(guilds, identity.Guild{Edition: r.b.Source, Region: s(r.b.Identity["region"]), Realm: guildRealm, Name: name, Ruleset: ruleset, Faction: s(r.b.Identity["faction"])})
 		}
 	}
 	// Both resolver calls precede every data-row write/lock in this transaction.
@@ -298,12 +323,29 @@ func apply(ctx context.Context, tx pgx.Tx, ops []operation) (int64, error) {
 	changed := int64(0)
 	events := map[string][]string{}
 	guildEvents := map[string][]string{}
+	collections := map[string][]string{}
 	for _, op := range ops {
+		var oldEdition string
+		if op.table == "datasets" || op.table == "census_collection_realms" {
+			err = tx.QueryRow(ctx, "SELECT source_game FROM marketlens_import."+op.table+" WHERE game=$1", op.bucket.Game).Scan(&oldEdition)
+			if err != nil && err != pgx.ErrNoRows {
+				return 0, err
+			}
+		}
 		rows, err := upsert(ctx, tx, op)
 		if err != nil {
 			return 0, fmt.Errorf("%s: %w", op.table, err)
 		}
 		changed += rows
+		if rows > 0 {
+			switch op.table {
+			case "pop_samples", "population_sweeps", "population_sweep_queries", "datasets", "census_collection_realms":
+				collections[op.bucket.Source] = append(collections[op.bucket.Source], op.bucket.Game)
+				if oldEdition != "" && oldEdition != op.bucket.Source {
+					collections[oldEdition] = append(collections[oldEdition], op.bucket.Game)
+				}
+			}
+		}
 		if op.character == "" {
 			continue
 		}
@@ -313,6 +355,11 @@ func apply(ctx context.Context, tx pgx.Tx, ops []operation) (int64, error) {
 			events[op.bucket.Source] = append(events[op.bucket.Source], strconv.FormatInt(id, 10))
 		}
 		if op.table == "characters" {
+			if rows > 0 {
+				if err = ingest.EnqueueArmory(ctx, tx, op.bucket.Source, s(op.bucket.Identity["region"]), s(refs[key].c["realm"]), s(refs[key].c["name"])); err != nil {
+					return 0, err
+				}
+			}
 			var previous *int64
 			var previousCharacter *int64
 			if err = tx.QueryRow(ctx, `SELECT identity_id,guild_identity_id FROM marketlens_import.ingest_character_identity WHERE game=$1 AND source_game=$2 AND character_key=$3 FOR UPDATE`, op.bucket.Game, op.bucket.Source, legacyKey(op.character, op.bucket.Source)).Scan(&previousCharacter, &previous); err != nil && err != pgx.ErrNoRows {
@@ -351,8 +398,16 @@ func apply(ctx context.Context, tx pgx.Tx, ops []operation) (int64, error) {
 	for edition := range events {
 		editions = append(editions, edition)
 	}
+	for edition := range collections {
+		if _, exists := events[edition]; !exists {
+			editions = append(editions, edition)
+		}
+	}
 	sort.Strings(editions)
 	for _, edition := range editions {
+		if err = feed.Emit(ctx, tx, "collection", edition, collections[edition]); err != nil {
+			return 0, err
+		}
 		if err = feed.Emit(ctx, tx, "character", edition, events[edition]); err != nil {
 			return 0, err
 		}

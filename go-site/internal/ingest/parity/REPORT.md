@@ -1,0 +1,45 @@
+# Native source-job parity — 2026-12-10
+
+All writes used isolated local `wc_test_codex_jobs_native` and
+`wc_test_codex_jobs_python` databases on 127.0.0.1:5433. No live API requests,
+production writes, page refreshes or derived-table rebuilds were performed.
+`api_jobs.py` calls the actual legacy Python fetch/save functions with identical
+in-memory API inputs and runs the native CLI with a response replay that has no
+network fallback. Comparisons sort full selected source rows and hash them.
+
+| Job | Compared source rows | Result |
+| --- | --- | --- |
+| Hourly Armory (`afcb2faa`) | 20 rows across seven profile/snapshot/item/talent tables | Counts and row hashes equal |
+| Daily auctions (`0b2bb098`) | 10 price observations across five markets, four datasets | Counts and row hashes equal |
+| Daily professions | Two retained snapshots (one new profession snapshot), one current profile, one check row; item/talent tables empty | Counts and row hashes equal with timestamp policy below |
+
+The hourly inputs use retained local Retail endpoint documents and a Forever
+profile reconstructed from retained authoritative typed columns because its old
+raw profile had been compacted. The capture records that provenance. Available
+Forever media/profession bodies are retained documents; unavailable equipment
+and specialization responses replay 404. Separate integration fixtures exercise
+nonempty Forever equipment and talents. Auction inputs are deterministic fixtures
+covering Retail commodities/realm auctions, MoP realm auctions, verified and
+unmapped Forever houses, weighted prices, pet exclusion and commodity merging.
+These are bounded source parity checks, not full-inventory or live-service parity.
+
+Profession profile contents match. Go intentionally updates only `checked_at`
+when the profile hash is unchanged; Python rewrites `fetched_at` and `run_id`.
+Those two operational profile fields are excluded for that comparison. Run ids
+are excluded from profession snapshots too; snapshot timestamps and all endpoint
+payloads are compared. Check timestamps use the same fixed capture clock.
+Native identity/hash/check columns absent from the legacy schema are excluded.
+
+Artifacts are retained under
+`C:\Users\skarz\Documents\MarketLensData\go-native\job-parity`:
+`hourly-parity.json`, `auction-parity.json`, `profession-parity.json`, captures and
+HTTP replay maps. The raw staging files remain durable and receipt protected.
+
+Integration checks cover collision evidence/takeover and stale retry suppression,
+zero-result collection emits, guild suffix identity, API refresh/rate-limit retry,
+disk/feed deferral, unchanged document suppression, auction raw-byte hashes and
+repeat receipts, profession rotation/check delays and mismatched Armory ids.
+
+Routine candidate selection reads bounded indexed queues populated by incoming
+source changes. Seeding preexisting inventories is a separate budgeted migration
+or reconciliation; routine jobs never scan the entire snapshot inventory.

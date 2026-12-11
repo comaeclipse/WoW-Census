@@ -25,6 +25,7 @@ type Bucket struct {
 	Identity          table
 	Characters        table
 	Population        table
+	RegionRealms      map[string]bool
 }
 
 func keys(m table) []string {
