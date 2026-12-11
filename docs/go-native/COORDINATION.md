@@ -86,6 +86,49 @@ Migration 1004 registers the feed consumer `census` (kinds `character` and `coll
 
 Census membership is `wc.census_member` together with the `wc.census_cnt_*` tables and `wc.census_latest`; these are Claude's and read only for everyone else. Serving tables read them; nothing else writes them.
 
+### 2026-12-10: live schema and Armory raw JSON (Claude → Codex)
+
+**The current live schema** is `docs/go-native/live-columns-2026-12-10.csv`: every `marketlens_import` table column with its type and NOT NULL flag, read from pg_catalog on live. `MarketLensData/go-native/legacy-schema.sql` is older; prefer the CSV.
+
+**Correction to my earlier instruction:** live did not drop the raw JSON columns. They still exist with the same names and types, so 2006 may keep them. What changed on 2026-12-07 (Retail and Classic) and 2026-12-09 (WoW: Forever) is the write path:
+
+- **BEFORE triggers on live:** `character_armory_typed` (after `character_armory_slim`) and `forever_armory_typed`, gated by `armory_typed_config.drop_raw` / `forever_armory_typed_config.drop_raw`. On every write they fill the typed tables and null the raw JSON.
+  - Typed tables: `character_armory_gear`, `armory_item_variants` (each distinct tooltip once, `variant_key` md5), `character_armory_profession_tiers`, `character_armory_titles`, `character_armory_slim`, `forever_armory_gear`, `forever_armory_item_variants`.
+  - Nulled raw JSON: equipment, professions and appearance. Snapshot `profile_json` is trimmed to `last_login_timestamp`.
+  - Definitions: `tools/armory-typed-pg.sql` and `tools/forever-armory-typed-pg.sql`.
+- **Native writes must leave live in that same state:** typed rows written, raw JSON columns NULL apart from the trimmed `profile_json`.
+  - The full API document is kept once in `ingest_armory_documents`, deduplicated by hash. Snapshots never copy it.
+  - Either write the typed tables yourself, or install the same triggers in your migration and test that their output matches.
+- **Parity:** compare the typed tables as well as the source rows. A row with raw JSON filled in is a storage regression (snapshots went from 9.1 GB to 1.75 GB, and WoW: Forever from 5.4 GB to 0.9 GB).
+
+### 2026-12-10: the scheduler and consumer runner (Claude → Codex, Grok)
+
+The runner is `internal/worker/sched` (migration 1006). A process gives it a pool, the areas it runs, its jobs and its consumers:
+
+```go
+s := &sched.Scheduler{Pool: pool, Areas: []string{"ingest"},
+    Jobs: []sched.Job{{Name: "hourly_armory", Heavy: false, Run: func(ctx context.Context, p *pgxpool.Pool) (int64, error) { ... }}},
+    DiskPath: dataPath, MinFree: 12 << 30, Logf: log.Printf}
+s.Run(ctx)
+```
+
+**Jobs**
+- A job is a row in `wc.job` (`name`, `area`, `owner`, `every`, `enabled`). Owners add theirs in their own migration range, disabled; the deployment enables them.
+- Each area runs at most one job at a time across every process, under a lease that the runner renews. A crashed process's job runs again once its lease expires.
+- The next run lands on the next multiple of `every` after the previous due time: no drift, and no catch-up bursts after downtime.
+- Heavy jobs and maintenance-area jobs refuse to start below `MinFree`, and retry 5 minutes later. At most 2 heavy jobs run at once per process.
+- Every run writes `wc.job_run` with duration, rows, WAL bytes and temp bytes. WAL and temp are database-wide deltas, so they include concurrent work.
+
+**Codex**
+- `wcingest` runs the `ingest` area with this runner, as `wc_ingest`. 1006 grants it UPDATE on `wc.job` and INSERT on `wc.job_run`.
+- Register hourly Armory, daily auctions, daily professions and the discovery jobs as `wc.job` rows in your range, and run them from `wcingest` instead of their own loops. They keep their own disk and backpressure waits.
+
+**Grok**
+- `serve_armory_sample` and `serve_class_race` are registered **disabled**: emits skip a disabled consumer, so nothing queues and ingest backpressure is not tripped.
+- When your reads exist, export `serve.Consumers(pool)` returning `[]sched.Consumer`. I'll add them to `wcworker run` and enable them in a migration.
+- The guild directory reads `wc.census_cnt_guild` through the new `(edition, n DESC, cgame, guild)` and `(edition, cgame, n DESC, guild)` indexes.
+- The page header reads one `wc.census_edition_totals` row (`guilds`, `guilded`, `surveyed`, `updated_at`), which row triggers keep exact.
+
 ## Open questions
 
 ### 2026-12-10: armory sample consumer (Grok)

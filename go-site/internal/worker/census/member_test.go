@@ -162,6 +162,11 @@ func checkCounters(t *testing.T, d *testkit.DB) {
 		`SELECT source_game, cg, guild, count(*) FROM `+lm+` WHERE counted AND btrim(coalesce(guild, '')) <> '' GROUP BY 1, 2, 3`)
 	diffCount(t, d, "zone_day", `SELECT edition, cgame, zone, level, day, n FROM wc.census_cnt_zone_day`,
 		`SELECT source_game, cg, `+zone+`, level, last_seen / 86400, count(*) FROM `+lm+` WHERE counted GROUP BY 1, 2, 3, 4, 5`)
+	diffCount(t, d, "edition totals", `SELECT edition, guilds, guilded, surveyed FROM wc.census_edition_totals
+		  WHERE (guilds, guilded, surveyed) <> (0, 0, 0)`,
+		`SELECT edition, sum(g), sum(gn), sum(s) FROM (
+		   SELECT edition, count(*) g, sum(n) gn, 0 s FROM wc.census_cnt_guild GROUP BY 1
+		   UNION ALL SELECT edition, 0, 0, sum(n) FROM wc.census_cnt_combo GROUP BY 1) x GROUP BY 1`)
 	diffCount(t, d, "latest", `SELECT edition, cgame, latest FROM wc.census_latest`,
 		`SELECT source_game, cg, max(last_seen) FROM `+lm+` GROUP BY 1, 2`)
 }
