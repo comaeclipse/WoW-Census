@@ -24,6 +24,7 @@ import (
 	"wowcensus.io/go-site/db"
 	"wowcensus.io/go-site/internal/ingest"
 	"wowcensus.io/go-site/internal/ingest/armory"
+	"wowcensus.io/go-site/internal/ingest/auctions"
 	"wowcensus.io/go-site/internal/ingest/blizzard"
 	"wowcensus.io/go-site/internal/ingest/companion"
 	"wowcensus.io/go-site/internal/ingest/jobs"
@@ -52,6 +53,8 @@ func run(ctx context.Context, args []string) error {
 	responses := flags.String("responses", "", "local API response replay JSON; missing resources fail without network")
 	at := flags.String("at", "", "fixed capture timestamp for local API parity replay (RFC3339)")
 	rateAPI := flags.Float64("api-rate", 8, "Blizzard requests per second per credential")
+	sources := flags.String("source", "retail,mop-classic,forever", "comma-separated auction editions")
+	regions := flags.String("region", "us,eu,kr,tw", "comma-separated API regions")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -222,7 +225,7 @@ func run(ctx context.Context, args []string) error {
 			return fmt.Errorf("trailing replay data")
 		}
 		return nil
-	case "run", "import", "hourly-armory":
+	case "run", "import", "hourly-armory", "daily-auctions":
 		dsn, err := localDSN()
 		if err != nil {
 			return err
@@ -248,14 +251,18 @@ func run(ctx context.Context, args []string) error {
 		if role != "wc_ingest" {
 			return fmt.Errorf("worker requires the wc_ingest role (migration 1001); got %s", role)
 		}
-		w := &ingest.Worker{Pool: pool, Spool: s, Adapters: map[string]ingest.Prepare{armory.Kind: armory.Prepare, armory.ResponseKind: armory.PrepareResult}, Plans: map[string]ingest.PreparePlan{companion.Kind: companion.Prepare}, Logf: log.Printf}
+		archive, err := staging.Open(s.Root + "/api-documents")
+		if err != nil {
+			return err
+		}
+		w := &ingest.Worker{Pool: pool, Spool: s, Adapters: map[string]ingest.Prepare{armory.Kind: armory.Prepare, armory.ResponseKind: armory.PrepareResult}, Plans: map[string]ingest.PreparePlan{companion.Kind: companion.Prepare, auctions.Kind: auctions.WithArchive(archive)}, Logf: log.Printf}
 		w.Guard = func(ctx context.Context) error {
 			if err := ingest.CheckDisk(s.Root); err != nil {
 				return err
 			}
 			return ingest.Backpressure(ctx, pool)
 		}
-		if args[0] == "hourly-armory" {
+		if args[0] == "hourly-armory" || args[0] == "daily-auctions" {
 			var api jobs.API
 			if *responses != "" {
 				b, err := os.ReadFile(*responses)
@@ -286,7 +293,12 @@ func run(ctx context.Context, args []string) error {
 			}
 			jobCtx, cancel := context.WithTimeout(ctx, 45*time.Minute)
 			defer cancel()
-			return runner.Exclusive(jobCtx, func() error { return runner.Hourly(jobCtx, *limit) })
+			return runner.Exclusive(jobCtx, func() error {
+				if args[0] == "daily-auctions" {
+					return runner.Auctions(jobCtx, strings.Split(*sources, ","), strings.Split(*regions, ","), *limit)
+				}
+				return runner.Hourly(jobCtx, *limit)
+			})
 		}
 		if args[0] == "import" {
 			if *file == "" {

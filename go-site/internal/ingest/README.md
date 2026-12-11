@@ -119,3 +119,18 @@ only check timestamps and operational queue state; they emit nothing.
 with no network fallback for parity. Actual API mode reads the same global,
 numbered and region-scoped Blizzard credential environment variables as Python,
 and optionally the existing `ARMORY_WORKER_URL`/`ARMORY_WORKER_KEY` bridge.
+
+## Daily auctions job
+
+`wcingest daily-auctions -source retail,mop-classic,forever -region us,eu,kr,tw
+-limit 10000` discovers bounded market batches and imports API observations at
+their Last-Modified snapshot times. Verified Forever mappings are preserved;
+unverified houses remain `forever-unmapped`. The feed house component is the
+fully scoped raw market game, with item ids appended for `auction_item`.
+
+Price observations and received documents are committed in chunks. Only completed
+scans appear in `ingest_auction_documents`; consumers use that completion marker
+(or `ingest_auction_state`) before treating a market snapshot as current. Original
+API bytes remain in the durable spool; large captures use hash-verified archive
+references under `api-documents`. The job writes no `items`, `history`, census
+aggregate or serving rows. Cache/page rebuilding remains serving-owned.

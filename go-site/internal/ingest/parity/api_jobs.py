@@ -14,6 +14,7 @@ import runpy
 import subprocess
 import sys
 import urllib.parse
+from types import SimpleNamespace
 
 import psycopg2
 from psycopg2.extras import Json
@@ -84,7 +85,50 @@ def hourly(args):
     print(json.dumps(report['tables']))
     if report['differences']:raise SystemExit(1)
 
+def auctions(args):
+    legacy=runpy.run_path(str(REPO/'tools/daily-auction-refresh.py'))
+    body={'auctions':[{'id':1,'item':{'id':900001},'quantity':2,'unit_price':300},{'id':2,'item':{'id':900001},'quantity':3,'buyout':1200},{'id':3,'item':{'id':900002},'quantity':1,'bid':77},{'id':4,'item':{'id':82800,'pet_species_id':41},'quantity':1,'buyout':222}]}
+    forever={'auctions':[{'id':1,'item':{'id':900001},'quantity':2,'unit_price':300},{'id':2,'item':{'id':900001},'quantity':3,'buyout':1200},{'id':3,'item':{'id':900002},'quantity':1,'buyout':77}]}
+    commodities={'auctions':[{'id':5,'item':{'id':900001},'quantity':4,'unit_price':250}]}
+    responses={};payloads={}
+    def add(path,ns,body,stamp=None):
+        url=f'https://us.api.blizzard.com/data/wow/{path}?namespace={ns}-us&locale=en_US'
+        raw=json.dumps(body,ensure_ascii=False).encode();headers={'Last-Modified':stamp} if stamp else {}
+        responses[url]={'Status':200,'Body':body,'Header':{k:[v] for k,v in headers.items()}};payloads[url]=(raw,headers)
+    stamp='Thu, 10 Dec 2026 21:00:00 GMT'
+    for ns in ['dynamic','dynamic-classic']:
+        add('connected-realm/index',ns,{'connected_realms':[{'href':'https://us.api.blizzard.com/data/wow/connected-realm/42'}]})
+        add('connected-realm/42',ns,{'realms':[{'name':'Test Realm'}]})
+        add('connected-realm/42/auctions',ns,body,stamp)
+    add('auctions/commodities','dynamic',body,stamp)
+    add('ruleset/1/auctions/','dynamic-forever',{'auctions':[{'id':111},{'id':112}]})
+    for house in [111,112]:
+        add(f'ruleset/1/auctions/{house}','dynamic-forever',forever,stamp)
+        add(f'ruleset/1/auctions/{house}/commodities','dynamic-forever',commodities,stamp)
+    response_file=args.inputs/'auction-responses.json';response_file.write_text(json.dumps(responses,ensure_ascii=False),encoding='utf-8')
+    catalog=args.inputs/'empty-retail-catalog.json';catalog.write_text('{}',encoding='utf-8');os.environ['WOWCENSUS_RETAIL_REALMS']=str(catalog)
+    def request(url,**kwargs):
+        if url=='https://oauth.battle.net/token':return b'{"access_token":"fixture"}',{}
+        return payloads[url]
+    legacy['API']['credentials']=lambda:('fixture','fixture');legacy['API']['request']=request
+    with connect(args.reference) as c,c.cursor() as q:legacy['HOUSES']['ensure'](q)
+    for db in [args.reference,args.native]:
+        with connect(db) as c,c.cursor() as q:
+            q.execute("SELECT market FROM marketlens_import.forever_auction_house_markets WHERE region='us' AND house_id=111");market=q.fetchone()[0]
+            q.execute("INSERT INTO marketlens_import.datasets(game,source_game,updated_at) VALUES(%s,'forever','2026-12-09T00:00:00Z') ON CONFLICT DO NOTHING",('realm:'+market,))
+    c=connect(args.reference)
+    try:
+        with c.cursor() as q:mapping=legacy['HOUSES']['verified_markets'](q)
+        failures=legacy['refresh_markets'](c,SimpleNamespace(region=['us'],market=None,limit=2,publish=False),['retail','mop-classic','forever'],mapping)
+        if failures:raise ValueError('legacy auction refresh failed')
+    finally:c.close()
+    env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
+    run([args.binary,'daily-auctions','-limit','2','-source','retail,mop-classic,forever','-region','us','-spool',args.inputs/'native-auction-spool','-responses',response_file,'-at',AT],env)
+    report=compare(args.native,args.reference,['local_auction_snapshots','datasets'])
+    (args.inputs/'auction-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report['tables']))
+    if report['differences']:raise SystemExit(1)
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();hourly(args)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions}[args.job](args)
 
 if __name__=='__main__':main()
