@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -115,49 +114,16 @@ func (s *Store) CensusZones(ctx context.Context, source string) ([]ZoneRow, erro
 	})
 }
 
-// RealmRows is the realm explorer's per-collection race and class counts.
-// Class rows carry the combo total. Race rows carry the week and day windows
-// and a zero class total, so the two are not added twice.
+// RealmRows is wc.census_realm_rows, the realm list. Week and day counts are
+// stored on the same row as the class total.
 func (s *Store) RealmRows(ctx context.Context, source string) ([]RealmRow, error) {
-	combos, err := s.CensusCombos(ctx, source)
-	if err != nil {
-		return nil, err
-	}
-	windows, err := s.RaceWindows(ctx, source)
-	if err != nil {
-		return nil, err
-	}
-	rows := make([]RealmRow, 0, len(combos)+len(windows))
-	for _, c := range combos {
-		realm, region := collectionRealm(c.CGame)
-		rows = append(rows, RealmRow{Game: c.CGame, Realm: realm, Region: region, Race: c.Race, ClassFile: c.ClassFile, N: c.N})
-	}
-	for _, w := range windows {
-		realm, region := collectionRealm(w.CGame)
-		rows = append(rows, RealmRow{Game: w.CGame, Realm: realm, Region: region, Race: w.Race, Week: w.Week, Day: w.Day})
-	}
-	return rows, nil
-}
-
-func collectionRealm(cgame string) (string, *string) {
-	label := cgame
-	if i := strings.LastIndex(cgame, ":"); i >= 0 {
-		label = cgame[i+1:]
-	}
-	if j := strings.LastIndex(label, "-"); j > 0 {
-		switch label[j+1:] {
-		case "Alliance", "Horde":
-			label = label[:j]
-		}
-	}
-	var region *string
-	parts := strings.Split(cgame, ":")
-	if len(parts) >= 3 {
-		switch parts[1] {
-		case "us", "eu", "kr", "tw", "cn":
-			r := parts[1]
-			region = &r
-		}
-	}
-	return label, region
+	rows, err := s.db.Query(ctx, `SELECT game, coalesce(realm, ''), collection_region, coalesce(race, ''), coalesce(cf, ''),
+			n, week_count, day_count
+		FROM wc.census_realm_rows WHERE edition = $1
+		ORDER BY game COLLATE "C", realm COLLATE "C", collection_region COLLATE "C" NULLS FIRST,
+			race COLLATE "C" NULLS FIRST, cf COLLATE "C" NULLS FIRST`, source)
+	return collect(rows, err, func(r pgx.Rows) (RealmRow, error) {
+		var x RealmRow
+		return x, r.Scan(&x.Game, &x.Realm, &x.Region, &x.Race, &x.ClassFile, &x.N, &x.Week, &x.Day)
+	})
 }

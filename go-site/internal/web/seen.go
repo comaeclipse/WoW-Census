@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"html/template"
 	"math"
@@ -24,24 +23,16 @@ type seenAct struct {
 }
 
 func (s *Server) seenActivity(ctx context.Context, source string) (*seenAct, error) {
-	fj, sj, err := s.store.SeenRows(ctx, source)
-	if err != nil || fj == "" || sj == "" {
+	sp, cohorts, err := s.store.SeenActivity(ctx, source)
+	if err != nil || sp == nil || len(cohorts) == 0 {
 		return nil, err
 	}
-	var firsts []struct {
-		Span  string `json:"span"`
-		Dy, N int64
-	}
-	var spans map[string]any
-	if json.Unmarshal([]byte(fj), &firsts) != nil || json.Unmarshal([]byte(sj), &spans) != nil || len(firsts) == 0 || len(spans) == 0 {
-		return nil, nil
-	}
 	nw := map[string]map[int64]int64{}
-	for _, f := range firsts {
+	for _, f := range cohorts {
 		if nw[f.Span] == nil {
 			nw[f.Span] = map[int64]int64{}
 		}
-		nw[f.Span][f.Dy] = f.N
+		nw[f.Span][f.Day] = f.N
 	}
 	if len(nw["all"]) == 0 {
 		return nil, nil
@@ -50,30 +41,25 @@ func (s *Server) seenActivity(ctx context.Context, source string) (*seenAct, err
 	for d := range nw["all"] {
 		first, last = min(first, d), max(last, d)
 	}
-	num := func(k string) int64 {
-		if v, ok := spans[k].(float64); ok {
-			return int64(v)
-		}
-		return 0
-	}
-	day30, _ := spans["day30"].(bool)
 	_, hasDay := nw["day"]
-	span := func(key string, from int64, n, p string) seenSpan {
-		sp := seenSpan{N: num(n), Prev: num(p), FirstDay: from}
+	span := func(key string, from, n, p int64) seenSpan {
+		out := seenSpan{N: n, Prev: p, FirstDay: from}
 		var total int64
 		for d := from; d <= last; d++ {
 			total += nw[key][d]
-			sp.Running = append(sp.Running, total)
+			out.Running = append(out.Running, total)
 		}
-		if hasDay && day30 {
+		if hasDay {
 			for d := from; d <= last; d++ {
-				sp.Daily = append(sp.Daily, nw["day"][d])
+				out.Daily = append(out.Daily, nw["day"][d])
 			}
 		}
-		return sp
+		return out
 	}
-	a := &seenAct{LastDay: last, All: span("all", first, "nall", "pall"), D30: span("30", max(first, last-29), "n30", "p30"),
-		D7: span("7", max(first, last-6), "n7", "p7")}
+	a := &seenAct{LastDay: last,
+		All: span("all", first, sp.Nall, sp.Pall),
+		D30: span("30", max(first, last-29), sp.N30, sp.P30),
+		D7:  span("7", max(first, last-6), sp.N7, sp.P7)}
 	if hasDay {
 		for d := last - 13; d <= last; d++ {
 			a.Trend = append(a.Trend, nw["day"][d])

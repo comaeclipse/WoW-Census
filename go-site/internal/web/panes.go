@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"regexp"
 
@@ -97,35 +96,12 @@ func (s *Server) paneHTML(ctx context.Context, ed *store.Edition, page, realm, f
 		}
 		return mdGeographyView(g), true, nil
 	}
-	rows, err := s.store.GuildViews(ctx, ed.Key)
+	snap, err := s.guildScope(ctx, ed, realm, faction)
 	if err != nil {
 		return "", false, err
 	}
-	for _, row := range rows {
-		if row.Realm != realm || row.Faction != faction {
-			continue
-		}
-		snap, err := guildSnap(ed, row.Data)
-		if err != nil {
-			return "", false, err
-		}
-		return mdGuildView(snap, namer), true, nil
-	}
-	return "", false, nil
-}
-
-// guildSnap decodes a census_guild_views row; MoP folds its realm-suffixed duplicates.
-func guildSnap(ed *store.Edition, raw string) (*guildViewData, error) {
-	var snap guildViewData
-	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
-		return nil, err
-	}
 	if ed.Key == "mop-classic" {
-		before := len(snap.Guilds)
 		snap.Guilds = mergeMopGuilds(snap.Guilds)
-		if snap.GuildCount != nil {
-			*snap.GuildCount -= before - len(snap.Guilds)
-		}
 	}
-	return &snap, nil
+	return mdGuildView(snap, namer), true, nil
 }

@@ -41,7 +41,7 @@ func identKey(i *store.GuildIdentity) string {
 }
 
 // guildDirectory is guild_directory_membership(): guilds with active members, largest first.
-func (s *Server) guildDirectory(ctx context.Context, source, version string, guilds []dirGuild) ([]dirGuild, error) {
+func (s *Server) guildDirectory(ctx context.Context, source, _ string, guilds []dirGuild) ([]dirGuild, error) {
 	known := map[string]bool{}
 	for _, g := range guilds {
 		known[guildIDFor(source, g.Game, g.Name)] = true
@@ -151,11 +151,9 @@ func (s *Server) guildDirectory(ctx context.Context, source, version string, gui
 			byIdentity[key] = dirRow{members: &n, fetched: at}
 		}
 	}
-	censusCounts := map[string]int{}
-	if version != "" {
-		if censusCounts, err = s.store.CensusGuildActive(ctx, source, version); err != nil {
-			return nil, err
-		}
+	censusCounts, err := s.store.CensusGuildActive(ctx, source)
+	if err != nil {
+		return nil, err
 	}
 	profileCounts := map[string]int{}
 	if !forever {
@@ -196,7 +194,7 @@ func (s *Server) guildDirectory(ctx context.Context, source, version string, gui
 		if hasRow && row.members != nil {
 			g.Members = *row.members
 		} else {
-			g.Members = max(censusCounts[id], profileCounts[key])
+			g.Members = max(censusCounts[g.Game+"\n"+g.Name], profileCounts[key])
 		}
 		if g.Members == 0 {
 			continue
@@ -437,6 +435,69 @@ func (s *Server) guildsFromCounts(ctx context.Context, source string) ([]dirGuil
 		return guilds[i].Game < guilds[j].Game
 	})
 	return guilds, nil
+}
+
+// guildScope is one realm and faction of the guild list. Collections are
+// grouped by cgame until the Forever scope table exists. The header is the
+// edition totals row.
+func (s *Server) guildScope(ctx context.Context, ed *store.Edition, realm, faction string) (*guildViewData, error) {
+	header, err := s.store.GuildCensusHeader(ctx, ed.Key)
+	if err != nil {
+		return nil, err
+	}
+	var rows []store.GuildCount
+	if realm == "all" && faction == "all" {
+		rows, err = s.store.TopGuildCounts(ctx, ed.Key, nil, 100)
+	} else {
+		var games []string
+		games, err = s.store.GuildCollections(ctx, ed.Key)
+		if err != nil {
+			return nil, err
+		}
+		var match []string
+		for _, g := range games {
+			if cgameMatches(g, realm, faction) {
+				match = append(match, g)
+			}
+		}
+		rows, err = s.store.RealmGuildCountsFor(ctx, ed.Key, match, 100)
+	}
+	if err != nil {
+		return nil, err
+	}
+	snap := &guildViewData{Guilded: header.Guilded, Surveyed: header.Surveyed, LastT: header.LastT}
+	if header.Guilds != 0 && realm == "all" && faction == "all" {
+		n := int(header.Guilds)
+		snap.GuildCount = &n
+	}
+	seenRealm := map[string]bool{}
+	for _, row := range rows {
+		g := guildCountRow(row)
+		if faction != "all" && g.Faction != faction {
+			continue
+		}
+		snap.Guilds = append(snap.Guilds, g)
+		if g.Realm != "" && !seenRealm[g.Realm] {
+			seenRealm[g.Realm] = true
+			snap.Realms = append(snap.Realms, g.Realm)
+		}
+	}
+	return snap, nil
+}
+
+func cgameMatches(cgame, realm, faction string) bool {
+	label := cgame
+	if strings.HasPrefix(label, "realm:") {
+		label = strings.TrimPrefix(label, "realm:")
+	}
+	name, fac := splitRealm(label)
+	if realm != "all" && name != realm && label != realm {
+		return false
+	}
+	if faction != "all" && fac != faction {
+		return false
+	}
+	return true
 }
 
 func guildCountRow(row store.GuildCount) dirGuild {
