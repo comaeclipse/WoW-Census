@@ -12,6 +12,7 @@ import (
 	"wowcensus.io/go-site/internal/ingest"
 	"wowcensus.io/go-site/internal/ingest/savedlua"
 
+	"wowcensus.io/go-site/internal/ingest/source"
 	"wowcensus.io/go-site/internal/ingest/staging"
 	"wowcensus.io/go-site/internal/worker/feed"
 	"wowcensus.io/go-site/internal/worker/identity"
@@ -226,13 +227,18 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 			plans = append(plans, func(ctx context.Context, tx pgx.Tx) (int64, error) {
 				inputs := make([]identity.Character, len(batch))
 				for i, r := range batch {
-					inputs[i] = identity.Character{Edition: "forever", Region: b.Region, Name: r.Name}
+					name := r.Name
+					if !strings.Contains(name, " ") && r.Surname != "" {
+						name += " " + r.Surname
+					}
+					inputs[i] = identity.Character{Edition: "forever", Region: b.Region, Name: name}
 				}
 				ids, err := identity.ResolveCharacters(ctx, tx, inputs)
 				if err != nil {
 					return 0, err
 				}
 				var changed int64
+				var activity source.Activity
 				keys := []string{}
 				for i, r := range batch {
 					tag, err := tx.Exec(ctx, `INSERT INTO marketlens_import.external_classicplus_characters(source_sha256,name,race_raw,class_raw,level,guild,last_seen_day,source_character_id,seen_count,surname,identity_id) VALUES($1,$2,$3,$4,$5,$6,$7::text::date,$8,$9,$10,$11) ON CONFLICT DO NOTHING`, digest, r.Name, r.Race, r.Class, r.Level, r.Guild, r.Day, r.ID, r.Seen, r.Surname, ids[i])
@@ -240,9 +246,14 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 						return 0, err
 					}
 					if tag.RowsAffected() > 0 {
+						day, _ := time.Parse("2006-01-02", r.Day)
+						activity.Add(ids[i], day.Unix())
 						changed++
 						keys = append(keys, strconv.FormatInt(ids[i], 10))
 					}
+				}
+				if err := activity.Record(ctx, tx, "forever", true); err != nil {
+					return 0, err
 				}
 				return changed, feed.Emit(ctx, tx, "character", "forever", keys)
 			})

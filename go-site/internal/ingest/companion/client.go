@@ -1,13 +1,16 @@
 package companion
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -89,6 +92,21 @@ func (c *Client) call(ctx context.Context, method, path string, body any, limit 
 // Pull downloads and verifies exact receipt bytes into durable staging. Nothing
 // is acknowledged, failed remotely, pruned or imported by this operation.
 func (c *Client) Pull(ctx context.Context, spool *staging.Spool, limit int) ([]string, error) {
+	return c.PullKind(ctx, spool, "wowcensus", limit)
+}
+func (c *Client) PullAll(ctx context.Context, spool *staging.Spool, limit int) ([]string, error) {
+	var keys []string
+	var errs []error
+	for _, kind := range []string{"wowcensus", "addon"} {
+		batch, e := c.PullKind(ctx, spool, kind, limit)
+		keys = append(keys, batch...)
+		if e != nil {
+			errs = append(errs, e)
+		}
+	}
+	return keys, errors.Join(errs...)
+}
+func (c *Client) PullKind(ctx context.Context, spool *staging.Spool, kind string, limit int) ([]string, error) {
 	if limit < 1 || limit > 200 {
 		return nil, fmt.Errorf("pull limit must be 1..200")
 	}
@@ -97,7 +115,7 @@ func (c *Client) Pull(ctx context.Context, spool *staging.Spool, limit int) ([]s
 			return nil, err
 		}
 	}
-	data, err := c.call(ctx, http.MethodGet, "/v1/ingest/pending?kind=wowcensus&limit="+strconv.Itoa(limit), nil, 1<<20)
+	data, err := c.call(ctx, http.MethodGet, "/v1/ingest/pending?kind="+url.QueryEscape(kind)+"&limit="+strconv.Itoa(limit), nil, 1<<20)
 	if err != nil {
 		return nil, err
 	}
@@ -111,39 +129,102 @@ func (c *Client) Pull(ctx context.Context, spool *staging.Spool, limit int) ([]s
 		return nil, fmt.Errorf("pending response exceeds requested limit")
 	}
 	var accepted []string
+	var problems []error
 	for _, r := range pending.Receipts {
-		if r.Kind != "" && r.Kind != "wowcensus" {
+		key, err := func() (string, error) {
+			if (kind == "addon" && r.Kind != "addon") || (kind == "wowcensus" && r.Kind != "" && r.Kind != "wowcensus") {
+				return "", nil
+			}
+			if r.ID == "" || len(r.ID) > 256 {
+				return "", fmt.Errorf("invalid companion receipt id")
+			}
+			switch r.Edition {
+			case "anniversary", "classic", "classic_era", "retail", "forever":
+			default:
+				return "", fmt.Errorf("unsupported companion client edition %q", r.Edition)
+			}
+			if c.Guard != nil {
+				if err = c.Guard(); err != nil {
+					return "", err
+				}
+			}
+			blob, err := c.call(ctx, http.MethodGet, "/v1/ingest/object/"+url.PathEscape(r.ID), nil, bundle.MaxZIP)
+			if err != nil {
+				return "", err
+			}
+			name, adapter := "WoWCensus.lua", Kind
+			if kind == "addon" {
+				names := map[string]string{"auctionator": "Auctionator.lua", "journalator": "Journalator.lua", "tsm": "TradeSkillMaster.lua", "dungeonjournal": "ForeverDungeonJournal.lua"}
+				adapters := map[string]string{"auctionator": "auctionator_prices_v1", "journalator": "addon_ledger_v1", "tsm": "addon_ledger_v1", "dungeonjournal": "dungeon_sources_v1", "combatlog": "combatlog_v1"}
+				name, adapter = names[r.Addon], adapters[r.Addon]
+				if r.Addon == "combatlog" {
+					z, e := zip.NewReader(bytes.NewReader(blob), int64(len(blob)))
+					if e != nil {
+						return "", e
+					}
+					for _, f := range z.File {
+						if f.Name != "manifest.json" {
+							if !regexp.MustCompile(`^WoWCombatLog[^/\\]*[.]txt$`).MatchString(f.Name) {
+								return "", fmt.Errorf("invalid combat-log member")
+							}
+							name = f.Name
+						}
+					}
+				}
+				if name == "" || adapter == "" {
+					return "", nil
+				}
+			}
+			validated, err := bundle.Check(r, blob, name)
+			if err != nil {
+				return "", fmt.Errorf("receipt %s retained remotely: %w", r.ID, err)
+			}
+			edition := r.Edition
+			if r.Addon == "combatlog" {
+				if !bytes.Contains(validated.Payload[:min(4096, len(validated.Payload))], []byte("COMBAT_LOG_VERSION,")) {
+					return "", fmt.Errorf("not a combat log")
+				}
+				for _, guid := range regexp.MustCompile(`Player-[0-9]+-[0-9A-Fa-f]+`).FindAll(validated.Payload, -1) {
+					token := string(guid)
+					if len(token) != 17 || !strings.HasPrefix(token, "Player-0-0000000") || !strings.ContainsRune("0123456789aAbBcCdD", rune(token[len(token)-1])) {
+						return "", fmt.Errorf("combat log retains player identifiers")
+					}
+				}
+			}
+			region, account := validated.Manifest.Region, validated.Manifest.AccountID
+			if region == "" {
+				region = r.Region
+			}
+			if account == "" {
+				account = validated.Manifest.SourceID
+			}
+			if account == "" {
+				account = r.AccountID
+			}
+			uploaded := r.CreatedAt
+			if uploaded == "" {
+				uploaded = validated.Manifest.Uploaded
+			}
+			at, _ := time.Parse(time.RFC3339Nano, uploaded)
+			in := staging.Submission{Source: "companion", ID: r.ID, Edition: edition, Kind: adapter, Payload: validated.Payload, Filename: name, Receipt: &r, Region: region, AccountID: account, UploadedAt: at}
+			key, err := spool.Put(in)
+			if err != nil {
+				return "", err
+			}
+			return key, nil
+		}()
+		if err != nil {
+			problems = append(problems, err)
+			if ctx.Err() != nil {
+				break
+			}
 			continue
 		}
-		if r.ID == "" || len(r.ID) > 256 {
-			return accepted, fmt.Errorf("invalid companion receipt id")
+		if key != "" {
+			accepted = append(accepted, key)
 		}
-		switch r.Edition {
-		case "anniversary", "classic", "classic_era", "retail", "forever":
-		default:
-			return accepted, fmt.Errorf("unsupported companion client edition %q", r.Edition)
-		}
-		if c.Guard != nil {
-			if err = c.Guard(); err != nil {
-				return accepted, err
-			}
-		}
-		blob, err := c.call(ctx, http.MethodGet, "/v1/ingest/object/"+url.PathEscape(r.ID), nil, bundle.MaxZIP)
-		if err != nil {
-			return accepted, err
-		}
-		validated, err := bundle.Check(r, blob, "WoWCensus.lua")
-		if err != nil {
-			return accepted, fmt.Errorf("receipt %s retained remotely: %w", r.ID, err)
-		}
-		in := staging.Submission{Source: "companion", ID: r.ID, Edition: r.Edition, Kind: Kind, Payload: validated.Payload, Filename: "WoWCensus.lua", Receipt: &r}
-		key, err := spool.Put(in)
-		if err != nil {
-			return accepted, err
-		}
-		accepted = append(accepted, key)
 	}
-	return accepted, nil
+	return accepted, errors.Join(problems...)
 }
 
 // DeliverAcknowledgements is intentionally not called by the development CLI:

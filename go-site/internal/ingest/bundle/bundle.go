@@ -21,19 +21,28 @@ const (
 )
 
 type Receipt struct {
-	ID      string `json:"id"`
-	Edition string `json:"edition"`
-	Kind    string `json:"kind"`
-	SHA256  string `json:"sha256"`
-	ZIPHash string `json:"zip_sha256"`
+	ID        string `json:"id"`
+	Addon     string `json:"addon,omitempty"`
+	CreatedAt string `json:"created_at,omitempty"`
+	ClientID  string `json:"client_id,omitempty"`
+	Region    string `json:"region,omitempty"`
+	AccountID string `json:"account_id,omitempty"`
+	Edition   string `json:"edition"`
+	Kind      string `json:"kind"`
+	SHA256    string `json:"sha256"`
+	ZIPHash   string `json:"zip_sha256"`
 }
 
 type Manifest struct {
-	SHA256  string  `json:"sha256"`
-	Edition string  `json:"edition"`
-	Kind    *string `json:"kind"`
-	Mode    string  `json:"mode"`
-	Rows    *int64  `json:"rows"`
+	SHA256    string  `json:"sha256"`
+	Edition   string  `json:"edition"`
+	Kind      *string `json:"kind"`
+	Mode      string  `json:"mode"`
+	Region    string  `json:"region"`
+	AccountID string  `json:"accountId"`
+	SourceID  string  `json:"sourceId"`
+	Uploaded  string  `json:"uploaded"`
+	Rows      *int64  `json:"rows"`
 }
 
 type Validated struct {

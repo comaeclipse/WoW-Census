@@ -50,7 +50,10 @@ func storeForever(ctx context.Context, tx pgx.Tx, in staging.Submission, r Resul
 		}
 	}
 	if !changed {
-		_, err = tx.Exec(ctx, `UPDATE marketlens_import.forever_armory_profiles SET checked_at=$3 WHERE region=$1 AND character_id=$2 AND COALESCE(checked_at,fetched_at)<$3`, r.Region, characterID, r.FetchedAt)
+		// Hash equality does not imply identity equality after a shared name move.
+		_, err := tx.Exec(ctx, `UPDATE marketlens_import.forever_armory_profiles SET checked_at=$3,identity_id=$4
+          WHERE region=$1 AND character_id=$2 AND COALESCE(checked_at,fetched_at)<$3`, r.Region, characterID, r.FetchedAt, id)
+		// The forward identity trigger emits both owners for every profile kind.
 		return 0, err
 	}
 	ruleset, cls, race, guild := source.Map(p["ruleset"]), source.Map(p["character_class"]), source.Map(p["race"]), source.Map(p["guild"])

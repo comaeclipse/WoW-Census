@@ -32,6 +32,7 @@ import (
 	"wowcensus.io/go-site/internal/ingest/combatlog"
 	"wowcensus.io/go-site/internal/ingest/companion"
 	"wowcensus.io/go-site/internal/ingest/discovery"
+	"wowcensus.io/go-site/internal/ingest/dungeoncatalog"
 	"wowcensus.io/go-site/internal/ingest/dungeons"
 	"wowcensus.io/go-site/internal/ingest/foreverpulse"
 	"wowcensus.io/go-site/internal/ingest/inspects"
@@ -39,6 +40,7 @@ import (
 	"wowcensus.io/go-site/internal/ingest/ledger"
 	"wowcensus.io/go-site/internal/ingest/raiderio"
 	"wowcensus.io/go-site/internal/ingest/receive"
+	"wowcensus.io/go-site/internal/ingest/routing"
 	"wowcensus.io/go-site/internal/ingest/staging"
 	"wowcensus.io/go-site/internal/ingest/tw"
 	"wowcensus.io/go-site/internal/worker/sched"
@@ -61,6 +63,10 @@ func run(ctx context.Context, args []string) error {
 	listen := flags.String("listen", "127.0.0.1:8091", "acceptance API address")
 	file := flags.String("file", "", "submission JSON file; replay accepts a JSON array")
 	rate := flags.Float64("rate", 1, "replay submissions per second; set to twice measured production rate")
+	auctionLimit := flags.Int("auction-limit", 10000, "scheduled markets per edition/region (1..10000)")
+	professionLimit := flags.Int("professions-limit", 1000, "scheduled profession batch (1..1000)")
+	discoveryLimit := flags.Int("discovery-limit", 50, "scheduled guild batch per region (1..100)")
+	hourlyLimit := flags.Int("hourly-limit", 400, "scheduled hourly Armory batch (1..1000)")
 	limit := flags.Int("limit", 20, "maximum companion receipts to pull (1..200)")
 	responses := flags.String("responses", "", "local API response replay JSON; missing resources fail without network")
 	at := flags.String("at", "", "fixed capture timestamp for local API parity replay (RFC3339)")
@@ -76,6 +82,9 @@ func run(ctx context.Context, args []string) error {
 	regions := flags.String("region", "us,eu,kr,tw", "comma-separated API regions")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
+	}
+	if args[0] == "run" && (*hourlyLimit < 1 || *hourlyLimit > 1000 || *professionLimit < 1 || *professionLimit > 1000 || *auctionLimit < 1 || *auctionLimit > 10000 || *discoveryLimit < 1 || *discoveryLimit > 100) {
+		return fmt.Errorf("scheduled job limits are outside their documented budgets")
 	}
 	if args[0] == "migrate" {
 		dsn, err := localDSN()
@@ -312,8 +321,11 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		w := &ingest.Worker{Pool: pool, Spool: s, Adapters: map[string]ingest.Prepare{armory.Kind: armory.Prepare, armory.ResponseKind: armory.PrepareResult}, Plans: map[string]ingest.PreparePlan{companion.Kind: companion.Prepare, inspects.Kind: inspects.PrepareClient, ledger.Kind: ledger.Prepare, combatlog.Kind: combatlog.Prepare, classicplus.Kind: classicplus.Prepare, tw.Kind: tw.Prepare, auctionator.Kind: auctionator.Prepare, foreverpulse.VerifiedKind: foreverpulse.PrepareVerified, foreverpulse.WhoKind: foreverpulse.PrepareWho, dungeons.Kind: dungeons.Prepare, discovery.Kind: discovery.Prepare, auctions.Kind: auctions.WithArchive(archive)}, Logf: log.Printf}
+		w := &ingest.Worker{Pool: pool, Spool: s, Adapters: map[string]ingest.Prepare{armory.Kind: armory.Prepare, armory.ResponseKind: armory.PrepareResult}, Plans: map[string]ingest.PreparePlan{routing.Kind: routing.Prepare, companion.Kind: companion.Prepare, inspects.Kind: inspects.PrepareClient, ledger.Kind: ledger.Prepare, combatlog.Kind: combatlog.Prepare, classicplus.Kind: classicplus.Prepare, tw.Kind: tw.Prepare, auctionator.Kind: auctionator.Prepare, foreverpulse.VerifiedKind: foreverpulse.PrepareVerified, foreverpulse.WhoKind: foreverpulse.PrepareWho, dungeons.Kind: dungeons.Prepare, dungeoncatalog.Kind: dungeoncatalog.Prepare, dungeoncatalog.SaveKind: dungeoncatalog.PrepareSave, discovery.Kind: discovery.Prepare, auctions.CSVKind: auctions.PrepareCSV, auctions.Kind: auctions.WithArchive(archive)}, Logf: log.Printf}
 		w.Guard = func(ctx context.Context) error {
+			if _, err := pool.Exec(ctx, `SELECT marketlens_import.ingest_assert_single_writer()`); err != nil {
+				return err
+			}
 			if err := ingest.CheckDisk(s.Root); err != nil {
 				return err
 			}
@@ -418,6 +430,29 @@ func run(ctx context.Context, args []string) error {
 			}
 		}
 		schedule := jobs.Schedule{Worker: w, Blizzard: lazyAPI(false), RaiderIO: lazyAPI(true), StoragePath: s.Root, Limit: *limit, Regions: strings.Split(*regions, ","), Sources: strings.Split(*sources, ","), Pages: *pages, Expansion: *expansion}
+		schedule.HourlyLimit = *hourlyLimit
+		schedule.AuctionLimit = *auctionLimit
+		schedule.ProfessionLimit = *professionLimit
+		schedule.DiscoveryLimit = *discoveryLimit
+		schedule.ManualSpool, err = staging.Open(s.Root + "/manual")
+		if err != nil {
+			return err
+		}
+		schedule.Companion = func() (*companion.Client, error) {
+			api := config("WOWCENSUS_API")
+			if api == "" {
+				api = "https://api.wowcensus.io"
+			}
+			token := config("WOWCENSUS_INGEST_TOKEN")
+			if token == "" {
+				return nil, fmt.Errorf("WOWCENSUS_INGEST_TOKEN is required")
+			}
+			return &companion.Client{API: api, Token: token, Guard: func() error { return ingest.CheckDisk(s.Root) }}, nil
+		}
+		schedule.Cache = func() (*jobs.CacheRefresher, error) {
+			return &jobs.CacheRefresher{Origin: config("WC_INGEST_CACHE_ORIGIN"), Host: "wowcensus.io", Zone: config("CF_ZONE_ID"), Token: config("CF_API_TOKEN")}, nil
+		}
+		schedule.RemoteAcknowledgements = config("WC_INGEST_REMOTE_ACK") == "true"
 		if *at != "" {
 			captured, err := time.Parse(time.RFC3339Nano, *at)
 			if err != nil {

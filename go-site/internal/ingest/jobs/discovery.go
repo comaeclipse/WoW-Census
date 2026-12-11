@@ -207,7 +207,7 @@ func (r *Runner) BlizzardDiscovery(ctx context.Context, regions []string, limit 
 							return fmt.Errorf("invalid roster member")
 						}
 						m := map[string]any{}
-						for _, field := range []string{"id", "name", "name_search", "surname", "level", "playable_class", "playable_race"} {
+						for _, field := range []string{"id", "name", "name_search", "surname", "level", "playable_class", "playable_race", "last_login_timestamp", "last_login_at"} {
 							if val, ok := ch[field]; ok {
 								m[field] = val
 							}
@@ -219,7 +219,13 @@ func (r *Runner) BlizzardDiscovery(ctx context.Context, regions []string, limit 
 							}
 							m["realm"] = map[string]any{"slug": slug, "name": n}
 						}
-						members[source.Int(ch["id"])] = map[string]any{"character": m}
+						member := map[string]any{"character": m}
+						for _, field := range []string{"last_login_timestamp", "last_login_at"} {
+							if value, ok := source.Map(v)[field]; ok {
+								member[field] = value
+							}
+						}
+						members[source.Int(ch["id"])] = member
 						evidence := k.slug
 						if k.realm != "" {
 							evidence = k.realm + ":" + k.slug

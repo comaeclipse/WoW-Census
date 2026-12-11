@@ -39,6 +39,9 @@ func (r *Runner) now() time.Time {
 	return time.Now().UTC()
 }
 func (r *Runner) wait(ctx context.Context) error {
+	if _, err := r.Worker.Pool.Exec(ctx, `SELECT marketlens_import.ingest_assert_single_writer()`); err != nil {
+		return err
+	}
 	for {
 		var err error
 		if r.Guard != nil {

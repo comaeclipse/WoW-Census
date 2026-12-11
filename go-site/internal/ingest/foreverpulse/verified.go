@@ -138,6 +138,7 @@ func PrepareVerified(_ context.Context, in staging.Submission) ([]ingest.Apply, 
 				return 0, err
 			}
 			var changed int64
+			var activity, listed source.Activity
 			keys := []string{}
 			for i, r := range batch {
 				var oldID int64
@@ -161,8 +162,18 @@ func PrepareVerified(_ context.Context, in staging.Submission) ([]ingest.Apply, 
 				}
 				changed += n
 				if n > 0 {
+					if login, ok := r.row["last_login_at"].(*time.Time); ok {
+						activity.Time(ids[i], login)
+					}
+					listed.Add(ids[i], r.at.Unix())
 					keys = append(keys, strconv.FormatInt(ids[i], 10))
 				}
+			}
+			if err := activity.Record(ctx, tx, "forever", true); err != nil {
+				return 0, err
+			}
+			if err := listed.Record(ctx, tx, "forever", false); err != nil {
+				return 0, err
 			}
 			return changed, feed.Emit(ctx, tx, "character", "forever", keys)
 		})

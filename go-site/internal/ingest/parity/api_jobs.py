@@ -77,7 +77,7 @@ def hourly(args):
     with connect(args.reference) as c,c.cursor() as q:
         for candidate in candidates:
             result=legacy['fetch'](API(),candidate);result['fetched_at']=AT
-            legacy['save'](q,candidate,result,run_id,False)
+            legacy['save'](q,candidate,result,run_id,True)
     env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
     run([args.binary,'hourly-armory','-limit','2','-spool',args.inputs/'native-spool','-responses',response_file,'-at',AT],env)
     report=compare(args.native,args.reference,['character_armory_profiles','character_armory_snapshots','character_armory_items','forever_armory_profiles','forever_armory_snapshots','forever_armory_items','forever_armory_talents','armory_item_variants','character_armory_gear','character_armory_equipped','character_armory_equipment_chars','character_armory_profession_tiers','character_armory_professions','character_armory_profession_chars','character_armory_titles','character_armory_slim','character_armory_builds','character_armory_details','forever_armory_item_variants','forever_armory_gear','forever_armory_equipped','forever_armory_equipment_chars','forever_talent_tooltips'])
@@ -124,7 +124,7 @@ def auctions(args):
     finally:c.close()
     env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
     run([args.binary,'daily-auctions','-limit','2','-source','retail,mop-classic,forever','-region','us','-spool',args.inputs/'native-auction-spool','-responses',response_file,'-at',AT],env)
-    report=compare(args.native,args.reference,['local_auction_snapshots','datasets'])
+    report=compare(args.native,args.reference,['local_auction_snapshots','history','datasets'])
     (args.inputs/'auction-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report['tables']))
     if report['differences']:raise SystemExit(1)
 
@@ -345,7 +345,22 @@ def tw(args):
     if report['differences']:raise SystemExit(1)
 
 
+def sellers(args):
+    raw=b'WoWCensusDB={realms={["eu:retail:Seller Realm-Alliance"]={identity={region="eu",game="retail",regionID=3,realmName="Seller Realm",faction="Alliance"},lastSellerScanStats={ownerCoverage=0.625},sellers={["Hero-Seller Realm"]={firstSeen=1794000000,lastSeen=1794001000,seenCount=2,listings={["1"]={q=2,l=10},["2"]={q=3,l=20}},hist={{t=1794001000,items=2,qty=5,value=80}}}}}}}'
+    source=args.inputs/'seller-source.lua';source.write_bytes(raw)
+    body=json.loads(run(['node','tools/export-realm-from-savedvariables.js',source,'--realm=eu:retail:Seller Realm-Alliance','--sellers','--flavor=retail']))
+    legacy=runpy.run_path(str(REPO/'tools/import-savedvariables-pg.py'))
+    with connect(args.reference) as conn:
+        db=legacy['PgDb'](conn);db.execute('SET search_path TO marketlens_import');legacy['legacy'].import_sellers(db,body,'retail')
+    envelope=args.inputs/'seller-submission.json';envelope.write_text(json.dumps({'source':'parity-sellers','id':'seller-fixture','edition':'retail','kind':'wowcensus_save_v1','payload':base64.b64encode(raw).decode()}),encoding='utf-8')
+    env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
+    run([args.binary,'import','-file',envelope,'-spool',args.inputs/'native-seller-spool'],env)
+    report=compare(args.native,args.reference,['sellers','seller_listings'])
+    (args.inputs/'seller-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(report))
+    if report['differences']:raise SystemExit(1)
+
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions','discovery','market','ledger','combatlog','classicplus','auctionator','foreverpulse','dungeons','tw']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions,'discovery':discovery,'market':market,'ledger':ledger,'combatlog':combatlog,'classicplus':classicplus,'auctionator':auctionator,'foreverpulse':foreverpulse,'dungeons':dungeons,'tw':tw}[args.job](args)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('job',choices=['hourly','auctions','professions','discovery','market','ledger','combatlog','classicplus','auctionator','foreverpulse','dungeons','tw','sellers']);p.add_argument('--native',required=True);p.add_argument('--reference',required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--binary',type=Path,required=True);args=p.parse_args();{'hourly':hourly,'auctions':auctions,'professions':professions,'discovery':discovery,'market':market,'ledger':ledger,'combatlog':combatlog,'classicplus':classicplus,'auctionator':auctionator,'foreverpulse':foreverpulse,'dungeons':dungeons,'tw':tw,'sellers':sellers}[args.job](args)
 
 if __name__=='__main__':main()

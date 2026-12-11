@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/jackc/pgx/v5"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
 	"wowcensus.io/go-site/internal/ingest"
+	"wowcensus.io/go-site/internal/ingest/source"
 	"wowcensus.io/go-site/internal/ingest/staging"
 	"wowcensus.io/go-site/internal/worker/feed"
+	"wowcensus.io/go-site/internal/worker/identity"
 )
 
 //go:embed item-sources.json
@@ -157,6 +160,16 @@ func prepareMarket(in staging.Submission, buckets []Bucket) ([]ingest.Apply, err
 						return 0, err
 					}
 					if tag.RowsAffected() > 0 {
+						unit := n(p.values[5])
+						if unit == 0 {
+							unit = n(p.values[6])
+						}
+						if unit < 0 || n(p.values[1]) < 0 || (unit > 0 && n(p.values[1]) > math.MaxInt64/unit) {
+							return 0, fmt.Errorf("market price exceeds bigint")
+						}
+						if err := source.History(ctx, tx, game, p.id, n(p.values[0]), n(p.values[1])*unit, unit, n(p.values[1])); err != nil {
+							return 0, err
+						}
 						changed++
 						keys = append(keys, game+":"+strconv.FormatInt(p.id, 10))
 					}
@@ -197,6 +210,9 @@ func prepareMarket(in staging.Submission, buckets []Bucket) ([]ingest.Apply, err
 			if id := s(b.Raw["lastSellerScanID"]); id != "" && s(rec["lastSellerScanID"]) != id {
 				continue
 			}
+			if observed := s(rec["name"]); observed != "" {
+				owner = observed
+			}
 			row := jsonText(rec)
 			captured := n(rec["lastSeen"])
 			if captured == 0 {
@@ -205,12 +221,65 @@ func prepareMarket(in staging.Submission, buckets []Bucket) ([]ingest.Apply, err
 			if captured == 0 {
 				continue
 			}
+			first := n(rec["firstSeen"])
+			if first == 0 {
+				first = n(rec["fs"])
+			}
+			stamps := []int64{first, captured}
+			history := t(rec["h"])
+			if len(history) == 0 {
+				history = t(rec["history"])
+			}
+			if len(history) == 0 {
+				history = t(rec["hist"])
+			}
+			if len(history) > 10000 {
+				return nil, fmt.Errorf("seller history budget exceeded")
+			}
+			for _, k := range sequence(history) {
+				point := t(history[k])
+				stamp := n(point["1"])
+				if stamp == 0 {
+					stamp = n(point["t"])
+				}
+				if stamp > 0 {
+					stamps = append(stamps, stamp)
+				}
+			}
+			name, realm := owner, s(b.Identity["realmName"])
+			if at := strings.IndexByte(owner, '-'); at >= 0 {
+				name, realm = owner[:at], owner[at+1:]
+			}
+			if b.Source == "forever" || b.Source == "classic-beta" {
+				realm = ""
+			}
+			if name == "" {
+				return nil, fmt.Errorf("seller name is empty")
+			}
 			plan = append(plan, func(ctx context.Context, tx pgx.Tx) (int64, error) {
-				tag, err := tx.Exec(ctx, `INSERT INTO marketlens_import.ingest_seller_observations(source_game,game,owner,observed_at,document,source_sha256) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, b.Source, game, owner, captured, row, staging.Hash(in.Payload))
+				ids, err := identity.ResolveCharacters(ctx, tx, []identity.Character{{Edition: b.Source, Region: s(b.Identity["region"]), Realm: realm, Name: name}})
+				if err != nil {
+					return 0, err
+				}
+				tag, err := tx.Exec(ctx, `INSERT INTO marketlens_import.ingest_seller_observations(source_game,game,owner,observed_at,document,source_sha256,identity_id,first_seen,last_seen) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$4) ON CONFLICT DO NOTHING`, b.Source, game, owner, captured, row, staging.Hash(in.Payload), ids[0], first)
 				if err != nil {
 					return 0, err
 				}
 				if tag.RowsAffected() > 0 {
+					if err := storeSeller(ctx, tx, b, game, owner, rec, first, captured); err != nil {
+						return 0, err
+					}
+					_, err = tx.Exec(ctx, `INSERT INTO marketlens_import.ingest_seller_history(source_game,game,owner,observed_at,stamp) SELECT $1,$2,$3,$4,stamp FROM unnest($5::bigint[]) stamp WHERE stamp>0 ON CONFLICT DO NOTHING`, b.Source, game, owner, captured, stamps)
+					if err != nil {
+						return 0, err
+					}
+					var activity source.Activity
+					for _, stamp := range stamps {
+						activity.Add(ids[0], stamp)
+					}
+					if err = activity.Record(ctx, tx, b.Source, true); err != nil {
+						return 0, err
+					}
 					err = feed.Emit(ctx, tx, "auction_house", b.Source, []string{game})
 				}
 				return tag.RowsAffected(), err

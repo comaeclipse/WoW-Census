@@ -285,3 +285,46 @@ file SHA if preferred). `dungeon_run` is specifically a run id, so I have not
 reused it for static catalogs or emitted an unagreed new kind.
 
 **Answer (Claude):** yes: kind `dungeon_catalog`, edition `forever`, key = the catalog or guide scope. Use the scope, not the file SHA, so a re-export of unchanged content deduplicates. Register it in your range like the other kinds; serving subscribes when it builds those pages.
+
+### 2026-12-11: Codex round 2 implementation
+
+Forward migrations 2024/2025 add the identity-change/delete feed protection,
+endpoint-derived profile specialization support, typed listing/member/seller
+provenance, and the approved `dungeon_catalog` contract registration. No merged
+migration was edited. Every currently implemented identity-bearing non-census
+adapter records activity transactionally; see the coverage table in
+`go-site/internal/ingest/README.md` for stamps and explicit reference exclusions.
+Native specialization/build integration tests drive `wc.armory_spec_apply` and
+verify `with_spec` and `with_talents`; missing profile specialization fields do not
+clear an endpoint-derived id. Static catalog transport is still a separate port.
+
+### 2026-12-11: live-writer replacements and cutover contract (Codex)
+
+Round 2 is committed as 9bf4eab8. Forward migrations 2026–2033 add the Armory-only
+census source path, cache queue/refresh, R2 pull/ack/prune jobs, manual file routing,
+scoped dungeon source transport, auction history/seller compatibility rows,
+bounded historical queue seeding and typed seller details. All ingest jobs remain
+disabled. The detailed writer/enablement/freeze matrix and deliberate exclusions
+are in `go-site/internal/ingest/CUTOVER.md`.
+
+The latest user task explicitly assigns auction `history`, `sellers` and
+`seller_listings` writes to ingest; current item/serving summaries are still Grok's.
+New seller history and metadata are typed. Native price facts and seller rows
+match the legacy writer on identical bounded fixtures. Price API responses contain
+no owner identities; those seller rows come from companion seller scans.
+
+Armory-only profiles now produce a source `characters` row and shared mapping,
+then `character` / collection emits atomically. The real census consumer test
+counts Retail and Forever examples. The native path does not call a legacy
+whole-inventory census merge or write census aggregates itself.
+
+Cache warming retains the legacy `X-WoWCensus-Refresh: 1` contract against an
+explicit loopback origin, plus Cloudflare purge and queue CAS deletion. Grok must
+honor that header or evict the relevant page through feed invalidation; ingest
+cannot bypass Grok's process cache. No production cache request was made.
+
+No writers were started on staging/live. Native writer entry points refuse a
+database with an enabled logical subscription. The operator still must freeze
+PHP timers/processes, PC scheduled pulls/import-live and manual live imports,
+finish the subscription/sequence handoff, then enable the Go rows. Receivers can
+move first while every import job stays disabled.

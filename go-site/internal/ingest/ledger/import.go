@@ -344,6 +344,11 @@ func decode(in staging.Submission) (string, string, []event, error) {
 		return "", "", nil, err
 	}
 	globals = map[string]any(lua)
+	if _, ok := globals["WoWCensusDB"]; !ok {
+		if old, ok := globals["MarketLensDB"]; ok {
+			globals["WoWCensusDB"] = old
+		}
+	}
 	if raw, ok := globals["WoWCensusDB"]; ok {
 		db := obj(raw)
 		market := obj(db["market"])

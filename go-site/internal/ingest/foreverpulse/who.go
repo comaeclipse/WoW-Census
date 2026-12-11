@@ -168,6 +168,7 @@ func PrepareWho(_ context.Context, in staging.Submission) ([]ingest.Apply, error
 				return 0, err
 			}
 			var changed int64
+			var activity source.Activity
 			keys := []string{}
 			for i, r := range batch {
 				var class, race, guild, zone string
@@ -188,8 +189,16 @@ func PrepareWho(_ context.Context, in staging.Submission) ([]ingest.Apply, error
 				}
 				changed += tag.RowsAffected()
 				if tag.RowsAffected() > 0 {
+					var last time.Time
+					if err := tx.QueryRow(ctx, `SELECT last_observed_at FROM marketlens_import.external_who_batches WHERE scope_id=$1 AND batch_id=$2`, scopeID, r.Batch).Scan(&last); err != nil {
+						return 0, err
+					}
+					activity.Add(ids[i], last.Unix())
 					keys = append(keys, strconv.FormatInt(ids[i], 10))
 				}
+			}
+			if err := activity.Record(ctx, tx, "forever", true); err != nil {
+				return 0, err
 			}
 			return changed, feed.Emit(ctx, tx, "character", "forever", keys)
 		})

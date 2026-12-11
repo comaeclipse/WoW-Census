@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 	"wowcensus.io/go-site/internal/ingest"
+	"wowcensus.io/go-site/internal/ingest/source"
 	"wowcensus.io/go-site/internal/ingest/staging"
 	"wowcensus.io/go-site/internal/worker/feed"
 )
@@ -289,6 +290,19 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 					return 0, err
 				}
 				if tag.RowsAffected() > 0 {
+					if c.Source != "forever-unmapped" {
+						value, average := p.value, p.value/p.q
+						if forever {
+							average = med
+							if average == 0 {
+								average = p.value / p.q
+							}
+							value = average * p.q
+						}
+						if err := source.History(ctx, tx, c.Game, id, captured, value, average, p.q); err != nil {
+							return 0, err
+						}
+					}
 					changed++
 					keys = append(keys, c.Game+":"+strconv.FormatInt(id, 10))
 				}
@@ -311,6 +325,12 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 			return 0, err
 		}
 		if tag.RowsAffected() > 0 {
+			page := map[string]string{"retail": "/retail/auctionhouse", "mop-classic": "/mop/auctionhouse", "forever": "/forever/auctionhouse", "forever-unmapped": "/forever/auctionhouse"}[c.Source]
+			if page != "" {
+				if _, err = tx.Exec(ctx, `INSERT INTO marketlens_import.hourly_armory_cache(path) VALUES($1) ON CONFLICT(path) DO UPDATE SET queued_at=excluded.queued_at`, page); err != nil {
+					return 0, err
+				}
+			}
 			if err = feed.Emit(ctx, tx, "auction_house", c.Source, []string{c.Game}); err != nil {
 				return 0, err
 			}

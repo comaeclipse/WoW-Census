@@ -48,7 +48,11 @@ func Decode(payload []byte, edition string) ([]Bucket, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, ok := globals["WoWCensusDB"].(table)
+	raw, exists := globals["WoWCensusDB"]
+	if !exists {
+		raw = globals["MarketLensDB"]
+	}
+	db, ok := raw.(table)
 	if !ok {
 		return nil, fmt.Errorf("WoWCensusDB is required")
 	}
@@ -58,7 +62,7 @@ func Decode(payload []byte, edition string) ([]Bucket, error) {
 		}
 	}
 	for name, v := range globals {
-		if name != "WoWCensusDB" && len(t(v)) > 0 {
+		if name != "WoWCensusDB" && name != "MarketLensDB" && name != "NameplateInspectDB" && len(t(v)) > 0 {
 			return nil, fmt.Errorf("unimplemented additional save %s", name)
 		}
 	}

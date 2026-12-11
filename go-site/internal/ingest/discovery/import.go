@@ -86,6 +86,32 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 		}
 		batch := rows[start:end]
 		plans = append(plans, func(ctx context.Context, tx pgx.Tx) (int64, error) {
+			var listed source.Activity
+			var listingChanged int64
+			listingInputs := make([]identity.Character, len(batch))
+			for i, v := range batch {
+				listingInputs[i] = identity.Character{Edition: c.Source, Region: v.Region, Realm: v.Realm, Name: v.Name, ArmoryID: v.CharacterID}
+			}
+			listingIDs, err := identity.ResolveCharacters(ctx, tx, listingInputs)
+			if err != nil {
+				return 0, err
+			}
+			for i, v := range batch {
+				n, err := source.Upsert(ctx, tx, "ingest_character_listings", []string{"source_game", "provider", "region", "realm_key", "name_key", "scope"}, map[string]any{"source_game": c.Source, "provider": c.Provider, "region": v.Region, "realm_key": strings.ToLower(v.Realm), "name_key": strings.ToLower(v.Name), "scope": v.Feed + ":" + v.Evidence, "identity_id": listingIDs[i], "observed_at": c.At}, "excluded.observed_at>ingest_character_listings.observed_at")
+				if err != nil {
+					return 0, err
+				}
+				if n > 0 {
+					listingChanged += n
+					listed.Add(listingIDs[i], c.At.Unix())
+					if err = feed.Emit(ctx, tx, "character", c.Source, []string{strconv.FormatInt(listingIDs[i], 10)}); err != nil {
+						return 0, err
+					}
+				}
+			}
+			if err := listed.Record(ctx, tx, c.Source, false); err != nil {
+				return 0, err
+			}
 			active := []Character{}
 			for _, v := range batch {
 				var known bool
@@ -104,15 +130,15 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 					active = append(active, v)
 				}
 			}
-			inputs := make([]identity.Character, len(active))
+			byName := map[string]int64{}
+			for i, v := range batch {
+				byName[v.Region+"\n"+v.Realm+"\n"+v.Name] = listingIDs[i]
+			}
+			ids := make([]int64, len(active))
 			for i, v := range active {
-				inputs[i] = identity.Character{Edition: c.Source, Region: v.Region, Realm: v.Realm, Name: v.Name, ArmoryID: v.CharacterID}
+				ids[i] = byName[v.Region+"\n"+v.Realm+"\n"+v.Name]
 			}
-			ids, err := identity.ResolveCharacters(ctx, tx, inputs)
-			if err != nil {
-				return 0, err
-			}
-			var changed int64
+			changed := listingChanged
 			for i, v := range active {
 				tag, err := tx.Exec(ctx, `INSERT INTO marketlens_import.hourly_armory_queue(source,region,realm,name,realm_key,name_key) VALUES($1,$2,$3,$4,lower($3),lower($4)) ON CONFLICT DO NOTHING`, c.Source, v.Region, v.Realm, v.Name)
 				if err != nil {
@@ -149,6 +175,11 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 			return changed, nil
 		})
 	}
+	memberPlans, err := prepareMembers(c)
+	if err != nil {
+		return nil, err
+	}
+	plans = append(plans, memberPlans...)
 	// Cursor/check completion is final, so a crash cannot skip unstored rows.
 	plans = append(plans, func(ctx context.Context, tx pgx.Tx) (int64, error) {
 		var changed int64

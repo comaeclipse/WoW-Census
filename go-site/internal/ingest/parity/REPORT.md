@@ -146,3 +146,28 @@ hashes match, excluding only import timestamps and native identity ids. Python's
 candidate-queue option is disabled for the comparison; native incrementally
 queues the same incoming names in `hourly_armory_queue`. Tests cover merged
 sightings, conflicting name slugs, resolved ids and zero duplicate emissions.
+
+## Final writer replay (2026-12-11)
+
+Fresh local `wc_test_codex_writer_native` / `wc_test_codex_writer_python` fixtures
+replayed retained hourly/profession captures and bounded discovery/auction inputs.
+The older schema dump is fixture scaffolding only; the native current column
+contract remains the captured live CSV and write-time triggers.
+
+- Hourly: 72 matching source/typed rows across 23 compared tables. Empty talent
+  tables in the retained fixture remain covered by the native nonempty class-tree
+  integration test, which drives actual spec/talent counter application.
+- Auctions: ten snapshot rows, eight daily history rows and four market datasets
+  match the actual Python job by count and row hash.
+- Sellers: the real Node export + Python writer and Go importer match one seller
+  and two listings exactly, including first/last seen, quantities/value and history.
+- Professions and Blizzard/Raider.IO discovery replays report no source differences;
+  the previously documented operational timestamp exclusions still apply.
+- Discord's PHP `ds_submit` was executed locally on the same raw save bytes; the
+  received/MD5/thanks text matches exactly. Signature/immediate JSON response bytes,
+  deferred reply retry, duplicate and storage-failure tests run without a database.
+
+Artifacts are under `MarketLensData/go-native/writer-parity`; no live endpoint or
+subscriber was written. Source-only gold disables consumers in that isolated
+fixture to avoid lag guards while there is no worker. Integration tests separately
+run the actual census/spec consumers and source-transaction rollback checks.

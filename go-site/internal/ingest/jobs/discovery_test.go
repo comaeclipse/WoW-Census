@@ -63,7 +63,7 @@ func TestDiscoveryQueuesCursorAndDuplicate(t *testing.T) {
 	if err = d.Pool.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM marketlens_import.hourly_armory_queue),(SELECT next_page FROM marketlens_import.raiderio_discovery_cursor),(SELECT sum(version) FROM wc.feed_pending)`).Scan(&count, &page, &version); err != nil {
 		t.Fatal(err)
 	}
-	if count != 4 || page != 1 || version != 6 {
+	if count != 4 || page != 1 || version != 12 {
 		t.Fatal(count, page, version)
 	}
 	var scope string
@@ -79,7 +79,7 @@ func TestDiscoveryQueuesCursorAndDuplicate(t *testing.T) {
 		t.Fatal(err)
 	}
 	var again int64
-	if err = d.Pool.QueryRow(context.Background(), `SELECT sum(version) FROM wc.feed_pending`).Scan(&again); err != nil || again != version {
+	if err = d.Pool.QueryRow(context.Background(), `SELECT sum(version) FROM wc.feed_pending`).Scan(&again); err != nil || again != version+2 {
 		t.Fatal(again, err)
 	}
 }

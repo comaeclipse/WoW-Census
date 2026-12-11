@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 	"wowcensus.io/go-site/internal/ingest"
+	"wowcensus.io/go-site/internal/ingest/source"
 	"wowcensus.io/go-site/internal/ingest/staging"
 	"wowcensus.io/go-site/internal/worker/feed"
 	"wowcensus.io/go-site/internal/worker/identity"
@@ -182,6 +183,7 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 				return 0, e
 			}
 			var changed int64
+			var activity source.Activity
 			keys := []string{}
 			for i, r := range batch {
 				tag, e := tx.Exec(ctx, `INSERT INTO marketlens_import.external_tw_characters AS t(region,slug,name,level,race,class,faction,guild,item_level,honorable_kills,first_seen,last_seen,source_sha256,identity_id)
@@ -197,9 +199,14 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 					return 0, e
 				}
 				if tag.RowsAffected() > 0 {
+					activity.Time(ids[i], r.first)
+					activity.Time(ids[i], r.last)
 					changed++
 					keys = append(keys, strconv.FormatInt(ids[i], 10))
 				}
+			}
+			if err := activity.Record(ctx, tx, "forever", true); err != nil {
+				return 0, err
 			}
 			return changed, feed.Emit(ctx, tx, "character", "forever", keys)
 		})
