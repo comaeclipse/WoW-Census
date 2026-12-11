@@ -78,7 +78,7 @@ func PrepareResult(ctx context.Context, in staging.Submission) (ingest.Apply, er
 	var base ingest.Apply
 	if r.Source != "forever" {
 		b, _ := json.Marshal([]Record{{Source: r.Source, PublicID: r.PublicID, Region: r.Region, Realm: r.Realm, RealmSlug: r.RealmSlug, Name: r.Name, NameSlug: r.NameSlug, FetchedAt: r.FetchedAt, Profile: r.Profile}})
-		base, err = Prepare(ctx, staging.Submission{ID: in.ID, Edition: r.Source, Payload: b})
+		base, err = prepareProfiles(ctx, staging.Submission{ID: in.ID, Edition: r.Source, Payload: b}, identity.ResolveCharacters, false)
 		if err != nil {
 			return nil, err
 		}
@@ -134,7 +134,7 @@ func PrepareResult(ctx context.Context, in staging.Submission) (ingest.Apply, er
 					continue
 				}
 				var old []byte
-				err := tx.QueryRow(ctx, "SELECT "+col+" FROM marketlens_import.character_armory_snapshots WHERE source_game=$1 AND region=$2 AND character_id=$3 AND "+col+" IS NOT NULL AND snapshot_at<$4 ORDER BY snapshot_at DESC LIMIT 1", r.Source, r.Region, characterID, r.FetchedAt).Scan(&old)
+				err := tx.QueryRow(ctx, `SELECT d.document FROM marketlens_import.ingest_armory_document_refs r JOIN marketlens_import.ingest_armory_documents d USING(content_sha256) WHERE r.source_game=$1 AND r.region=$2 AND r.character_id=$3 AND r.checked_at<=$4 AND r.endpoint=$5`, r.Source, r.Region, characterID, r.FetchedAt, endpoint).Scan(&old)
 				if err != nil && err != pgx.ErrNoRows {
 					return 0, err
 				}
@@ -162,20 +162,12 @@ func PrepareResult(ctx context.Context, in staging.Submission) (ingest.Apply, er
 			if err != nil {
 				return 0, err
 			}
-			var oldHash string
-			var checked time.Time
-			err = tx.QueryRow(ctx, `SELECT content_sha256,checked_at FROM marketlens_import.ingest_armory_documents WHERE source_game=$1 AND region=$2 AND character_id=$3 AND endpoint=$4 FOR UPDATE`, r.Source, r.Region, characterID, endpoint).Scan(&oldHash, &checked)
-			if err != nil && err != pgx.ErrNoRows {
+
+			updated, err := retainDocument(ctx, tx, r.Source, r.Region, characterID, endpoint, source.Hash(doc), r.FetchedAt, raw)
+			if err != nil {
 				return 0, err
 			}
-			if err == nil && !r.FetchedAt.After(checked) {
-				continue
-			}
-			hash := source.Hash(doc)
-			if oldHash != hash {
-				if _, err = source.Upsert(ctx, tx, "ingest_armory_documents", []string{"source_game", "region", "character_id", "endpoint"}, map[string]any{"source_game": r.Source, "region": r.Region, "character_id": characterID, "endpoint": endpoint, "content_sha256": hash, "checked_at": r.FetchedAt, "document": string(raw)}, "excluded.checked_at>ingest_armory_documents.checked_at"); err != nil {
-					return 0, err
-				}
+			if updated {
 				anyDocument = true
 				if endpoint == "profile" {
 					profileChanged = true
@@ -185,10 +177,6 @@ func PrepareResult(ctx context.Context, in staging.Submission) (ingest.Apply, er
 				}
 				if endpoint == "professions" {
 					professionChanged = true
-				}
-			} else {
-				if _, err = tx.Exec(ctx, `UPDATE marketlens_import.ingest_armory_documents SET checked_at=$5 WHERE source_game=$1 AND region=$2 AND character_id=$3 AND endpoint=$4 AND checked_at<$5`, r.Source, r.Region, characterID, endpoint, r.FetchedAt); err != nil {
-					return 0, err
 				}
 			}
 			if endpoint != "profile" {

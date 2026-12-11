@@ -121,3 +121,19 @@ on one run, eight boss kills and 12 loot rows (21 source rows total), with no fi
 exclusions. Cross-uploader grouping is worker-owned; this single-upload fixture's
 required legacy group_key equals its run key. Duplicate integration tests verify
 unchanged source facts do not emit again.
+
+## Live typed Armory storage recheck
+
+Fresh isolated `wc_test_codex_typed_native` / `wc_test_codex_typed_python` databases
+replayed the same hourly captures with live write-time typing enabled. All 72
+rows across 23 audited source/typed tables match (some tables are empty in this
+bounded fixture). Equipment variants/gear/equipped slots, titles, details and
+slim source rows are included. Professions replay also matches with the existing
+unchanged-profile timestamp policy. Reports are in the separate `typed-parity`
+artifact directory, preserving the earlier reports.
+
+Integration tests compare live CSV types/nullability for profile, snapshot,
+gear/variant, profession-tier/title/slim/build and Forever talent columns. A
+nonempty fixture proves two source scopes share equipment/profession bodies in
+the hash store (four blobs, six refs), typed rows are filled, raw standard
+snapshot columns are cleared and full profile bodies are not retained there.

@@ -80,7 +80,7 @@ def hourly(args):
             legacy['save'](q,candidate,result,run_id,False)
     env=dict(os.environ,WC_INGEST_DATABASE_URL=f'postgres://wc_ingest@127.0.0.1:5433/{args.native}?sslmode=disable')
     run([args.binary,'hourly-armory','-limit','2','-spool',args.inputs/'native-spool','-responses',response_file,'-at',AT],env)
-    report=compare(args.native,args.reference,['character_armory_profiles','character_armory_snapshots','character_armory_items','forever_armory_profiles','forever_armory_snapshots','forever_armory_items','forever_armory_talents'])
+    report=compare(args.native,args.reference,['character_armory_profiles','character_armory_snapshots','character_armory_items','forever_armory_profiles','forever_armory_snapshots','forever_armory_items','forever_armory_talents','armory_item_variants','character_armory_gear','character_armory_equipped','character_armory_equipment_chars','character_armory_profession_tiers','character_armory_professions','character_armory_profession_chars','character_armory_titles','character_armory_slim','character_armory_builds','character_armory_details','forever_armory_item_variants','forever_armory_gear','forever_armory_equipped','forever_armory_equipment_chars','forever_talent_tooltips'])
     (args.inputs/'hourly-parity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps(report['tables']))
     if report['differences']:raise SystemExit(1)

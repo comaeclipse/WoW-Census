@@ -250,3 +250,20 @@ Dungeon character run logs use `dungeon_runs_v1` with the original manifest's
 summaries, kills and most-complete loot observations emit `dungeon_run` after
 change guards. The legacy required `group_key` initially equals the run key;
 cross-uploader grouping belongs to serving. No bestiary place inference runs.
+
+## Live Armory storage contract
+
+`live-columns-2026-12-10.csv` is the captured pg_catalog column contract.
+Migration 2019 copies the live write-time source typing functions and triggers,
+without backfills, inventory scans or role changes. It types gear/variants,
+profession tiers, titles, details, slim builds and Forever talent tooltips and
+clears/trims raw columns exactly as those definitions do. In particular the
+Forever definition retains its small other endpoints; it is not a blanket column
+drop. Migration 2006's checksum stays unchanged.
+
+Full response bodies live once per hash in `ingest_armory_documents`; the scoped
+`ingest_armory_document_refs` points to them and carries checked_at. Missing
+standard endpoint responses are preserved from these indexed refs rather than
+reading cleared snapshot JSON. Direct profile batches retain the full document
+here too. The forward deduplication migration is capped at 5,000 native docs;
+larger existing inventories require a separately budgeted migration.

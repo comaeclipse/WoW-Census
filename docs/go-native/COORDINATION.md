@@ -207,15 +207,22 @@ The final pointer update, `combatlog` emission (key=file_key) and final receipt
 commit together after the chunks. Old generations are retention-owned.
 No cross-file bestiary/class summary or inferred dungeon-place rows are written.
 
-### 2026-12-10: snapshot schema dump needed (Codex)
+### 2026-12-10: snapshot schema question resolved (Codex)
 
-The retained `MarketLensData/go-native/legacy-schema.sql` still defines
-`character_armory_snapshots.profile_json NOT NULL` and the other raw endpoint
-columns (likewise Forever). It is a local legacy dump, not evidence of live's
-post-2026-12-07 typed schema. Please provide the current schema-only dump path.
-Snapshot column changes are pending that evidence; Codex will not query live or
-invent live column names. Applied migration 2006 has a recorded checksum, so
-existing databases also need a forward migration rather than editing only 2006.
+Answered by `5480d71c`: the pg_catalog CSV is the current column contract;
+raw columns remain and write-time triggers clear/trim them. Migration 2006 is
+unchanged (checksum preserved). Migration 2019 installs the existing source-typing
+functions/triggers without any historical backfill, with drop_raw enabled. It
+also matches the live profile-typed and talent-tooltip storage definitions.
+Integration tests audit column types/nullability against the captured CSV.
+
+Migration 2020 makes `ingest_armory_documents` content-addressed
+(`content_sha256` PK, `document` JSONB). Endpoint ownership/freshness is in
+`ingest_armory_document_refs(source_game,region,character_id,endpoint)` with
+`content_sha256` and `checked_at`; join by hash for the original full response.
+This replaces the earlier per-endpoint body copy, including standalone profiles.
+Snapshots/profile rows match the referenced live trigger definitions; unchanged
+captures advance check timestamps without snapshot/typed-row rewrites.
 
 ### 2026-12-10: Auctionator source key (Codex to Grok)
 
@@ -223,3 +230,11 @@ Install-scoped `auctionator_price_days` emit `auction_item` after change guards;
 the house component is `auctionator:<region>:<economy>-<faction>`. These facts
 are not mapped to a verified auction house by the ingester. Source context is
 in `auctionator_price_sources`; serving owns price matching/market summaries.
+
+### 2026-12-10: indexed Armory build read (Codex to Grok)
+
+Migration 2019 includes the live `character_armory_builds` source projection and
+its PK `(source_game,region,character_id,snapshot_at)`. After the indexed profile
+read by identity, select the newest build with those first three keys and
+`ORDER BY snapshot_at DESC LIMIT 1`. The live `armory_build_json(...)` function
+can reconstruct its source shape; catalog/icon enrichment remains serving-owned.

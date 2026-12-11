@@ -71,7 +71,10 @@ func Prepare(ctx context.Context, in staging.Submission) (ingest.Apply, error) {
 	return prepare(ctx, in, identity.ResolveCharacters)
 }
 
-func prepare(_ context.Context, in staging.Submission, resolve Resolve) (ingest.Apply, error) {
+func prepare(ctx context.Context, in staging.Submission, resolve Resolve) (ingest.Apply, error) {
+	return prepareProfiles(ctx, in, resolve, true)
+}
+func prepareProfiles(_ context.Context, in staging.Submission, resolve Resolve, keepDocuments bool) (ingest.Apply, error) {
 	if len(in.Payload) > 8<<20 {
 		return nil, fmt.Errorf("profile batch exceeds 8 MiB")
 	}
@@ -324,6 +327,11 @@ func prepare(_ context.Context, in staging.Submission, resolve Resolve) (ingest.
 				 WHERE source_game=$1 AND region=$2 AND character_id=$3
 				 AND $4>COALESCE(checked_at,fetched_at)`, r.Source, r.Region, p.ID, r.FetchedAt)
 				if err != nil {
+					return 0, err
+				}
+			}
+			if keepDocuments {
+				if _, err := retainDocument(ctx, tx, r.Source, r.Region, p.ID, "profile", v.hash, r.FetchedAt, r.Profile); err != nil {
 					return 0, err
 				}
 			}
