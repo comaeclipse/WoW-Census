@@ -34,14 +34,17 @@ func TestItemWearConcurrentBatches(t *testing.T) {
 	gear := func(round int) {
 		t.Helper()
 		d.Exec(t, `DELETE FROM marketlens_import.character_armory_gear WHERE source_game = 'classic'`)
+		d.Exec(t, fmt.Sprintf(`UPDATE marketlens_import.character_armory_profiles
+			SET level = 50 + (character_id + %d) %% 11, class_id = 1 + (character_id + %d) %% 3
+			WHERE source_game = 'classic'`, round, round))
 		for c := 0; c < chars; c++ {
 			for s := 0; s < (c+round)%len(slots)+1; s++ {
 				item := (c*7 + s*5 + round*3) % items
 				d.Exec(t, fmt.Sprintf(`INSERT INTO marketlens_import.character_armory_gear
 					(source_game, region, character_id, ord, slot_type, item_id, variant_id, ilvl, enchants)
-					SELECT 'classic', 'us', %d, %d, '%s', %d, variant_id, 80, '{}'
+					SELECT 'classic', 'us', %d, %d, '%s', %d, variant_id, 80, '%s'
 					FROM marketlens_import.armory_item_variants WHERE variant_key = 'v%d'`,
-					500+c, s, slots[s], 1000+item, item))
+					500+c, s, slots[s], 1000+item, map[bool]string{true: "{Enchanted: +5}", false: "{}"}[(c+s+round)%2 == 0], item))
 			}
 		}
 	}
@@ -86,5 +89,35 @@ func TestItemWearConcurrentBatches(t *testing.T) {
 		if bad != 0 {
 			t.Fatalf("round %d: %d item or slot totals differ from a recount", round, bad)
 		}
+		if n := wearDrift(t, d); n != 0 {
+			t.Fatalf("round %d: %d wear/split rows differ from a full recount", round, n)
+		}
 	}
+}
+
+// wearDrift counts wear and split rows that differ from a full recount of
+// serve_item_applied (what the old per-item refresh computed).
+func wearDrift(t *testing.T, d *testkit.DB) int {
+	t.Helper()
+	var n int
+	err := d.Pool.QueryRow(context.Background(), `WITH a AS (
+		SELECT edition, item_id, count(*)::int players, (count(*) FILTER (WHERE enchanted))::int enchanted,
+		       min(level) lo, max(level) hi, sum(level)::bigint ls,
+		       (SELECT slot FROM wc.serve_item_applied x WHERE x.edition = a.edition AND x.item_id = a.item_id AND slot <> ''
+		         GROUP BY slot ORDER BY count(*) DESC, slot LIMIT 1) slot,
+		       (SELECT min(name) FROM wc.serve_item_applied x WHERE x.edition = a.edition AND x.item_id = a.item_id AND name <> '') name
+		FROM wc.serve_item_applied a GROUP BY edition, item_id),
+	s AS (
+		SELECT edition, item_id, 'class' kind, class_file label, count(*)::int n FROM wc.serve_item_applied WHERE class_file <> '' GROUP BY 1,2,4
+		UNION ALL SELECT edition, item_id, 'race', race, count(*)::int FROM wc.serve_item_applied WHERE race <> '' GROUP BY 1,2,4
+		UNION ALL SELECT edition, item_id, 'faction', faction, count(*)::int FROM wc.serve_item_applied WHERE faction <> '' GROUP BY 1,2,4)
+	SELECT (SELECT count(*) FROM a FULL JOIN wc.serve_item_wear w USING (edition, item_id)
+	         WHERE (a.players, a.enchanted, a.lo, a.hi, a.ls, coalesce(a.slot, ''), coalesce(a.name, ''))
+	           IS DISTINCT FROM (w.players, w.enchanted, w.level_min, w.level_max, w.level_sum, w.slot, w.name))
+	     + (SELECT count(*) FROM s FULL JOIN wc.serve_item_split p USING (edition, item_id, kind, label)
+	         WHERE s.n IS DISTINCT FROM p.n)`).Scan(&n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

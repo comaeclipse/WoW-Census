@@ -49,7 +49,7 @@ func applyWorn(ctx context.Context, tx pgx.Tx, items []feed.Item) error {
 	// totals are computed only after its lock is held, so no update is lost.
 	var keys []string
 	seen := map[string]bool{}
-	touched := map[string]map[int]struct{}{}
+	touched := map[string]map[int]*itemDelta{}
 	slots := map[string]map[string]int{}
 	for _, it := range items {
 		if it.Kind != ArmoryKind || it.Edition == "" || it.Key == "" {
@@ -61,7 +61,7 @@ func applyWorn(ctx context.Context, tx pgx.Tx, items []feed.Item) error {
 		}
 		seen[id] = true
 		if touched[it.Edition] == nil {
-			touched[it.Edition] = map[int]struct{}{}
+			touched[it.Edition] = map[int]*itemDelta{}
 			slots[it.Edition] = map[string]int{}
 		}
 		got, err := applyOneWorn(ctx, tx, it.Edition, it.Key, touched[it.Edition], slots[it.Edition])
@@ -87,7 +87,7 @@ func applyWorn(ctx context.Context, tx pgx.Tx, items []feed.Item) error {
 
 // applyOneWorn replaces one character's applied equipment and records which
 // items and slots changed; flushWorn applies those to the shared totals.
-func applyOneWorn(ctx context.Context, tx pgx.Tx, edition, key string, touched map[int]struct{}, slots map[string]int) ([]string, error) {
+func applyOneWorn(ctx context.Context, tx pgx.Tx, edition, key string, touched map[int]*itemDelta, slots map[string]int) ([]string, error) {
 	ident, err := identityID(key)
 	if err != nil {
 		return nil, err
@@ -118,10 +118,10 @@ func applyOneWorn(ctx context.Context, tx pgx.Tx, edition, key string, touched m
 		}
 	}
 	for _, w := range old {
-		touched[w.itemID] = struct{}{}
+		deltaOf(touched, w.itemID).add(w, -1)
 	}
 	for _, w := range cur {
-		touched[w.itemID] = struct{}{}
+		deltaOf(touched, w.itemID).add(w, 1)
 	}
 	oldSlots, curSlots := slotSet(old), slotSet(cur)
 	for slot := range oldSlots {
@@ -140,9 +140,9 @@ func applyOneWorn(ctx context.Context, tx pgx.Tx, edition, key string, touched m
 	return nil, nil
 }
 
-// flushWorn locks and recomputes every touched item in id order, then applies
-// the net slot changes in slot order.
-func flushWorn(ctx context.Context, tx pgx.Tx, edition string, touched map[int]struct{}, slots map[string]int) ([]string, error) {
+// flushWorn locks every touched item in id order and applies its net change,
+// then applies the net slot changes in slot order.
+func flushWorn(ctx context.Context, tx pgx.Tx, edition string, touched map[int]*itemDelta, slots map[string]int) ([]string, error) {
 	ids := make([]int, 0, len(touched))
 	for id := range touched {
 		ids = append(ids, id)
@@ -154,7 +154,10 @@ func flushWorn(ctx context.Context, tx pgx.Tx, edition string, touched map[int]s
 			fmt.Sprintf("item\n%s\n%d", edition, id)); err != nil {
 			return nil, err
 		}
-		if err := refreshItem(ctx, tx, edition, id); err != nil {
+		if touched[id].zero() {
+			continue
+		}
+		if err := applyItemDelta(ctx, tx, edition, id, touched[id]); err != nil {
 			return nil, err
 		}
 		keys = append(keys, fmt.Sprintf("skin:itempage:%s:%d", edition, id))
@@ -336,66 +339,164 @@ func qualityOf(s string) int {
 	}
 }
 
-func refreshItem(ctx context.Context, tx pgx.Tx, edition string, itemID int) error {
-	var players, enchanted, levelMin, levelMax int
-	var levelSum int64
-	err := tx.QueryRow(ctx, `SELECT count(*)::int, count(*) FILTER (WHERE enchanted)::int,
-			coalesce(min(level), 0), coalesce(max(level), 0), coalesce(sum(level), 0)::bigint
-		FROM wc.serve_item_applied WHERE edition = $1 AND item_id = $2`, edition, itemID).
-		Scan(&players, &enchanted, &levelMin, &levelMax, &levelSum)
+// itemDelta is one item's net change within a transaction: -1 for each row a
+// character no longer wears, +1 for each row it now wears.
+type itemDelta struct {
+	players, enchanted int
+	levelSum           int64
+	tally              map[tallyKey]int
+	split              map[[2]string]int
+}
+
+type tallyKey struct {
+	kind, label string
+	quality     int
+}
+
+func deltaOf(m map[int]*itemDelta, id int) *itemDelta {
+	d := m[id]
+	if d == nil {
+		d = &itemDelta{tally: map[tallyKey]int{}, split: map[[2]string]int{}}
+		m[id] = d
+	}
+	return d
+}
+
+func (d *itemDelta) add(w worn, sign int) {
+	d.players += sign
+	if w.enchanted {
+		d.enchanted += sign
+	}
+	d.levelSum += int64(sign * w.level)
+	d.tally[tallyKey{"level", strconv.Itoa(w.level), 0}] += sign
+	if w.slot != "" {
+		d.tally[tallyKey{"slot", w.slot, 0}] += sign
+	}
+	if w.name != "" {
+		d.tally[tallyKey{"name", w.name, w.quality}] += sign
+	}
+	for _, kl := range [][2]string{{"class", w.class}, {"race", w.race}, {"faction", w.faction}} {
+		if kl[1] != "" {
+			d.split[kl] += sign
+		}
+	}
+}
+
+func (d *itemDelta) zero() bool {
+	if d.players != 0 || d.enchanted != 0 || d.levelSum != 0 {
+		return false
+	}
+	for _, n := range d.tally {
+		if n != 0 {
+			return false
+		}
+	}
+	for _, n := range d.split {
+		if n != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+var classColor = map[string]string{
+	"WARRIOR": "#C79C6E", "PALADIN": "#F58CBA", "HUNTER": "#ABD473", "ROGUE": "#FFF569", "PRIEST": "#FFFFFF",
+	"DEATHKNIGHT": "#C41E3A", "SHAMAN": "#0070DE", "MAGE": "#69CCF0", "WARLOCK": "#9482C9", "MONK": "#00FF96",
+	"DRUID": "#FF7D0A", "DEMONHUNTER": "#A330C9", "EVOKER": "#33937F",
+}
+
+// applyItemDelta adds one item's net change to its tallies, splits and wear
+// row, then reads the level range, slot and name back from the tallies. The
+// cost depends on the change, not on how many characters wear the item.
+func applyItemDelta(ctx context.Context, tx pgx.Tx, edition string, itemID int, d *itemDelta) error {
+	tk := make([]tallyKey, 0, len(d.tally))
+	for k, n := range d.tally {
+		if n != 0 {
+			tk = append(tk, k)
+		}
+	}
+	sort.Slice(tk, func(i, j int) bool {
+		if tk[i].kind != tk[j].kind {
+			return tk[i].kind < tk[j].kind
+		}
+		return tk[i].label < tk[j].label
+	})
+	for _, k := range tk {
+		if _, err := tx.Exec(ctx, `INSERT INTO wc.serve_item_tally (edition, item_id, kind, label, quality, n)
+			VALUES ($1,$2,$3,$4,$5,$6)
+			ON CONFLICT (edition, item_id, kind, label) DO UPDATE SET n = wc.serve_item_tally.n + EXCLUDED.n,
+			  quality = CASE WHEN EXCLUDED.n > 0 THEN EXCLUDED.quality ELSE wc.serve_item_tally.quality END`,
+			edition, itemID, k.kind, k.label, k.quality, d.tally[k]); err != nil {
+			return err
+		}
+	}
+	sk := make([][2]string, 0, len(d.split))
+	for k, n := range d.split {
+		if n != 0 {
+			sk = append(sk, k)
+		}
+	}
+	sort.Slice(sk, func(i, j int) bool {
+		if sk[i][0] != sk[j][0] {
+			return sk[i][0] < sk[j][0]
+		}
+		return sk[i][1] < sk[j][1]
+	})
+	for _, k := range sk {
+		var color *string
+		if c, ok := classColor[k[1]]; ok && k[0] == "class" {
+			color = &c
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO wc.serve_item_split (edition, item_id, kind, label, color, n)
+			VALUES ($1,$2,$3,$4,$5,$6)
+			ON CONFLICT (edition, item_id, kind, label) DO UPDATE SET n = wc.serve_item_split.n + EXCLUDED.n`,
+			edition, itemID, k[0], k[1], color, d.split[k]); err != nil {
+			return err
+		}
+	}
+	if len(tk) > 0 {
+		if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_item_tally WHERE edition = $1 AND item_id = $2 AND n <= 0`, edition, itemID); err != nil {
+			return err
+		}
+	}
+	if len(sk) > 0 {
+		if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_item_split WHERE edition = $1 AND item_id = $2 AND n <= 0`, edition, itemID); err != nil {
+			return err
+		}
+	}
+	var players int
+	err := tx.QueryRow(ctx, `INSERT INTO wc.serve_item_wear
+		(edition, item_id, name, quality, players, inspected, enchanted, slot, level_min, level_max, level_sum)
+		VALUES ($1,$2,'',0,$3,$3,$4,'',NULL,NULL,$5)
+		ON CONFLICT (edition, item_id) DO UPDATE SET
+		  players = wc.serve_item_wear.players + EXCLUDED.players,
+		  inspected = wc.serve_item_wear.players + EXCLUDED.players,
+		  enchanted = wc.serve_item_wear.enchanted + EXCLUDED.enchanted,
+		  level_sum = wc.serve_item_wear.level_sum + EXCLUDED.level_sum
+		RETURNING players`, edition, itemID, d.players, d.enchanted, d.levelSum).Scan(&players)
 	if err != nil {
 		return err
 	}
-	if players == 0 {
+	if players <= 0 {
 		if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_item_wear WHERE edition = $1 AND item_id = $2`, edition, itemID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_item_tally WHERE edition = $1 AND item_id = $2`, edition, itemID); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM wc.serve_item_split WHERE edition = $1 AND item_id = $2`, edition, itemID)
 		return err
 	}
-	var slot, name string
-	var quality int
-	if err := tx.QueryRow(ctx, `SELECT slot FROM wc.serve_item_applied
-		WHERE edition = $1 AND item_id = $2 AND slot <> ''
-		GROUP BY slot ORDER BY count(*) DESC, slot LIMIT 1`, edition, itemID).Scan(&slot); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return err
-	}
-	if err := tx.QueryRow(ctx, `SELECT name, quality FROM wc.serve_item_applied
-		WHERE edition = $1 AND item_id = $2 AND name <> ''
-		ORDER BY name LIMIT 1`, edition, itemID).Scan(&name, &quality); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO wc.serve_item_wear
-		(edition, item_id, name, quality, players, inspected, enchanted, slot, level_min, level_max, level_sum)
-		VALUES ($1,$2,$3,$4,$5,$5,$6,$7,$8,$9,$10)
-		ON CONFLICT (edition, item_id) DO UPDATE SET
-		  name = EXCLUDED.name, quality = EXCLUDED.quality, players = EXCLUDED.players,
-		  inspected = EXCLUDED.inspected, enchanted = EXCLUDED.enchanted, slot = EXCLUDED.slot,
-		  level_min = EXCLUDED.level_min, level_max = EXCLUDED.level_max, level_sum = EXCLUDED.level_sum`,
-		edition, itemID, name, quality, players, enchanted, slot, levelMin, levelMax, levelSum); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_item_split WHERE edition = $1 AND item_id = $2`, edition, itemID); err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO wc.serve_item_split (edition, item_id, kind, label, color, n)
-		SELECT $1, $2, kind, label,
-			CASE WHEN kind = 'class' THEN CASE label
-				WHEN 'WARRIOR' THEN '#C79C6E' WHEN 'PALADIN' THEN '#F58CBA' WHEN 'HUNTER' THEN '#ABD473'
-				WHEN 'ROGUE' THEN '#FFF569' WHEN 'PRIEST' THEN '#FFFFFF' WHEN 'DEATHKNIGHT' THEN '#C41E3A'
-				WHEN 'SHAMAN' THEN '#0070DE' WHEN 'MAGE' THEN '#69CCF0' WHEN 'WARLOCK' THEN '#9482C9'
-				WHEN 'MONK' THEN '#00FF96' WHEN 'DRUID' THEN '#FF7D0A' WHEN 'DEMONHUNTER' THEN '#A330C9'
-				WHEN 'EVOKER' THEN '#33937F' ELSE NULL END END, n
-		FROM (
-			SELECT 'class' AS kind, class_file AS label, count(*)::int AS n FROM wc.serve_item_applied
-			 WHERE edition = $1 AND item_id = $2 AND class_file <> '' GROUP BY class_file
-			UNION ALL
-			SELECT 'race', race, count(*)::int FROM wc.serve_item_applied
-			 WHERE edition = $1 AND item_id = $2 AND race <> '' GROUP BY race
-			UNION ALL
-			SELECT 'faction', faction, count(*)::int FROM wc.serve_item_applied
-			 WHERE edition = $1 AND item_id = $2 AND faction <> '' GROUP BY faction
-		) s`, edition, itemID)
+	_, err = tx.Exec(ctx, `UPDATE wc.serve_item_wear w SET
+		  level_min = l.lo, level_max = l.hi,
+		  slot = coalesce((SELECT label FROM wc.serve_item_tally
+		    WHERE edition = $1 AND item_id = $2 AND kind = 'slot' ORDER BY n DESC, label LIMIT 1), ''),
+		  name = coalesce(nm.label, ''), quality = coalesce(nm.quality, 0)
+		FROM (SELECT min(label::int) lo, max(label::int) hi FROM wc.serve_item_tally
+		      WHERE edition = $1 AND item_id = $2 AND kind = 'level') l
+		LEFT JOIN LATERAL (SELECT label, quality FROM wc.serve_item_tally
+		      WHERE edition = $1 AND item_id = $2 AND kind = 'name' ORDER BY label LIMIT 1) nm ON true
+		WHERE w.edition = $1 AND w.item_id = $2`, edition, itemID)
 	return err
 }
 
