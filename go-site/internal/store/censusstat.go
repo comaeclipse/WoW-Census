@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"sort"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -20,13 +22,57 @@ const (
 )
 
 func (s *Store) CensusCombos(ctx context.Context, source string) ([]ComboRow, error) {
-	rows, err := s.db.Query(ctx, `SELECT cgame, coalesce(race,''), coalesce(cf,''), n
-		FROM wc.census_cnt_combo WHERE edition = $1 AND n <> 0
-		ORDER BY cgame COLLATE "C", race COLLATE "C" NULLS FIRST, cf COLLATE "C" NULLS FIRST`, source)
-	return collect(rows, err, func(r pgx.Rows) (ComboRow, error) {
-		var x ComboRow
-		return x, r.Scan(&x.CGame, &x.Race, &x.ClassFile, &x.N)
+	// No ORDER BY: a sort under the database collation spilled to temp files on
+	// every request. Go's string order is byte order, the same as COLLATE "C".
+	rows, err := s.db.Query(ctx, `SELECT cgame, race, cf, n
+		FROM wc.census_cnt_combo WHERE edition = $1 AND n <> 0`, source)
+	type combo struct {
+		cgame    string
+		race, cf *string
+		n        int64
+	}
+	got, err := collect(rows, err, func(r pgx.Rows) (combo, error) {
+		var x combo
+		return x, r.Scan(&x.cgame, &x.race, &x.cf, &x.n)
 	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(got, func(i, j int) bool {
+		a, b := got[i], got[j]
+		if a.cgame != b.cgame {
+			return a.cgame < b.cgame
+		}
+		if c := cmpNullsFirst(a.race, b.race); c != 0 {
+			return c < 0
+		}
+		return cmpNullsFirst(a.cf, b.cf) < 0
+	})
+	out := make([]ComboRow, len(got))
+	for i, x := range got {
+		out[i] = ComboRow{CGame: x.cgame, Race: deref(x.race), ClassFile: deref(x.cf), N: x.n}
+	}
+	return out, nil
+}
+
+// cmpNullsFirst orders nullable text like COLLATE "C" NULLS FIRST.
+func cmpNullsFirst(a, b *string) int {
+	switch {
+	case a == nil && b == nil:
+		return 0
+	case a == nil:
+		return -1
+	case b == nil:
+		return 1
+	}
+	return strings.Compare(*a, *b)
+}
+
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 // FactionComboRow is one edition-wide (faction, race, class) total for the combos page.
@@ -156,15 +202,80 @@ func (s *Store) CensusZones(ctx context.Context, source string) ([]ZoneRow, erro
 // RealmRows is wc.census_realm_rows, the realm list. Week and day counts are
 // stored on the same row as the class total.
 func (s *Store) RealmRows(ctx context.Context, source string) ([]RealmRow, error) {
-	rows, err := s.db.Query(ctx, `SELECT game, coalesce(realm, ''), collection_region, coalesce(race, ''), coalesce(cf, ''),
-			n, week_count, day_count
-		FROM wc.census_realm_rows WHERE edition = $1
-		ORDER BY game COLLATE "C", realm COLLATE "C", collection_region COLLATE "C" NULLS FIRST,
-			race COLLATE "C" NULLS FIRST, cf COLLATE "C" NULLS FIRST`, source)
-	return collect(rows, err, func(r pgx.Rows) (RealmRow, error) {
-		var x RealmRow
-		return x, r.Scan(&x.Game, &x.Realm, &x.Region, &x.Race, &x.ClassFile, &x.N, &x.Week, &x.Day)
+	// wc.census_realm_rows joins on IS NOT DISTINCT FROM, which PostgreSQL can
+	// only evaluate as a filter: a merge join that checked millions of pairs and
+	// sorted under the database collation spilled to temp files on every request.
+	// Both counter tables are read by edition without ORDER BY, joined here on
+	// the exact key (NULL matches only NULL) and sorted in byte order, which is
+	// COLLATE "C".
+	type key struct {
+		game, realm            string
+		region, race, cf       string
+		noRegion, noRace, noCf bool
+	}
+	mk := func(game, realm string, region, race, cf *string) key {
+		return key{game, realm, deref(region), deref(race), deref(cf), region == nil, race == nil, cf == nil}
+	}
+	rows, err := s.db.Query(ctx, `SELECT game, realm, region, race, cf, week_count, day_count
+		FROM wc.census_realm_recent WHERE edition = $1`, source)
+	if err != nil {
+		return nil, err
+	}
+	recent := map[key][2]int64{}
+	for rows.Next() {
+		var g, r string
+		var reg, race, cf *string
+		var w, d int64
+		if err := rows.Scan(&g, &r, &reg, &race, &cf, &w, &d); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		recent[mk(g, r, reg, race, cf)] = [2]int64{w, d}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	type row struct {
+		RealmRow
+		race, cf *string
+	}
+	rows, err = s.db.Query(ctx, `SELECT game, realm, region, race, cf, n
+		FROM wc.census_cnt_realm WHERE edition = $1`, source)
+	got, err := collect(rows, err, func(r pgx.Rows) (row, error) {
+		var x row
+		if err := r.Scan(&x.Game, &x.Realm, &x.Region, &x.race, &x.cf, &x.N); err != nil {
+			return x, err
+		}
+		wd := recent[mk(x.Game, x.Realm, x.Region, x.race, x.cf)]
+		x.Week, x.Day = wd[0], wd[1]
+		x.Race, x.ClassFile = deref(x.race), deref(x.cf)
+		return x, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(got, func(i, j int) bool {
+		a, b := got[i], got[j]
+		if a.Game != b.Game {
+			return a.Game < b.Game
+		}
+		if a.Realm != b.Realm {
+			return a.Realm < b.Realm
+		}
+		if c := cmpNullsFirst(a.Region, b.Region); c != 0 {
+			return c < 0
+		}
+		if c := cmpNullsFirst(a.race, b.race); c != 0 {
+			return c < 0
+		}
+		return cmpNullsFirst(a.cf, b.cf) < 0
+	})
+	out := make([]RealmRow, len(got))
+	for i := range got {
+		out[i] = got[i].RealmRow
+	}
+	return out, nil
 }
 
 // CensusRealmSources is the collection list and newest scan time behind a realm
