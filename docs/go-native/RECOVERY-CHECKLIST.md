@@ -264,6 +264,7 @@ job's own (its 8.8 GB "temp" was other jobs; auction statements wrote 0 temp blo
 | Server WAL in run window | 6.4 GB (18:04 run) | 1.92 GB (20:27 run); job statements: snapshot INSERT 2.2 GB, history 1.1 GB, documents 127 MB for 256 captures (before: 235 MB for 203 retail captures) |
 | Temp | 8.8 GB server-wide | 0 blocks from auction statements |
 | Physical reads | — | name lookup 2.25 M blocks (598 s, 266 ms/call), snapshot INSERT 0.43 M |
+| Idle run (nothing due) | — | 21:22: ok in 35 ms, 0 rows, 12.7 kB server WAL, no API request, no cursor row touched |
 | Freshness | retail US only; retail EU/KR/TW, MoP stale ~34 h; Forever partly days old | 298/298 houses (retail 192, MoP 61, Forever 60) with a snapshot ≤ 23 h old, 0 errors, 0 pending |
 
 Remaining cost: the item-name lookup (`LATERAL … name NOT LIKE 'item:%' ORDER BY captured_at
