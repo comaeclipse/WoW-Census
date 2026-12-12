@@ -27,9 +27,10 @@ has passed parity and the production observation listed for it.
    ack only the change rows actually read; later commits stay queued.
 4. **Bounded everything.** Every job has a row budget per transaction and a
    time budget per run. No unbounded queue, cache, transaction or goroutine
-   pool. Transactions stay under 5 s except labelled one-time bootstraps,
-   which run in one snapshot with a raised `statement_timeout` and never hold
-   locks writers need.
+   pool. Transactions stay under 5 s. Bootstraps use bounded commits, a durable
+   cursor/high-water mark and concurrent transactional change capture; they
+   never require one long snapshot or locks writers need. Measure their disk
+   footprint and reserve headroom before enabling them.
 5. **Ingest first.** Background work never makes ingest wait: no long locks on
    source tables, lock order by key, worker `lock_timeout` ≤ ingest's.
 6. **Disk safeguards stay.** The 12 GiB start / 6 GiB hard guards are never
@@ -49,8 +50,8 @@ Status: `open` · `in progress (agent)` · `built` (tested locally) · `deployed
 
 | # | Item | Owner | Status | Evidence / next |
 |---|---|---|---|---|
-| 1.1 | Exact rolling membership + contribution counters + indexed expiry (`internal/worker/rolling`, mig. 1032) | Codex | built, not deployed | Recovery doc; needs dependency coverage, prod plans, bootstrap |
-| 1.2 | Incremental bootstrap of 1.1 under disk guard, no long locks | Codex | open | |
+| 1.1 | Exact rolling membership + contribution counters + indexed expiry (`internal/worker/rolling`, mig. 1032) | Codex | in progress, not deployed | Component tests pass; dependency coverage, minimal expiry work, storage footprint and serving readiness remain gates |
+| 1.2 | Incremental bootstrap of 1.1 under disk guard, no long locks | Codex | in progress | Durable bounded cursor built; measure full-state disk budget before production |
 | 0.1 | **P0: free disk sits at 11.7–12.0 GiB, under the 12 GiB ingest start guard, so ingest jobs are refused (6 of 11 `ingest_submissions` runs in 30 min on 2026-12-12 03:30 UTC).** Not temp spill: `pgsql_tmp` empty. No reclaimable bloat in the big tables (reltuples match size). Legacy derived tables total < 1 GB. | Claude | open | Needs a decision: see §5 |
 | 2.1 | `serve_page_fresh` → change log + per-key fold (mig. 3012) | Claude | built, deploy waiting on the 12 GiB start guard | `fresh_incremental_test.go` parity vs. full refresh, 12 random rounds; idle run writes 0 rows; full suite passes. Production read-only timing: 10 largest TBC Anniversary collections' zone rows in ~85 ms, no temp. Branch `claude/serving-incremental` `5e636148`; installer `go-site/deploy/install-serve-fresh.py` |
 | 2.2 | `serve_pack_pages` → incremental talent/gear page rows | Claude | open | next after 2.1 |
@@ -58,7 +59,8 @@ Status: `open` · `in progress (agent)` · `built` (tested locally) · `deployed
 | 2.4 | `census_seen_windows`, `census_realm_windows`, `home_activity_windows` → rolling engine (1.1) | Codex | open | blocked on 1.1 |
 | 2.5 | `serve_item_wear_backfill` finishes and stops | Codex | in progress | |
 | 2.6 | Guild roster rescans (`serve_roster_step`) → change-driven | Claude | open | with 2.3 |
-| 3 | Local Go companion ingestion on the PC: R2 download, parse, validate, normalize, dedup, bounded authenticated batches, durable receipts, resume | unassigned | open | Recovery doc "Why the PC path disappeared" |
+| 2.7 | Collection definition reconciliation: separate consumer, indexed source-key cursors, skip timestamp/sample-only changes | Codex | in progress, local only | Draft migrations 1034/2041; targeted tests pass, full parity/concurrency and scheduler-progress checks remain |
+| 3 | Local Go companion ingestion on the PC: R2 download, parse, validate, normalize, dedup, bounded authenticated batches, durable receipts, resume | Codex | in progress | Preserve original hashes and transactional remote receipts; no raw-payload parsing on remote writer |
 | 4 | Server-wide PG budget: pools, heavy-query semaphore, temp, txn duration, locks, worker throughput | Claude | open | ARCHITECTURE §6 table is the target; production still `max_connections=100` |
 | 5.1 | Public-route audit: every uncached route indexed reads only | Codex (items), Claude (census, guild, Forever equipment) | in progress | `pg_stat_statements` top web statements |
 | 5.2 | Restore item comparison fields; statistical completeness | Codex | open | Recovery doc: item handlers no longer fill the detailed model |
@@ -89,6 +91,33 @@ Every test reports: CPU, memory, WAL, temp files, physical disk reads, lock
 waits, queue depth, processing latency, HTTP p95/p99. Sources:
 `wc.server_health_sample`, `wc.job_run`, `pg_stat_statements`,
 `pg_stat_io`, `/proc`, the `wowcensus` journal.
+
+A11/A12 start only after the final validated systemic rollout, with normal
+ingestion and representative concurrent traffic. A short sample, a fixture
+benchmark or retirement of PHP processes never substitutes for elapsed 24/72 h.
+
+## Approved statistical contract (December 12 clarification of existing scope)
+
+- Public 7/30/60-day windows use current UTC calendar day D: [D-N+1,D],
+  inclusive. Quiet periods expire automatically; observation-anchored results
+  may remain only as explicitly labelled historical snapshots.
+- Each canonical identity contributes once per edition. Region, realm and
+  canonical collection scopes are independent. Never add overlapping collection
+  uniques or daily uniques to compute an edition/window unique total.
+- Preserve distinct identities. Only explicit canonical merges reconcile roots;
+  names never imply a merge. Alias chains, transfers, source corrections,
+  deletions, late observations and concurrent writes must retract old and apply
+  current contributions transactionally.
+- Keep known/listed coverage separate from observed activity. A fetch/listing
+  time is not play; unknown or incomplete statistics never become zero.
+- Maintain indexed identity state, applied contributions and actual expiration
+  deadlines. Process changed identities and due expirations only, in bounded
+  transactions. Counter updates belong to consumers; imports must not contend
+  for a single edition-wide aggregate row.
+- Serving readiness is explicit during bootstrap and expiration catch-up;
+  never publish an incomplete counter as a complete current statistic.
+- These definitions override conflicting legacy reference semantics. Parity
+  tests must record intentional corrections separately from accidental changes.
 
 ## 4. Production deploy log
 
