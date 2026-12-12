@@ -3,6 +3,7 @@ package sched_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -206,6 +207,29 @@ func TestJobFailuresBackOffAlertAndRecover(t *testing.T) {
 	}
 	if err := d.Pool.QueryRow(ctx, `SELECT count(*) FROM wc.job_alert WHERE job='retrying'`).Scan(&alerts); err != nil || alerts != 0 {
 		t.Fatal(alerts, err)
+	}
+}
+
+func TestDeferredJobsRetrySoonWithoutFailing(t *testing.T) {
+	d := testkit.New(t)
+	ctx := context.Background()
+	addJob(t, d, "guarded", "ingest", "5 seconds")
+	s := &sched.Scheduler{Pool: rolePool(t, d, "wc_ingest"), Owner: "defer-test", Jobs: []sched.Job{{Name: "guarded", Run: func(context.Context, *pgxpool.Pool) (int64, error) {
+		return 0, fmt.Errorf("%w: feed backpressure", sched.ErrDeferred)
+	}}}}
+	for i := 0; i < 5; i++ {
+		d.Exec(t, `UPDATE wc.job SET next_run=now()-interval '1 second' WHERE name='guarded'`)
+		if ran, err := s.RunDue(ctx, "ingest"); err != nil || !ran {
+			t.Fatal(ran, err)
+		}
+		lastErr, next, _ := jobState(t, d, "guarded")
+		if lastErr == nil || next < sched.DeferDelay.Seconds()-3 || next > sched.DeferDelay.Seconds()+1 {
+			t.Fatalf("deferral %d: next in %.1f s, error %v", i, next, lastErr)
+		}
+	}
+	var failures, alerts int
+	if err := d.Pool.QueryRow(ctx, `SELECT consecutive_failures, (SELECT count(*) FROM wc.job_alert WHERE job='guarded') FROM wc.job WHERE name='guarded'`).Scan(&failures, &alerts); err != nil || failures != 0 || alerts != 0 {
+		t.Fatal(failures, alerts, err)
 	}
 }
 

@@ -52,7 +52,7 @@ Status: `open` · `in progress (agent)` · `built` (tested locally) · `deployed
 |---|---|---|---|---|
 | 1.1 | Exact rolling membership + contribution counters + indexed expiry (`internal/worker/rolling`, mig. 1032/1035) | Codex | in progress, not deployed | Compact identity payload implemented; 200k-identity storage fixture 128.57 B/identity vs. original 701.24. Indexed due contributions and bounded daily-bin retirement; source/deletion/provenance coverage and serving readiness remain gates |
 | 1.2 | Incremental bootstrap of 1.1 under disk guard, no long locks | Codex | in progress | Durable bounded cursor built; measure full-state disk budget before production |
-| 0.1 | **P0: free disk oscillates around the 12 GiB start guard (hourly averages 11.6–12.6 GB all of 2026-12-12), so ingest and the collection bootstrap are refused.** Between 18:09 and 18:21 UTC every `ingest_submissions` and `companion_pull` run was refused. 1.55 GB reclaimed today (§4) was absorbed. No large table is reclaimable without its replacement: every table over 600 MB has a live Go reader | Claude | open, needs a user decision | §5 |
+| 0.1 | Disk under the 12 GiB start guard refused ingest and stalled the collection bootstrap (hourly free averages 11.6–12.6 GB on 2026-12-12) | Claude | **mitigated 2026-12-12 18:46**: volume + auction table move, free 17.9 GB; all jobs ok since. Persistent fix still needs 1.1 to retire `census_seen`/members (6.3 GB) | §4, §5 |
 | 2.1 | `serve_page_fresh` → change log + per-key fold (mig. 3012) | Claude | built, deploy waiting on the 12 GiB start guard | `fresh_incremental_test.go` parity vs. full refresh, 12 random rounds; idle run writes 0 rows; full suite passes. Production read-only timing: 10 largest TBC Anniversary collections' zone rows in ~85 ms, no temp. Branch `claude/serving-incremental` `5e636148`; installer `go-site/deploy/install-serve-fresh.py` |
 | 2.2 | `serve_pack_pages` → incremental talent/gear page rows | Claude | open | next after 2.1 |
 | 2.3 | `serve_guild_roster_active` → affected-guild processing, rolling cutoff | Claude | open | |
@@ -61,6 +61,7 @@ Status: `open` · `in progress (agent)` · `built` (tested locally) · `deployed
 | 2.6 | Guild roster rescans (`serve_roster_step`) → change-driven | Claude | open | with 2.3 |
 | 2.7 | Collection definition reconciliation: separate consumer, indexed source-key cursors, skip timestamp/sample-only changes | Codex | deployed 2026-12-12 17:09, not accepted | PG 16.16 replay (Windows + native Linux C.UTF-8, production schema): 0 membership differences on 208 identities / 6 editions. No-op canaries (empty + populated scope): 0 `census_apply` calls. 58 scopes applied; **6 populated scopes stalled since ~18:09 UTC by the 12 GiB start guard** (§5). Legacy full collection recount not yet retired |
 | 3 | Local Go companion ingestion on the PC: R2 download, parse, validate, normalize, dedup, bounded authenticated batches, durable receipts, resume | Codex | in progress | Preserve original hashes and transactional remote receipts; no raw-payload parsing on remote writer |
+| 4.1 | **Scheduler: a guard/backpressure refusal raised inside a job counted as a failure**, so the retry delay doubled up to 1 h; short guard dips became hour-long ingest gaps. Fix: `sched.ErrDeferred` (retry in 30 s, no failure count, no alert); scheduler disk-guard refusals also stop counting as failures; `ingest_submissions` wraps `ingest.ErrBackpressure` in it | Claude | built, not deployed | `TestDeferredJobsRetrySoonWithoutFailing`; `sched` and `ingest/jobs` pass on PG 16.16. Deploy needs wcingest + wcworker built from a reviewed commit with hash-guarded install; do it with the next worker release |
 | 4 | Server-wide PG budget: pools, heavy-query semaphore, temp, txn duration, locks, worker throughput | Claude | open | ARCHITECTURE §6 table is the target; production still `max_connections=100` |
 | 5.1 | Public-route audit: every uncached route indexed reads only | Codex (items), Claude (census, guild, Forever equipment) | in progress | `pg_stat_statements` top web statements |
 | 5.2 | Restore item comparison fields; statistical completeness | Codex | open | Recovery doc: item handlers no longer fill the detailed model |
@@ -132,6 +133,9 @@ provenance; unknown or conflicting current location is incomplete coverage.
 |---|---|---|---|---|
 | 2026-12-12 02:43 | Codex | wcworker v5 (bounded collection pages) | `fa95d152…f379` | `architecture-recovery/wcworker.previous` |
 | 2026-12-12 17:09 | Codex | 2.7 collection reconciliation: migrations 1034 + 2041, separate `census_collections` consumer, source commit `72ad3914` | `064da527…bfd2` | `install-collection-reconcile.py --rollback` (see §6) |
+| 2026-12-12 18:45 | Claude | User approved a 50 GB DigitalOcean volume `wowcensus-pgdata` (id `31640091-f65c-11f1-ae58-36a3d5f3ddc4`, NYC2, ext4) attached to wowcensus-go, mounted at `/mnt/pgdata` (fstab `nofail`; `postgresql@16-replica` drop-in `RequiresMountsFor=/mnt/pgdata`), tablespace `vol_pgdata` | unchanged | see §5 |
+| 2026-12-12 18:46 | Claude | `local_auction_snapshots` + its 3 indexes moved to `vol_pgdata` (one `ALTER … SET TABLESPACE` each, 2 s lock timeout; locks held 1/1/5/14 s). Free on `/` 12.86 → 17.88 GB; volume 5.0 GB used. Log: `…/production-integration/auction-tablespace-move.log` | unchanged | `ALTER TABLE/INDEX … SET TABLESPACE pg_default` (needs ~5 GB free on `/`) |
+| 2026-12-12 18:53 | Claude | `ingest_submissions` `next_run` reset to now: it was parked until 19:46 by exponential failure backoff after guard/backpressure refusals. First run imported 3,789 rows in 41 s | unchanged | none |
 | 2026-12-12 17:19 | Codex | Worker start guard override 6 → 12 GiB (`production-start-guard.conf`, `WC_MIN_FREE_GIB=12`); binary unchanged; 6 GiB hard floor unchanged | `064da527…bfd2` | remove the drop-in, `systemctl daemon-reload` |
 
 Storage work on the same day (all under the data-refresh lock, artifacts in
@@ -161,22 +165,14 @@ comes back from retiring `wc.census_seen`, `census_member_s`,
 `census_realm_member_s` (6.3 GB together) after 1.1 is accepted, which itself
 needs ~1.1 GB of state plus bootstrap WAL headroom first.
 
-So existing capacity cannot run ingest and bootstrap safely under the
-unchanged guard. Options, guards unchanged in all of them:
-
-1. **Recommended: attach a DigitalOcean volume (50 GB, about $5/month) as a
-   PostgreSQL tablespace and move `local_auction_snapshots` (5.0 GB, append
-   mostly, 11.8 M rows) onto it.** Frees ~5 GB on `/` at once; the 12 GiB guard
-   then has ~5 GB of margin for bootstraps. Cost: `ALTER TABLE … SET
-   TABLESPACE` holds an exclusive lock on that table for the copy (minutes;
-   auction ingest waits, nothing else). Rollback: move it back. This breaks the
-   "no new hardware" rule in §1.6, so it is the user's call.
-2. Pause `census_seen_windows` and `serve_page_fresh` until 2.4 / 2.1 replace
-   them. Removes the temp bursts so ingest stops being refused, but the 7/30/60
-   day windows and freshness labels go stale meanwhile, and persistent free
-   space stays at the guard, so no bootstrap can start.
-3. Neither: ingest keeps being refused in bursts and the collection bootstrap
-   stays stalled until 1.1 ships.
+**Decision (user, 2026-12-12): option 1, the volume.** Done 18:45–18:46 UTC
+(§4). Free on `/` 17.9 GB, 5.6 GB above the start guard; volume 42 GB free for
+future moves. Candidates if more is needed, each one `ALTER … SET TABLESPACE`
+with seconds-long locks: `history` (2.2 GB), `character_armory_profiles`
+(2.2 GB), `hourly_armory_queue` (1.8 GB). Keep hot census/serving tables
+(`characters`, `census_member_s`, `legacy_identity`) on the local disk.
+Within 5 minutes of the move, every guarded job ran ok, the stalled collection
+scopes advanced, and ingest resumed once its backoff was cleared (4.1).
 
 The gaming PC already does bootstrap preparation and validation (PG 16.16
 checksum-verified instance, production schema restore, reference replays,
@@ -192,13 +188,14 @@ deployed · **S** serving production traffic · **R** legacy computation retired
 
 | # | Item | L | C | D | S | R | A | Blocker |
 |---|---|---|---|---|---|---|---|---|
-| 2.7 | Collection reconciliation | yes | yes | yes 12-12 17:09 | partly: 58 scopes, 6 stalled | no | no | disk guard (0.1) |
+| 2.7 | Collection reconciliation | yes | yes | yes 12-12 17:09 | yes; bootstrap of remaining scopes resumed 18:46 | no | no | finish bootstrap, then production comparison and retire legacy recount |
 | 1.1 / 1.2 | Rolling membership + bootstrap | yes | partly (codec, lock, write-count evidence) | no | no | no | no | source/identity provenance gates; bootstrap disk budget; 0.1 |
 | 2.4 | Windows → rolling engine | no | no | no | no | no | no | 1.1 |
 | 2.1 | `serve_page_fresh` incremental | yes (branch `claude/serving-incremental`) | no | no | no | no | no | bounded bootstrap (no long RR txn / DELETE-all), committed-ingest freshness signal, PG16 replay; 0.1 |
 | 2.2 / 2.3 / 2.6 | pack pages, guild roster | no | no | no | no | no | no | after 2.1 |
 | 2.5 | item-wear backfill | yes | — | yes | yes | no | no | finish and stop |
 | 3 | PC ingestion preprocessing | partly | no | no | no | no | no | see below |
+| 4.1 | Deferred-not-failed scheduling | yes | yes (PG 16.16) | no | no | — | no | next guarded worker/ingest release |
 | 4 | PG budget | no | no | no | no | no | no | |
 | 6 | Legacy removal | — | — | `census_dirty` dropped | — | partly | no | each needs its replacement accepted |
 

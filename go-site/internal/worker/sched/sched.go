@@ -79,6 +79,14 @@ type Scheduler struct {
 // GuardDelay is how long a job refused by the disk guard waits before it is due again.
 const GuardDelay = 5 * time.Minute
 
+// ErrDeferred marks a run that stopped because a resource guard (disk, feed
+// backpressure) asked it to wait. It is retried after DeferDelay, does not
+// count as a failure, and raises no alert.
+var ErrDeferred = errors.New("deferred by resource guard")
+
+// DeferDelay is how long a deferred job waits before it is due again.
+const DeferDelay = 30 * time.Second
+
 func (s *Scheduler) init() {
 	s.once.Do(func() {
 		if s.Lease <= 0 {
@@ -261,7 +269,11 @@ func (s *Scheduler) run(ctx context.Context, area string, j Job) error {
 	if err != nil {
 		s.Logf("sched: job %s failed after %s: %v", j.Name, time.Since(start).Round(time.Millisecond), err)
 	}
-	return s.finish(ctx, j.Name, start, rows, diff(wal0, wal1), diff(temp0, temp1), err, 0)
+	var delay time.Duration
+	if errors.Is(err, ErrDeferred) {
+		delay = DeferDelay
+	}
+	return s.finish(ctx, j.Name, start, rows, diff(wal0, wal1), diff(temp0, temp1), err, delay)
 }
 
 func safeRun(ctx context.Context, pool *pgxpool.Pool, j Job) (rows int64, err error) {
@@ -289,7 +301,7 @@ func (s *Scheduler) finish(ctx context.Context, name string, start time.Time, ro
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
 			UPDATE wc.job SET lease_owner = NULL, lease_until = NULL, last_ms = $3, last_error = $4,
-			       consecutive_failures=CASE WHEN $4::text IS NULL THEN 0 ELSE least(consecutive_failures+1,30) END,
+			       consecutive_failures=CASE WHEN $4::text IS NULL THEN 0 WHEN $5::bigint > 0 THEN consecutive_failures ELSE least(consecutive_failures+1,30) END,
 			       last_ok = CASE WHEN $4::text IS NULL THEN now() ELSE last_ok END,
 			       next_run = CASE
 			         WHEN $5::bigint > 0 THEN now() + make_interval(secs => $5::bigint)
@@ -308,7 +320,7 @@ func (s *Scheduler) finish(ctx context.Context, name string, start time.Time, ro
 			if _, err := tx.Exec(ctx, `DELETE FROM wc.job_alert WHERE job=$1`, name); err != nil {
 				return err
 			}
-		} else {
+		} else if delay == 0 {
 			if _, err := tx.Exec(ctx, `INSERT INTO wc.job_alert(job,last_error,failures)
 			 SELECT name,last_error,consecutive_failures FROM wc.job WHERE name=$1 AND consecutive_failures>=3
 			 ON CONFLICT(job) DO UPDATE SET last_error=excluded.last_error,failures=excluded.failures`, name); err != nil {
