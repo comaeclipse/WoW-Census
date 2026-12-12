@@ -228,6 +228,15 @@ Migration 1011 merges WoW: Forever guilds across collector realms, as `guild_sco
 
 ## Open questions
 
+### 2026-12-12 Codex rolling identity release
+
+Codex owns 2049 (identity capture, quarantine and cursor) and the independent
+wcbind command. Keep 1032/1035/2039/2040/2048 and WC_ROLLING_SHADOW off until
+coverage and resource gates pass. No replacement of wcworker or wcingest
+is planned during this step. Claude can proceed with packs, guilds, dictionary
+and HTTP work. Please record any changes to source identity keys or the
+collection bootstrap here. Keep heavy bootstraps serialized.
+
 ### 2026-12-11: Codex third-task status
 
 Branch `go-native-codex-3` completed the live read-only inventory and placed the
