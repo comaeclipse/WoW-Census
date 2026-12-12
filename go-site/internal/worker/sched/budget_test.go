@@ -170,3 +170,36 @@ func TestPressureDefersBackgroundWork(t *testing.T) {
 		t.Fatal("Yield ignored pressure", err)
 	}
 }
+
+// One-off commands (wchold, wcworker seed/compare/selftest) wait for a slot
+// that a scheduled job in another process holds, and get it once it frees.
+func TestWaitAdmitsWhenSlotFrees(t *testing.T) {
+	d := testkit.New(t)
+	ctx := context.Background()
+	held := &sched.Budget{Pool: rolePool(t, d, "wc_worker"), Slots: 1}
+	oneOff := &sched.Budget{Pool: rolePool(t, d, "wc_maint"), Slots: 1}
+	l, err := held.AcquireHeavy(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oneOff.Wait(ctx, false, 300*time.Millisecond, 100*time.Millisecond); !errors.Is(err, sched.ErrDeferred) {
+		t.Fatalf("while the slot is held: %v", err)
+	}
+	time.AfterFunc(300*time.Millisecond, l.Release)
+	got, err := oneOff.Wait(ctx, false, 5*time.Second, 100*time.Millisecond)
+	if err != nil {
+		t.Fatalf("after release: %v", err)
+	}
+	if _, err := held.AcquireHeavy(ctx); !errors.Is(err, sched.ErrDeferred) {
+		t.Fatalf("the one-off's slot is not enforced on the scheduler: %v", err)
+	}
+	got.Release()
+	b, err := oneOff.Wait(ctx, true, time.Second, 100*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Release()
+	if _, err := held.Wait(ctx, true, 300*time.Millisecond, 100*time.Millisecond); !errors.Is(err, sched.ErrDeferred) {
+		t.Fatalf("second bootstrap admitted: %v", err)
+	}
+}

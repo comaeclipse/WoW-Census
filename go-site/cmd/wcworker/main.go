@@ -100,13 +100,7 @@ func run(ctx context.Context) error {
 		j.Pool = maintPool
 		jobs = append(jobs, j)
 	}
-	budget := &sched.Budget{
-		Pool:       pool,
-		Slots:      envInt("WC_HEAVY_SLOTS", 2),
-		TempBudget: uint64(envInt("WC_TEMP_BUDGET_GIB", 4)) << 30,
-		Background: []string{census.CollectionConsumer},
-		Logf:       log.Printf,
-	}
+	budget := sched.BudgetFromEnv(pool, []string{census.CollectionConsumer}, log.Printf)
 	s := &sched.Scheduler{
 		Budget:    budget,
 		Pool:      pool,
@@ -192,6 +186,17 @@ func main() {
 		log.Fatal(err)
 	}
 	logf := func(f string, a ...any) { fmt.Printf(f+"\n", a...) }
+	// seed rebuilds every counter (a bootstrap); compare and selftest recount.
+	// They wait for the server-wide budget like any scheduled heavy job
+	// (WC_HOLD_WAIT, default 30m).
+	switch os.Args[1] {
+	case "seed", "compare", "selftest":
+		release, err := admitOneOff(ctx, os.Args[1] == "seed", logf)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer release()
+	}
 	start := time.Now()
 	switch os.Args[1] {
 	case "migrate":
@@ -226,6 +231,33 @@ func main() {
 		log.Fatal(err)
 	}
 	logf("%s done in %.1fs", os.Args[1], time.Since(start).Seconds())
+}
+
+// admitOneOff takes a heavy slot (and, for a bootstrap, the bootstrap lock)
+// for a one-off command, waiting up to WC_HOLD_WAIT.
+func admitOneOff(ctx context.Context, bootstrap bool, logf func(string, ...any)) (func(), error) {
+	wait, err := time.ParseDuration(envOr("WC_HOLD_WAIT", "30m"))
+	if err != nil {
+		return nil, fmt.Errorf("WC_HOLD_WAIT: %w", err)
+	}
+	cfg, err := pgxpool.ParseConfig(envOr("WC_MAINT_URL", os.Getenv("DATABASE_URL")))
+	if err != nil {
+		return nil, err
+	}
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	b := sched.BudgetFromEnv(pool, []string{census.CollectionConsumer}, logf)
+	l, err := b.Wait(ctx, bootstrap, wait, 0)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	pool.Close()
+	logf("admitted by the server budget (bootstrap=%v)", bootstrap)
+	return l.Release, nil
 }
 
 // selftest changes n random census characters the way incremental passes do (rows deleted and

@@ -2,7 +2,10 @@ package sched
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -291,4 +294,51 @@ func Yield(ctx context.Context) error {
 		return fmt.Errorf("%w: %s", ErrBudget, r)
 	}
 	return nil
+}
+
+// Wait admits a heavy job (or, with bootstrap, a bootstrap) for work outside
+// the scheduler: one-off commands and wchold. It retries every poll until
+// admitted or until wait has passed; the last refusal wraps ErrDeferred.
+func (b *Budget) Wait(ctx context.Context, bootstrap bool, wait, poll time.Duration) (*Lease, error) {
+	if poll <= 0 {
+		poll = 5 * time.Second
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		var l *Lease
+		var err error
+		if bootstrap {
+			l, err = b.AcquireBootstrap(ctx)
+		} else {
+			l, err = b.AcquireHeavy(ctx)
+		}
+		if err == nil || !errors.Is(err, ErrDeferred) || !time.Now().Add(poll).Before(deadline) {
+			return l, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(poll):
+		}
+	}
+}
+
+// BudgetFromEnv is the server budget every process must share:
+// WC_HEAVY_SLOTS (default 2) and WC_TEMP_BUDGET_GIB (default 4), with the
+// given background consumers left out of the feed-lag check.
+func BudgetFromEnv(pool *pgxpool.Pool, background []string, logf func(string, ...any)) *Budget {
+	return &Budget{
+		Pool:       pool,
+		Slots:      envPositive("WC_HEAVY_SLOTS", 2),
+		TempBudget: uint64(envPositive("WC_TEMP_BUDGET_GIB", 4)) << 30,
+		Background: background,
+		Logf:       logf,
+	}
+}
+
+func envPositive(k string, d int) int {
+	if n, err := strconv.Atoi(os.Getenv(k)); err == nil && n > 0 {
+		return n
+	}
+	return d
 }

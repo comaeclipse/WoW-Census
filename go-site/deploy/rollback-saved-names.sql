@@ -1,0 +1,21 @@
+-- Exact inverse of migration 3020 (saved item names). Run in one transaction.
+DROP TRIGGER IF EXISTS saved_name_ins ON marketlens_import.local_auction_snapshots;
+DROP TRIGGER IF EXISTS saved_name_del ON marketlens_import.local_auction_snapshots;
+DROP TRIGGER IF EXISTS saved_name_upd ON marketlens_import.local_auction_snapshots;
+DROP TRIGGER IF EXISTS saved_name_trunc ON marketlens_import.local_auction_snapshots;
+DROP FUNCTION IF EXISTS wc.saved_name_bootstrap(int);
+DROP FUNCTION IF EXISTS wc.saved_name_fold(int);
+DROP FUNCTION IF EXISTS wc.saved_name_merge(text[], bigint[], text[], bigint[], text[]);
+DROP FUNCTION IF EXISTS wc.saved_name_put_exact(text[], bigint[]);
+DROP FUNCTION IF EXISTS wc.saved_name_recompute(text[], bigint[]);
+DROP FUNCTION IF EXISTS wc.saved_name_truncate();
+DROP FUNCTION IF EXISTS wc.saved_name_upd();
+DROP FUNCTION IF EXISTS wc.saved_name_del();
+DROP FUNCTION IF EXISTS wc.saved_name_ins();
+DROP TABLE IF EXISTS wc.saved_name_state;
+DROP TABLE IF EXISTS wc.saved_name_change;
+DROP TABLE IF EXISTS wc_serve.saved_item_name;
+DELETE FROM wc.job_run WHERE job = 'serve_saved_names';
+DELETE FROM wc.job_alert WHERE job = 'serve_saved_names';
+DELETE FROM wc.job WHERE name = 'serve_saved_names';
+DELETE FROM wc.schema_migrations WHERE version = 3020;

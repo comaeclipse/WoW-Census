@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"os"
 	"strings"
 	"testing"
 
@@ -208,4 +209,42 @@ func TestSavedNamesBootstrapChunks(t *testing.T) {
 	}
 	runSavedNames(t, d)
 	compareSavedNames(t, d, "bootstrap")
+}
+
+// deploy/rollback-saved-names.sql removes every 3020 object, and 3020 applies
+// again afterwards.
+func TestSavedNamesRollbackSQL(t *testing.T) {
+	d := testkit.New(t)
+	ctx := context.Background()
+	r := rand.New(rand.NewSource(9))
+	if err := insertSaved(ctx, d, r, 50); err != nil {
+		t.Fatal(err)
+	}
+	runSavedNames(t, d)
+	rollback, err := os.ReadFile("../../../deploy/rollback-saved-names.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Exec(t, "BEGIN;\n"+string(rollback)+"\nCOMMIT;")
+	var left int
+	if err := d.Pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM pg_proc WHERE proname LIKE 'saved_name%') +
+		(SELECT count(*) FROM pg_class WHERE relname LIKE 'saved_name%' OR relname LIKE 'saved_item_name%') +
+		(SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'saved_name%') +
+		(SELECT count(*) FROM wc.job WHERE name = 'serve_saved_names') +
+		(SELECT count(*) FROM wc.schema_migrations WHERE version = 3020)`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("rollback left %d objects (%v)", left, err)
+	}
+	if err := insertSaved(ctx, d, r, 5); err != nil {
+		t.Fatal(err)
+	}
+	mig, err := os.ReadFile("../../../db/migrations/3020_saved_item_names.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Exec(t, "BEGIN;\n"+string(mig)+"\nCOMMIT;")
+	for !bootstrapped(t, d) {
+		runSavedNames(t, d)
+	}
+	compareSavedNames(t, d, "reapplied")
 }
