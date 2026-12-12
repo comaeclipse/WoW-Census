@@ -60,7 +60,7 @@ Status: `open` · `in progress (agent)` · `built` (tested locally) · `deployed
 | 2.5 | `serve_item_wear_backfill` finishes and stops | Codex | in progress | |
 | 2.6 | Guild roster rescans (`serve_roster_step`) → change-driven | Claude | open | with 2.3 |
 | 2.7 | Collection definition reconciliation | Codex | deployed 2026-12-12 17:09; bootstrap running | 7 scopes left (~1.24 M identities) at ~2,400 identities/min, bound by `census_apply` (~22 ms/identity): ETA ~04:00 UTC 2026-12-13. Then production parity (capture + isolated replay, as for the sample) and acceptance (§6). Legacy path = `census` consumer recounting whole collections; unsubscribed at deploy, stays retired once rollback is no longer needed |
-| 3 | Local Go companion ingestion on the PC: R2 download, parse, validate, normalize, dedup, bounded authenticated batches, durable receipts, resume | Codex | in progress | Preserve original hashes and transactional remote receipts; no raw-payload parsing on remote writer |
+| 3 | Local Go companion ingestion on the PC: R2 download, parse, validate, normalize, dedup, bounded authenticated batches, durable receipts, resume | Claude (session `pc-ingest-preprocess`, branch `claude/pc-ingest-prep` from `codex/production-integration`); Codex prior owner | **deferred, not required** (user decision 2026-12-12, on current workload measurements); nothing built or deployed | 2026-12-12 measurement (§6 note 3): companion parsing costs ~1 CPU-min/day on the server (65 saves/48 h; wc_ingest 1,778 s PG exec vs. worker 41,837 s since 12-11 23:32); normalized bucket JSON is 1.3–3× larger and 2–6× slower to decode than the Lua. Recommend not building as specified |
 | 4.1 | Scheduler: guard/backpressure refusals are deferrals (retry 30 s, no failure count); a pause with no success for 30 min raises a job alert (`paused_since`, mig. 1036); root and tablespace volume guarded separately (`WC_VOLUME_PATH=/mnt/pgdata`, 5 GiB) and sampled (`server_health_sample.vol_free_mb`) | Claude | **deployed 2026-12-12 19:19** | worker `0405c7f8…`, ingest `bcd855ec…`, source `5ab73d93`; also ships Codex's compressed-archive reader to ingest (live ingest predated it) |
 | 4.2 | **`daily_auctions` fails at the 45-min timeout every run** (30+ in a row; 2026-12-12 18:04 run: 290,016 rows, 6.4 GB WAL, `context deadline exceeded`). Fix: durable cursor per source/region/house, bounded commits (< 5 s), skip unchanged snapshots, progress kept across runs, `sched.ErrDeferred` on guard waits; 45-min timeout unchanged | Claude (daily-auctions session) | in progress | branch `claude/daily-auctions-bounded-71a1e9` |
 | 4 | Server-wide PG budget: pools, heavy-query semaphore, temp, txn duration, locks, worker throughput | Claude (pg-resource-budgets session) | **deployed 2026-12-12 20:20**, not accepted | Per-role CONNECTION LIMIT + pool sizes (limits sum 32 of 100); worker logs in as non-superuser `wc_worker_su`/`wc_maint_su` (role setting `role=postgres`) so limits and timeouts bind; cross-process heavy semaphore (2 advisory-lock slots) + exactly-one bootstrap (`sched.HoldBootstrap`, `sched.Yield`); pressure admission (live temp ≥ 4 GiB, connections ≥ 80 %, ingest lock waits / overdue ingest, feed lag ≥ 2 min) defers heavy work and pauses background consumers; ingest never admitted through it; lock_timeout ingest 5 s ≥ maint 5 s ≥ worker 2 s; census window jobs now Heavy (so also disk-guarded). Tests on PG 16.16: `budget_test.go` (4), `TestRoleSettingsAndPrivileges`; role round-trip apply → rollback exact. Source `795657e6`, migration 1037 (§4, §6) |
@@ -182,6 +182,57 @@ checksum-verified instance, production schema restore, reference replays,
 archive verification). It cannot hold production state the site reads, so it
 does not solve 0.1.
 
+**Direction (user, 2026-12-12): measured bottlenecks first.** The objective is
+to remove systemic CPU, memory, disk, WAL and locking waste on production, not
+to use the gaming PCs for their own sake. PC companion preprocessing (3) is
+deferred and not required. Development priority, in order:
+(1) production rolling membership bootstrap and publication (1.1/1.2);
+(2) retire `census_seen_windows`, `census_realm_windows`,
+`home_activity_windows` (2.4); (3) incremental `serve_page_fresh` deployment
+(2.1); (4) incremental talent/gear and guild statistics (2.2, 2.3, 2.6);
+(5) fix `daily_auctions` timeouts; (6) coordinated PostgreSQL resource budgets
+(4); (7) production end-to-end acceptance (A1–A12).
+
+**Follow-ups from the item 3 measurement (Claude, 2026-12-12, read-only).**
+
+- *5,400 "uploads" a day vs. 65 saves in 48 h.* `companion_pull` counts
+  receipts downloaded and verified per run, not new uploads. The companion API
+  keeps listing receipts until they are acknowledged, and quarantined ones never
+  are, so every successful run re-downloaded the same 22 (21 Auctionator files
+  quarantined for missing region, 1 retail save with an unimplemented
+  `population.census` section). Over 24 h the per-run count was 22 in 113 runs
+  and 20–34 in 134 more; 211 runs pulled nothing, nearly all refused by the
+  disk guard (before the volume). Real new companion imports in 24 h: 65
+  `wowcensus_save_v1`, 0 add-on files. Cost of the re-downloads: ~2 s wall a
+  run, small files, negligible CPU; skipping receipts whose submission is
+  already in the spool or quarantined would remove it, but it is not a measured
+  bottleneck. The 22 quarantined inputs need a source decision (repair or
+  remote fail), not more pulls.
+- *Repeated preparation of auction snapshots.* `ingest_chunks` already makes
+  a resumed import skip committed chunks; only `Prepare` re-runs. Measured on
+  the real 39 MB Forever snapshot `c6dc…` (160 chunks): envelope decode 89 ms +
+  Prepare 250–265 ms on the PC, 80 MB allocated (estimate ~3–4× slower on the Go
+  server, within wcingest's 384 MiB `GOMEMLIMIT`). In 24 h, 241 of 375
+  snapshots had 43–157 chunks and each finished inside one slice (~15 s span),
+  so re-preparation happens only after a yield or a failure. The observed repeat
+  was `c6dc…` failing its final chunk (documents → jsonb over 3.5 s), which
+  `claude/daily-auctions-bounded-71a1e9` `b46b47b5` fixes. A durable prepared
+  plan would write ~the snapshot again into PG (WAL) to save ~1 s of CPU per
+  resume, so it is not recommended; an unbounded in-memory cache isn't either.
+  Revisit if production shows more than a few resumes per snapshot.
+- *Local compute, where it pays.* Good fits: parity and statistical
+  reconciliation (already on the PC's PG 16.16 with the production schema),
+  reference replays, and archive verification — read-only on production, no
+  second write path. Conditional fit: the 1.2 rolling bootstrap, *only if* it is
+  computed from a consistent snapshot taken at a recorded change-log high-water
+  mark, loaded as bounded keyed COPY batches (~1.05 GB state, WAL as for an
+  on-box bootstrap) and then caught up by the normal consumer from that mark.
+  That moves the bootstrap's reads and temp off production, but the snapshot
+  export itself reads ~6.3 GB once. Decide on measured on-box bootstrap
+  read/temp cost (Codex, 1.2). Poor fit: anything whose output must be
+  re-derived from production state at write time (blank-realm placement,
+  identity resolution), and routine ingest.
+
 ## 6. Production tracking (six stages)
 
 Stages: **L** implemented locally · **C** tested on production-compatible
@@ -197,7 +248,7 @@ deployed · **S** serving production traffic · **R** legacy computation retired
 | 2.1 | `serve_page_fresh` incremental | yes (branch `claude/serving-incremental`) | no | no | no | no | no | bounded bootstrap (no long RR txn / DELETE-all), committed-ingest freshness signal, PG16 replay; 0.1 |
 | 2.2 / 2.3 / 2.6 | pack pages, guild roster | no | no | no | no | no | no | after 2.1 |
 | 2.5 | item-wear backfill | yes | — | yes | yes | no | no | finish and stop |
-| 3 | PC ingestion preprocessing | partly | no | no | no | no | no | see below |
+| 3 | PC ingestion preprocessing | partly | no | no | no | no | no | measured 12-12: server parse cost negligible, normalized JSON costlier; deferred, not required (user 12-12): no second ingestion path without a measured benefit |
 | 4.1 | Deferred scheduling, pause alerts, volume guard | yes | yes (PG 16.16) | yes 12-12 19:19 | yes | — | no | 24 h observation |
 | 4 | PG budget | yes | yes (PG 16.16; role apply/rollback round-trip) | yes 12-12 20:20 | yes | — | no | 24 h observation: deferral counts, census_apply 3.5 s timeouts, connections per role; `max_connections` 100 → 60 at next planned restart |
 | 6 | Legacy removal | — | — | `census_dirty` dropped | — | partly | no | each needs its replacement accepted |
@@ -319,3 +370,19 @@ so `local_source_files` dedup and receipts stay verifiable; (3) one owner per
 upload: the server's `companion_pull` stands down for uploads the PC has
 claimed, so nothing is ingested twice; (4) disk headroom (0.1), since batch
 writes face the same guard. Its acceptance test is A7.
+
+**Measured 2026-12-12 ~19:30 UTC (Claude, read-only), before building.**
+Since 2026-12-11 23:32 UTC, `pg_stat_statements` execution time is postgres
+(worker) 41,837 s, go_replica 7,297 s, wc_ingest 1,778 s. `wcingest` used
+1.6 s of CPU in 14 min while ingesting. 48 h of receipts: 65 `wowcensus_save_v1`
+saves (181,651 rows). PC profile of three real saves (2.8–6.6 MB Lua): parse
+14–55 ms, Decode 37–47 ms, non-DB prepare 21–219 ms; their bucket JSON (the
+`ingest_prepared_plan` form) is 7.0–8.6 MB and decodes in 90–166 ms. All three
+were blank-realm Forever saves, whose placement reads production state and
+cannot move to the PC. Conclusion: moving parsing off the server saves well
+under 0.1 % CPU, and a normalized-batch endpoint would raise per-save CPU. The
+server's CPU is the worker's legacy recomputation (1.1, 2.1, 2.4). Item 3 is
+**deferred, not required** (user decision 2026-12-12, based on current
+workload measurements); nothing was built or deployed. Companion parsing stays
+in `wcingest`. Do not introduce a second ingestion path without a measured
+benefit; revisit only if ingest CPU becomes a measured bottleneck.
