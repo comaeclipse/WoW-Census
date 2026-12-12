@@ -54,11 +54,11 @@ Status: `open` · `in progress (agent)` · `built` (tested locally) · `deployed
 | 1.2 | Incremental bootstrap of 1.1 under disk guard, no long locks | Codex | in progress | Durable bounded cursor built; measure full-state disk budget before production |
 | 0.1 | Disk under the 12 GiB start guard refused ingest and stalled the collection bootstrap (hourly free averages 11.6–12.6 GB on 2026-12-12) | Claude | **mitigated 2026-12-12 18:46**: volume + auction table move, free 17.9 GB; all jobs ok since. Persistent fix still needs 1.1 to retire `census_seen`/members (6.3 GB) | §4, §5 |
 | 2.1 | `serve_page_fresh` → change log + per-key fold (mig. 3012) | Claude | built, deploy waiting on the 12 GiB start guard | `fresh_incremental_test.go` parity vs. full refresh, 12 random rounds; idle run writes 0 rows; full suite passes. Production read-only timing: 10 largest TBC Anniversary collections' zone rows in ~85 ms, no temp. Branch `claude/serving-incremental` `5e636148`; installer `go-site/deploy/install-serve-fresh.py` |
-| 2.2 | `serve_pack_pages` → incremental talent/gear page rows | Claude | open | next after 2.1 |
-| 2.3 | `serve_guild_roster_active` → affected-guild processing, rolling cutoff | Claude | open | |
+| 2.2 | `serve_pack_pages` → incremental talent/gear page rows | Claude (session `pc-ingest-preprocess`, branch `claude/pack-guild-incremental`) | in progress (Claude) | claimed 2026-12-12; per-key updates from changed inspect/Armory inputs, IS DISTINCT FROM writes, parity vs. full rebuild |
+| 2.3 | `serve_guild_roster_active` → affected-guild processing, rolling cutoff | Claude (session `pc-ingest-preprocess`, branch `claude/pack-guild-incremental`) | in progress (Claude) | claimed 2026-12-12 |
 | 2.4 | `census_seen_windows`, `census_realm_windows`, `home_activity_windows` → rolling engine (1.1) | Codex | open | blocked on 1.1 |
 | 2.5 | `serve_item_wear_backfill` finishes and stops | Codex | in progress | |
-| 2.6 | Guild roster rescans (`serve_roster_step`) → change-driven | Claude | open | with 2.3 |
+| 2.6 | Guild roster rescans (`serve_roster_step`) → change-driven | Claude (session `pc-ingest-preprocess`, branch `claude/pack-guild-incremental`) | in progress (Claude) | with 2.3 |
 | 2.7 | Collection definition reconciliation | Codex | deployed 2026-12-12 17:09; bootstrap running | 7 scopes left (~1.24 M identities) at ~2,400 identities/min, bound by `census_apply` (~22 ms/identity): ETA ~04:00 UTC 2026-12-13. Then production parity (capture + isolated replay, as for the sample) and acceptance (§6). Legacy path = `census` consumer recounting whole collections; unsubscribed at deploy, stays retired once rollback is no longer needed |
 | 3 | Local Go companion ingestion on the PC: R2 download, parse, validate, normalize, dedup, bounded authenticated batches, durable receipts, resume | Claude (session `pc-ingest-preprocess`, branch `claude/pc-ingest-prep` from `codex/production-integration`); Codex prior owner | **deferred, not required** (user decision 2026-12-12, on current workload measurements); nothing built or deployed | 2026-12-12 measurement (§6 note 3): companion parsing costs ~1 CPU-min/day on the server (65 saves/48 h; wc_ingest 1,778 s PG exec vs. worker 41,837 s since 12-11 23:32); normalized bucket JSON is 1.3–3× larger and 2–6× slower to decode than the Lua. Recommend not building as specified |
 | 4.1 | Scheduler: guard/backpressure refusals are deferrals (retry 30 s, no failure count); a pause with no success for 30 min raises a job alert (`paused_since`, mig. 1036); root and tablespace volume guarded separately (`WC_VOLUME_PATH=/mnt/pgdata`, 5 GiB) and sampled (`server_health_sample.vol_free_mb`) | Claude | **deployed 2026-12-12 19:19** | worker `0405c7f8…`, ingest `bcd855ec…`, source `5ab73d93`; also ships Codex's compressed-archive reader to ingest (live ingest predated it) |
@@ -246,7 +246,7 @@ deployed · **S** serving production traffic · **R** legacy computation retired
 | 1.1 / 1.2 | Rolling membership + bootstrap | yes | partly (codec, lock, write-count evidence) | no | no | no | no | source/identity provenance gates; bootstrap disk budget; 0.1 |
 | 2.4 | Windows → rolling engine | no | no | no | no | no | no | 1.1 |
 | 2.1 | `serve_page_fresh` incremental | yes (branch `claude/serving-incremental`) | no | no | no | no | no | bounded bootstrap (no long RR txn / DELETE-all), committed-ingest freshness signal, PG16 replay; 0.1 |
-| 2.2 / 2.3 / 2.6 | pack pages, guild roster | no | no | no | no | no | no | after 2.1 |
+| 2.2 / 2.3 / 2.6 | pack pages, guild roster | no | no | no | no | no | no | in progress (Claude); must not touch `serve/fresh.go` / 3012 (main session) or 5.1 public-route tables (pg-budgets) |
 | 2.5 | item-wear backfill | yes | — | yes | yes | no | no | finish and stop |
 | 3 | PC ingestion preprocessing | partly | no | no | no | no | no | measured 12-12: server parse cost negligible, normalized JSON costlier; deferred, not required (user 12-12): no second ingestion path without a measured benefit |
 | 4.1 | Deferred scheduling, pause alerts, volume guard | yes | yes (PG 16.16) | yes 12-12 19:19 | yes | — | no | 24 h observation |
@@ -286,7 +286,7 @@ the compact rolling engine (draft 1035), and a worker built from it would run
 the new `serve_page_fresh` without 3012 applied.
 
 **Known test failures (pre-existing, unrelated to deployed changes; same on
-`72ad3914`):** `identity.TestNormalisationMatchesLegacyKey` on the Windows
+`72ad3914`; root-causing claimed by Claude, session `pc-ingest-preprocess`, 2026-12-12):** `identity.TestNormalisationMatchesLegacyKey` on the Windows
 PG 16.16 instance only (its database lowercases `Á` differently; production
 C.UTF-8 gives the expected result); `armory.TestPublicIDTakeoverEvidenceAndStaleRetry`;
 `dungeon.TestParitySampleFromMarketlensLocal` (Scholomance text in the local
