@@ -143,11 +143,11 @@ func (s *Scheduler) drain(ctx context.Context, c Consumer) {
 	}
 	idle := 200 * time.Millisecond
 	for ctx.Err() == nil {
-		n, err := fc.Process(ctx, batch, c.Apply)
+		progress, err := fc.ProcessBatch(ctx, batch, c.Apply)
 		if err != nil && ctx.Err() == nil {
 			s.Logf("sched: consumer %s: %v", c.Name, err)
 		}
-		if n > 0 && err == nil {
+		if progress.Applied > 0 && err == nil {
 			idle = 200 * time.Millisecond
 			continue
 		}

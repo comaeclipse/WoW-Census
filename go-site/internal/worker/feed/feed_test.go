@@ -32,6 +32,35 @@ func setup(t *testing.T) *testkit.DB {
 	return d
 }
 
+func TestProgressIncludesCommittedReemittedWork(t *testing.T) {
+	d := setup(t)
+	ctx := context.Background()
+	write(t, d, "paged", "Realm")
+	c := consumer(d, "census", "progress")
+	page := 0
+	apply := func(ctx context.Context, tx pgx.Tx, items []feed.Item) error {
+		page++
+		if page < 3 {
+			return feed.Emit(ctx, tx, "character", "test", []string{"paged"})
+		}
+		return nil
+	}
+	for step := 1; step <= 3; step++ {
+		p, err := c.ProcessBatch(ctx, 1, apply)
+		wantCompleted := 0
+		if step == 3 {
+			wantCompleted = 1
+		}
+		if err != nil || p.Applied != 1 || p.Completed != wantCompleted {
+			t.Fatal(step, p, err)
+		}
+	}
+	p, err := c.ProcessBatch(ctx, 1, apply)
+	if err != nil || p.Applied != 0 || p.Completed != 0 || page != 3 {
+		t.Fatal("completed work not idle", p, page, err)
+	}
+}
+
 func write(t *testing.T, d *testkit.DB, id, realm string) {
 	t.Helper()
 	ctx := context.Background()
