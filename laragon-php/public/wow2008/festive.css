@@ -1,0 +1,10 @@
+/* Winter decorations (festive.js adds the elements, December 1 to January 6 only). */
+.logo .logo-snow{position:absolute;left:0;top:0;width:100%;height:auto;transform:translateY(-11.32%);pointer-events:none;filter:drop-shadow(0 1px 1px rgba(0,0,0,.45))}
+.xmas-lights{position:absolute;left:0;top:100%;z-index:20;display:block;overflow:visible;pointer-events:none}
+.xmas-lights .bulb{animation:xmas-twinkle var(--dur) step-end var(--delay) infinite}
+@keyframes xmas-twinkle{0%,100%{opacity:1}80%{opacity:0}}
+.xmas-snowfall{position:fixed;inset:0;z-index:3;width:100%;height:100%;pointer-events:none;image-rendering:pixelated}
+@media (prefers-reduced-motion:reduce){
+  html:not(.xmas-motion) .xmas-lights .bulb{animation:none}
+  html:not(.xmas-motion) .xmas-snowfall{display:none}
+}
