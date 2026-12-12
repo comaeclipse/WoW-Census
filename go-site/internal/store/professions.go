@@ -152,15 +152,19 @@ func (s *Store) CollectionAliases(ctx context.Context) (map[string]string, error
 	return out, rows.Err()
 }
 
-// SavedItemNames is a saved scan's name per item id (local_auction_snapshots, first by game then newest capture).
+// SavedItemNames is a saved scan's name per item id: the local_auction_snapshots
+// row first by game (byte order), then newest capture. wcworker keeps the
+// answer in wc_serve.saved_item_name (migration 3020); this is an indexed read.
 func (s *Store) SavedItemNames(ctx context.Context, source string) (map[int64]string, error) {
-	rows, err := s.db.Query(ctx, `SELECT DISTINCT ON (item_id) item_id, name FROM marketlens_import.local_auction_snapshots
-		WHERE source_game = $1 AND name != '' AND name NOT ILIKE 'item:%' ORDER BY item_id, game COLLATE "C", captured_at DESC`, source)
+	out := map[int64]string{}
+	rows, err := s.db.Query(ctx, `SELECT item_id, name FROM wc_serve.saved_item_name WHERE source_game = $1`, source)
 	if err != nil {
+		if missingTable(err) {
+			return out, nil
+		}
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[int64]string{}
 	for rows.Next() {
 		var id int64
 		var n string
