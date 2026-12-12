@@ -1,4 +1,9 @@
 -- Exact UTC calendar-day memberships. No source import writes these counters.
+DO $$ BEGIN
+ IF pg_relation_size('wc.character_identity')>16*1024*1024 AND NOT EXISTS(
+  SELECT 1 FROM pg_index WHERE indexrelid=to_regclass('wc.character_identity_merge_parent') AND indisvalid AND indisready
+ ) THEN RAISE EXCEPTION 'Prebuild and verify character_identity_merge_parent CONCURRENTLY under the maintenance/disk budget before migration 1032'; END IF;
+END $$;
 CREATE TABLE wc.rolling_scope (
  id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  edition text NOT NULL,
