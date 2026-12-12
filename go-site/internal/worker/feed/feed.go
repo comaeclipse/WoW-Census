@@ -119,21 +119,32 @@ type Apply func(ctx context.Context, tx pgx.Tx, items []Item) error
 // the rest; items that still fail are released with backoff.
 // It returns the number of items acknowledged.
 func (c *Consumer) Process(ctx context.Context, limit int, apply Apply) (int, error) {
+	progress, err := c.ProcessBatch(ctx, limit, apply)
+	return progress.Completed, err
+}
+
+// Progress distinguishes committed processing from deletion of queue entries.
+// A paged consumer can commit useful work and re-emit its key: Applied is then
+// positive while Completed is zero. Treating that case as idle delays every
+// page and can make an otherwise bounded bootstrap take days.
+type Progress struct{ Applied, Completed int }
+
+func (c *Consumer) ProcessBatch(ctx context.Context, limit int, apply Apply) (Progress, error) {
 	items, err := c.Claim(ctx, limit)
 	if err != nil || len(items) == 0 {
-		return 0, err
+		return Progress{}, err
 	}
 	n, err := c.applyAck(ctx, items, apply)
 	if err == nil {
-		return n, nil
+		return Progress{Applied: len(items), Completed: n}, nil
 	}
 	if len(items) == 1 {
 		if ferr := c.Fail(ctx, items[0], err); ferr != nil {
-			return 0, fmt.Errorf("%w (and recording the failure: %v)", err, ferr)
+			return Progress{}, fmt.Errorf("%w (and recording the failure: %v)", err, ferr)
 		}
-		return 0, err
+		return Progress{}, err
 	}
-	total := 0
+	total := Progress{}
 	for _, it := range items {
 		k, err := c.applyAck(ctx, []Item{it}, apply)
 		if err != nil {
@@ -142,7 +153,8 @@ func (c *Consumer) Process(ctx context.Context, limit int, apply Apply) (int, er
 			}
 			continue
 		}
-		total += k
+		total.Applied++
+		total.Completed += k
 	}
 	return total, nil
 }
