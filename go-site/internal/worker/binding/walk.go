@@ -31,7 +31,7 @@ func Step(ctx context.Context, p *pgxpool.Pool, limit int, history bool) (Result
 	defer cancel()
 	var res Result
 	err = pgx.BeginFunc(ctx, p, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='2500ms'; SET LOCAL idle_in_transaction_session_timeout='5s'; SET LOCAL work_mem='4MB'; SET LOCAL max_parallel_workers_per_gather=0`); err != nil {
+		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='2500ms'; SET LOCAL idle_in_transaction_session_timeout='5s'; SET LOCAL work_mem='4MB'; SET LOCAL max_parallel_workers_per_gather=0; SET LOCAL jit=off; SET LOCAL plan_cache_mode=force_custom_plan`); err != nil {
 			return err
 		}
 		var pos, high []string
@@ -47,42 +47,15 @@ func Step(ctx context.Context, p *pgxpool.Pool, limit int, history bool) (Result
 			if !history {
 				return nil
 			}
-			var busy bool
-			if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM wc.census_collection_cursor)`).Scan(&busy); err != nil {
-				return err
-			}
-			if busy {
-				return fmt.Errorf("%w: collection bootstrap", sched.ErrDeferred)
-			}
-			res.Lane = "history"
-			err = tx.QueryRow(ctx, `SELECT src,pos,high_key FROM wc.binding_walk WHERE NOT done ORDER BY priority LIMIT 1 FOR UPDATE`).Scan(&res.Source, &pos, &high)
-			if err == pgx.ErrNoRows {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
+			res, err = historyPage(ctx, tx, limit)
+			return err
 		}
 		src := res.Source
 		s, ok := sources[src]
 		if !ok {
 			return fmt.Errorf("unregistered source %q", src)
 		}
-		if high == nil {
-			err = tx.QueryRow(ctx, "SELECT "+s.key()+" FROM marketlens_import."+src+" ORDER BY "+s.order()+" LIMIT 1").Scan(&high)
-			if err == pgx.ErrNoRows {
-				_, err = tx.Exec(ctx, "UPDATE wc.binding_walk SET done=true,touched=now() WHERE src=$1", src)
-				return err
-			}
-			if err != nil {
-				return err
-			}
-		}
-		args := []any{high, limit}
-		if pos != nil {
-			args = append(args, pos)
-		}
-		rows, err := tx.Query(ctx, s.page(src, pos != nil, live), args...)
+		rows, err := tx.Query(ctx, s.page(src, false, true), high, limit)
 		if err != nil {
 			return err
 		}
@@ -160,9 +133,7 @@ func Step(ctx context.Context, p *pgxpool.Pool, limit int, history bool) (Result
 				return err
 			}
 		}
-		if !live {
-			_, err = tx.Exec(ctx, `UPDATE wc.binding_walk SET pos=$2,high_key=$3,scanned=scanned+$4,done=$5,touched=clock_timestamp() WHERE src=$1`, src, pos, high, len(rr), len(rr) < limit)
-		}
+
 		return err
 	})
 	if err != nil {

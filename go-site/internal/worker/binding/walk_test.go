@@ -26,11 +26,13 @@ func TestBackfill(t *testing.T) {
  INSERT INTO marketlens_import.character_inspects(source_game,guid,captured_at,raw_name,name,realm,class_file,schema_version,match_status,collector,nodes_json,raw_json,game,character_key)
  SELECT 'retail','x',i,'Test','Test','Realm','MAGE',1,'context-name','test','[]','{}','g','key' FROM unnest(ARRAY[2,10,101]) i;
  DELETE FROM wc.binding_review;
+ INSERT INTO wc.binding_slice(src,edition,asof,total,initial_bound,need7,need30,need60,enabled)
+ VALUES('character_inspects','retail','1970-01-01',3,0,3,3,3,true);
  INSERT INTO wc.census_collection_cursor(edition,game) VALUES('retail','g')`)
 	if _, err := Step(ctx, db.Pool, 1, true); !errors.Is(err, sched.ErrDeferred) {
 		t.Fatal(err)
 	}
-	db.Exec(t, "DELETE FROM wc.census_collection_cursor")
+	db.Exec(t, "UPDATE wc.census_collection_cursor SET edition='forever'")
 	step := func() Result {
 		t.Helper()
 		r, e := Step(ctx, db.Pool, 1, true)
