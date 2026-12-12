@@ -1,0 +1,36 @@
+{
+  "seconds": 299.972856,
+  "samples": 11,
+  "start": "2026-12-12T00:15:44.018199+00:00",
+  "end": "2026-12-12T00:20:43.991055+00:00",
+  "wal_bytes": 61518304,
+  "temp_bytes": 2801249458,
+  "pg_read_bytes": 25649881088,
+  "physical_read_bytes": 17061785600,
+  "cpu_busy_pct": 38.47353069366682,
+  "cpu_iowait_pct": 5.064203573943072,
+  "queue_max_sampled": 59,
+  "queue_lag_max_sampled_s": 7.14239,
+  "lock_waiters_max_sampled": 0,
+  "free_min_bytes": 12642717696,
+  "services": {
+    "wowcensus": {
+      "memory_max_sampled": 313315328,
+      "memory_peak_reported": 402681856,
+      "cpu_seconds": 24.689109,
+      "restarts": 0
+    },
+    "wcingest": {
+      "memory_max_sampled": 545288192,
+      "memory_peak_reported": 650448896,
+      "cpu_seconds": 0.177082,
+      "restarts": 0
+    },
+    "wcstaging-worker": {
+      "memory_max_sampled": 19963904,
+      "memory_peak_reported": 23511040,
+      "cpu_seconds": 1.87625,
+      "restarts": 0
+    }
+  }
+}

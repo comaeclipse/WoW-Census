@@ -6,6 +6,7 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"golang.org/x/text/cases"
 	"net/url"
@@ -96,7 +97,18 @@ func (r *Runner) store(ctx context.Context, result armory.Result) error {
 	if err != nil {
 		return err
 	}
-	if err := r.Worker.Process(ctx, key); err != nil {
+	return r.processStaged(ctx, key)
+}
+
+// A producer and the submission-drain job may meet the same durable file.
+// Import ownership and retry deferral are normal asynchronous states, not API
+// job failures. Only committed receipts contribute to Rows and acknowledgements.
+func (r *Runner) processStaged(ctx context.Context, key string) error {
+	err := r.Worker.Process(ctx, key)
+	if errors.Is(err, ingest.ErrBusy) || errors.Is(err, ingest.ErrDeferred) || errors.Is(err, ingest.ErrYield) || errors.Is(err, ingest.ErrQuarantined) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	return r.countReceipt(ctx, key)
