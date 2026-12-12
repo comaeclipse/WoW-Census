@@ -3,7 +3,9 @@ package auctions
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 	"wowcensus.io/go-site/internal/ingest"
@@ -65,5 +67,50 @@ func TestMissingSnapshotTimeRetainsSubmission(t *testing.T) {
 	in.Payload, _ = json.Marshal(Capture{Source: "retail", Region: "us", Game: "realm:us:retail:Test", Responses: []Response{{Body: []byte(`{"auctions":[]}`)}}})
 	if _, err := Prepare(context.Background(), in); err == nil {
 		t.Fatal("invented an API capture timestamp")
+	}
+}
+
+// A capture above InlineDocuments stores a reference to its byte-exact spool
+// submission instead of parsing the bodies into jsonb in the final chunk; a
+// small capture still stores its documents inline.
+func TestLargeCaptureStoresDocumentReference(t *testing.T) {
+	d := testkit.New(t)
+	ctx := context.Background()
+	spool, err := staging.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := ingest.Worker{Pool: d.Pool, Spool: spool, Plans: map[string]ingest.PreparePlan{Kind: Prepare}}
+	at := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC).Format(http.TimeFormat)
+	small := []byte(`{"auctions":[{"item":{"id":7},"quantity":1,"unit_price":5}]}`)
+	large := []byte(`{"auctions":[{"item":{"id":7},"quantity":2,"unit_price":6}]` + strings.Repeat(" ", InlineDocuments) + `}`)
+	for i, body := range [][]byte{small, large} {
+		game := fmt.Sprintf("realm:us:retail:Test%d", i)
+		b, _ := json.Marshal(Capture{Source: "retail", Region: "us", Game: game, House: int64(40 + i), Responses: []Response{{Body: body, LastModified: at}}})
+		in := staging.Submission{Source: "daily-auctions", ID: game, Edition: "retail", Kind: Kind, Payload: b}
+		if _, err = spool.Put(in); err != nil {
+			t.Fatal(err)
+		}
+		if err = w.Process(ctx, in.Key()); err != nil {
+			t.Fatal(err)
+		}
+		var stored, key, hash string
+		var docs, size int
+		if err = d.Pool.QueryRow(ctx, `SELECT coalesce(documents->>'stored',''),coalesce(documents->>'submission_key',''),
+		 coalesce(documents->'documents'->0->>'sha256',''),coalesce((documents->'documents'->0->>'bytes')::int,0),
+		 CASE jsonb_typeof(documents) WHEN 'array' THEN jsonb_array_length(documents) ELSE jsonb_array_length(documents->'documents') END
+		 FROM marketlens_import.ingest_auction_documents WHERE game=$1`, game).Scan(&stored, &key, &hash, &size, &docs); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 && (stored != "" || docs != 1) {
+			t.Fatalf("small capture: stored=%q docs=%d", stored, docs)
+		}
+		if i == 1 && (stored != "spool" || key != in.Key() || hash != staging.Hash(body) || size != len(body) || docs != 1) {
+			t.Fatalf("large capture: stored=%q key=%q hash=%q size=%d docs=%d", stored, key, hash, size, docs)
+		}
+		var n int
+		if err = d.Pool.QueryRow(ctx, `SELECT count(*) FROM marketlens_import.local_auction_snapshots WHERE game=$1`, game).Scan(&n); err != nil || n != 1 {
+			t.Fatal(n, err)
+		}
 	}
 }
