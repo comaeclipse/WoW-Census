@@ -47,10 +47,11 @@ func TestRoleSettingsAndPrivileges(t *testing.T) {
 		INSERT INTO wc.feed_consumer (name, owner, kinds) VALUES ('census', 'claude', '{character}') ON CONFLICT (name) DO NOTHING`)
 
 	want := map[string]map[string]string{
-		"wc_web":    {"statement_timeout": "3s", "lock_timeout": "1s", "idle_in_transaction_session_timeout": "10s", "default_transaction_read_only": "on", "search_path": "wc_serve, wc, marketlens_import, public"},
-		"wc_ingest": {"statement_timeout": "30s", "lock_timeout": "2s"},
-		"wc_worker": {"statement_timeout": "30s", "lock_timeout": "5s"},
-		"wc_maint":  {"statement_timeout": "30min", "lock_timeout": "10s"},
+		// 1037 supersedes 1001: ingest's lock_timeout is the longest (rule 5).
+		"wc_web":    {"statement_timeout": "10s", "lock_timeout": "500ms", "idle_in_transaction_session_timeout": "10s", "default_transaction_read_only": "on", "search_path": "wc_serve, wc, marketlens_import, public", "temp_file_limit": "256MB"},
+		"wc_ingest": {"statement_timeout": "30s", "lock_timeout": "5s", "temp_file_limit": "1GB"},
+		"wc_worker": {"statement_timeout": "30s", "lock_timeout": "2s", "temp_file_limit": "1GB"},
+		"wc_maint":  {"statement_timeout": "30min", "lock_timeout": "5s", "temp_file_limit": "6GB"},
 	}
 	for role, settings := range want {
 		c := asRole(t, d, role)

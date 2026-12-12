@@ -11,7 +11,8 @@ import (
 
 // Jobs are the census area's scheduled jobs (wc.job rows from migration 1007):
 // time windows that move without new data. Each edition runs in its own
-// transaction and reads only the rows inside its window.
+// transaction and reads only the rows inside its window. They are heavy (full
+// window recounts that spill temp files): disk guard and server budget apply.
 func Jobs() []sched.Job {
 	return []sched.Job{
 		sched.OnlyChanged(perEdition("census_seen_windows", `SELECT DISTINCT edition FROM wc.census_seen_daily
@@ -24,7 +25,7 @@ func Jobs() []sched.Job {
 }
 
 func perEdition(name, editionsSQL, fn string) sched.Job {
-	return sched.Job{Name: name, Run: func(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+	return sched.Job{Name: name, Heavy: true, Run: func(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 		rows, err := pool.Query(ctx, editionsSQL)
 		if err != nil {
 			return 0, err
