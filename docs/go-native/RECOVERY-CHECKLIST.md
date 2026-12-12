@@ -51,7 +51,8 @@ Status: `open` · `in progress (agent)` · `built` (tested locally) · `deployed
 |---|---|---|---|---|
 | 1.1 | Exact rolling membership + contribution counters + indexed expiry (`internal/worker/rolling`, mig. 1032) | Codex | built, not deployed | Recovery doc; needs dependency coverage, prod plans, bootstrap |
 | 1.2 | Incremental bootstrap of 1.1 under disk guard, no long locks | Codex | open | |
-| 2.1 | `serve_page_fresh` → change log + per-key fold (mig. 3012) | Claude | built | `fresh_incremental_test.go` parity vs. full refresh, 12 random rounds; idle run writes 0 rows |
+| 0.1 | **P0: free disk sits at 11.7–12.0 GiB, under the 12 GiB ingest start guard, so ingest jobs are refused (6 of 11 `ingest_submissions` runs in 30 min on 2026-12-12 03:30 UTC).** Not temp spill: `pgsql_tmp` empty. No reclaimable bloat in the big tables (reltuples match size). Legacy derived tables total < 1 GB. | Claude | open | Needs a decision: see §5 |
+| 2.1 | `serve_page_fresh` → change log + per-key fold (mig. 3012) | Claude | built, deploy waiting on the 12 GiB start guard | `fresh_incremental_test.go` parity vs. full refresh, 12 random rounds; idle run writes 0 rows; full suite passes. Production read-only timing: 10 largest TBC Anniversary collections' zone rows in ~85 ms, no temp. Branch `claude/serving-incremental` `5e636148`; installer `go-site/deploy/install-serve-fresh.py` |
 | 2.2 | `serve_pack_pages` → incremental talent/gear page rows | Claude | open | next after 2.1 |
 | 2.3 | `serve_guild_roster_active` → affected-guild processing, rolling cutoff | Claude | open | |
 | 2.4 | `census_seen_windows`, `census_realm_windows`, `home_activity_windows` → rolling engine (1.1) | Codex | open | blocked on 1.1 |
@@ -61,7 +62,7 @@ Status: `open` · `in progress (agent)` · `built` (tested locally) · `deployed
 | 4 | Server-wide PG budget: pools, heavy-query semaphore, temp, txn duration, locks, worker throughput | Claude | open | ARCHITECTURE §6 table is the target; production still `max_connections=100` |
 | 5.1 | Public-route audit: every uncached route indexed reads only | Codex (items), Claude (census, guild, Forever equipment) | in progress | `pg_stat_statements` top web statements |
 | 5.2 | Restore item comparison fields; statistical completeness | Codex | open | Recovery doc: item handlers no longer fill the detailed model |
-| 6 | Legacy tables, triggers, jobs, indexes: remove after replacement proven | Claude | open | `census_dirty` triggers removed (Codex); tables kept |
+| 6 | Legacy tables, triggers, jobs, indexes: remove after replacement proven | Claude | open | `census_dirty` triggers removed (Codex); table (98 MB) has no writer or reader. Still firing with no Go reader: `record_home_guild_observation` (→ `homepage_guild_observations`, replaced by `wc.home_activity_stats`). `character_cleanup_*` triggers feed `character_cleanup_evidence` (588 MB, 1.1 M inserts since cutover) for `tools/character-cleanup.py` only; keep until that tool has a Go owner or is retired |
 
 Claim an item by putting your name in **Owner** and `in progress` in one
 commit on `go-native` before starting. Don't edit files of an item another
@@ -94,3 +95,15 @@ waits, queue depth, processing latency, HTTP p95/p99. Sources:
 | UTC | Agent | What | Binary sha256 now live | Rollback |
 |---|---|---|---|---|
 | 2026-12-12 02:43 | Codex | wcworker v5 (bounded collection pages) | `fa95d152…f379` | `architecture-recovery/wcworker.previous` |
+
+## 5. Open decisions
+
+**Disk (0.1).** The 2 vCPU / 4 GB / 77 GB droplet holds 57 GB of PostgreSQL
+data; free space is about 11.7 GiB with no temp files, so the 12 GiB ingest
+start guard refuses ingest whenever nothing else frees space. The guards stay
+as they are unless the user decides otherwise. Removing recomputation (2.1,
+2.4) removes temp spills but does not return persistent space. Persistent
+space comes back only from retiring stored data after its replacement is
+proven: `wc.census_seen` + spans (1.7 GB, replaced by 1.1), auction snapshot
+partitioning (`local_auction_snapshots` 5.1 GB, 1.35 M dead rows), and
+unused indexes after a 7-day `idx_scan` check (~1 GB listed in the Go audit).

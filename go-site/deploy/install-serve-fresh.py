@@ -39,9 +39,19 @@ for name, digest in manifest.items():
         raise SystemExit('Checksum mismatch: ' + name)
 if sha(target) != EXPECTED_LIVE:
     raise SystemExit('Unexpected deployed worker; coordinate before changing it')
-space = os.statvfs('/var/lib/postgresql')
-if space.f_bavail * space.f_frsize < 12 * 2**30:
-    raise SystemExit('12 GiB start guard refuses deployment')
+
+def free():
+    st = os.statvfs('/var/lib/postgresql')
+    return st.f_bavail * st.f_frsize
+
+
+# Wait (up to 30 minutes) for free space at the 12 GiB start guard rather than
+# lowering it; free space moves with other jobs' temporary files.
+deadline = time.time() + 1800
+while free() < 12 * 2**30:
+    if time.time() > deadline:
+        raise SystemExit('12 GiB start guard never satisfied in 30 minutes')
+    time.sleep(5)
 
 pid = subprocess.check_output(['systemctl', 'show', 'wcstaging-worker', '-p', 'MainPID', '--value']).decode().strip()
 owner = subprocess.check_output(['hostname']).decode().strip() + ':' + pid
@@ -49,6 +59,11 @@ shutil.copy2(target, backup)
 subprocess.run(['systemctl', 'stop', 'wcstaging-worker'], check=True)
 ok = False
 try:
+    # Checked after the worker stops, so its cancelled queries have released
+    # their temporary files (as install-cursor-bound.py does).
+    space = os.statvfs('/var/lib/postgresql')
+    if space.f_bavail * space.f_frsize < 12 * 2**30:
+        raise SystemExit('12 GiB start guard refuses deployment')
     sql(f"BEGIN; UPDATE wc.job SET lease_owner=NULL,lease_until=NULL,next_run=now() WHERE lease_owner='{owner}';"
         f" UPDATE wc.feed_pending SET lease_owner=NULL,lease_until=NULL,claimed_version=NULL WHERE lease_owner='{owner}'; COMMIT;")
     version, mname = MIGRATION[:-4].split('_', 1)
