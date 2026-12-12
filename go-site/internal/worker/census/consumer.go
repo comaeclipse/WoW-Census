@@ -24,7 +24,7 @@ const CollectionChunk = 200
 // bounded chunks.
 func Apply(ctx context.Context, tx pgx.Tx, items []feed.Item) error {
 	byEdition := map[string][]int64{}
-	collectionProcessed := false
+	var collections []feed.Item
 	for _, it := range items {
 		switch it.Kind {
 		case "character":
@@ -34,18 +34,7 @@ func Apply(ctx context.Context, tx pgx.Tx, items []feed.Item) error {
 			}
 			byEdition[it.Edition] = append(byEdition[it.Edition], id)
 		case "collection":
-			// One collection chunk per transaction; additional claimed collections
-			// keep their pending version and are processed on a later pass.
-			if collectionProcessed {
-				if err := feed.Emit(ctx, tx, "collection", it.Edition, []string{it.Key}); err != nil {
-					return err
-				}
-				continue
-			}
-			if err := reconcileCollection(ctx, tx, it.Edition, it.Key); err != nil {
-				return err
-			}
-			collectionProcessed = true
+			collections = append(collections, it)
 		default:
 			return fmt.Errorf("census: unexpected kind %q", it.Kind)
 		}
@@ -59,6 +48,18 @@ func Apply(ctx context.Context, tx pgx.Tx, items []feed.Item) error {
 		ids := byEdition[e]
 		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 		if err := applyIDs(ctx, tx, e, ids); err != nil {
+			return err
+		}
+	}
+	// Re-emitting a collection locks its feed_pending row. Do it after the
+	// character work, so ingestion cannot wait on that row throughout a census
+	// batch (production blocker: census PID 88550, transaction 585925).
+	for i, it := range collections {
+		if i == 0 {
+			if err := reconcileCollection(ctx, tx, it.Edition, it.Key); err != nil {
+				return err
+			}
+		} else if err := feed.Emit(ctx, tx, "collection", it.Edition, []string{it.Key}); err != nil {
 			return err
 		}
 	}

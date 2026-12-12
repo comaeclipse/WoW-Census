@@ -87,14 +87,6 @@ type WearerSplit struct {
 	N           int
 }
 
-// ItemWearersReady distinguishes a completed serving backfill with zero
-// wearers from a serving table that has not been populated yet.
-func (s *Store) ItemWearersReady(ctx context.Context, source string) (bool, error) {
-	var ready bool
-	err := s.db.QueryRow(ctx, `SELECT coalesce((SELECT done FROM wc.serve_item_backfill WHERE edition=$1),false)`, source).Scan(&ready)
-	return ready, err
-}
-
 // ItemWearersStored reads the serving counters maintained from armory_profile emits.
 // Enchanted and slot share are percentages, which is how the item page prints them.
 func (s *Store) ItemWearersStored(ctx context.Context, source string, id int64) (*ItemWearers, error) {
