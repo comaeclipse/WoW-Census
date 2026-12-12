@@ -53,7 +53,7 @@ Status: `open` · `in progress (agent)` · `built` (tested locally) · `deployed
 | 1.1 | Exact rolling membership + contribution counters + indexed expiry (`internal/worker/rolling`, mig. 1032/1035) | Codex | in progress, not deployed | Compact identity payload implemented; 200k-identity storage fixture 128.57 B/identity vs. original 701.24. Indexed due contributions and bounded daily-bin retirement; source/deletion/provenance coverage and serving readiness remain gates |
 | 1.2 | Incremental bootstrap of 1.1 under disk guard, no long locks | Codex | in progress | Durable bounded cursor built; measure full-state disk budget before production |
 | 0.1 | Disk under the 12 GiB start guard refused ingest and stalled the collection bootstrap (hourly free averages 11.6–12.6 GB on 2026-12-12) | Claude | **mitigated 2026-12-12 18:46**: volume + auction table move, free 17.9 GB; all jobs ok since. Persistent fix still needs 1.1 to retire `census_seen`/members (6.3 GB) | §4, §5 |
-| 2.1 | `serve_page_fresh` → change log + per-key fold (mig. 3012) | Claude | built, deploy waiting on the 12 GiB start guard | `fresh_incremental_test.go` parity vs. full refresh, 12 random rounds; idle run writes 0 rows; full suite passes. Production read-only timing: 10 largest TBC Anniversary collections' zone rows in ~85 ms, no temp. Branch `claude/serving-incremental` `5e636148`; installer `go-site/deploy/install-serve-fresh.py` |
+| 2.1 | `serve_page_fresh` → change log + per-key fold (mig. 3012) | Claude | **deployed 12-12 21:16, serving, legacy full refresh retired**; production parity exact (0 diffs, 6 outputs) | PG 16.16: parity vs full refresh (12 random rounds), resumable item bootstrap, every-game bootstrap, rollback SQL round-trip; production parity `…/serve-fresh/parity-2.txt`. Item-bootstrap bug found live and fixed (`0d99ff92`, see §4 21:30); 24 h measurement pending |
 | 2.2 | `serve_pack_pages` → incremental talent/gear page rows | Claude (session `pc-ingest-preprocess`, branch `claude/pack-guild-incremental`) | in progress (Claude) | claimed 2026-12-12; per-key updates from changed inspect/Armory inputs, IS DISTINCT FROM writes, parity vs. full rebuild |
 | 2.3 | `serve_guild_roster_active` → affected-guild processing, rolling cutoff | Claude (session `pc-ingest-preprocess`, branch `claude/pack-guild-incremental`) | in progress (Claude) | claimed 2026-12-12 |
 | 2.4 | `census_seen_windows`, `census_realm_windows`, `home_activity_windows` → rolling engine (1.1) | Codex | open | blocked on 1.1 |
@@ -140,6 +140,8 @@ provenance; unknown or conflicting current location is incomplete coverage.
 | 2026-12-12 18:53 | Claude | `ingest_submissions` `next_run` reset to now: it was parked until 19:46 by exponential failure backoff after guard/backpressure refusals. First run imported 3,789 rows in 41 s | unchanged | none |
 | 2026-12-12 19:19 | Claude | 4.1 release: wcworker + wcingest from `5ab73d93`, migration 1036; env `WC_VOLUME_PATH=/mnt/pgdata`, `WC_VOLUME_MIN_FREE_GIB=5` in `/etc/wowcensus/worker-budget.env` and `/srv/wcstaging/wcingest.env` (`.before-volume` copies kept). First 4 min: every job ok, ingest 58/58 runs ok | worker `0405c7f8…cb`, ingest `bcd855ec…57` | `cd /var/lib/wowcensus-maintenance/architecture-recovery/sched-release && python3 install-sched-defer.py --rollback` (restores `064da527…` / `b6e03ff3…`; 1036 stays, additive) |
 | 2026-12-12 20:20 | Claude | Item 4 PG budget: wcworker + wcingest from `795657e6` (= `5ab73d93` + daily_auctions `830a6fca`/`b46b47b5`, live ingest at deploy, + budget `77d13034`); migration **1037** (sha256 `0427453c…2721`) by version/checksum + `apply-pg-budget.sql` (`71bcf3d9…a3ba`) in one transaction; pg_hba/pg_ident peer map `wcworker` (+3 lines), reload only, no restart; `/srv/wcstaging/env` `DATABASE_URL` user postgres → `wc_worker_su`, new `WC_MAINT_URL` (`wc_maint_su`); `worker-budget.env` + `WC_POOL_MAX=4 WC_MAINT_POOL_MAX=3 WC_HEAVY_SLOTS=2 WC_TEMP_BUDGET_GIB=4`. Restart cancelled one `census_seen_windows` and a 21-min `daily_auctions` run (resumable; next run ok). Artifacts, `before-state.json` (`e054900d…`), `rollback.sql` (`fa63e4bc…`), `*.before-budget`: `…/architecture-recovery/pg-budget/release/` | worker `0a9668eb…6496`, ingest `88c50c35…a99f` | `cd /var/lib/wowcensus-maintenance/architecture-recovery/pg-budget/release && python3 install-pg-budget.py --rollback` under the data-refresh lock: restores worker `0405c7f8…` / ingest `c54b8d0a…`, env files, pg_hba/pg_ident (reload), runs `rollback.sql` (exact inverse of every role change, drops `wc_worker_su`/`wc_maint_su`, deletes the 1037 row) |
+| 2026-12-12 21:16 | Claude | 2.1 incremental freshness: wcworker from `4cd3f4fa` (go-native = live `795657e6` + freshness), migration **3012** (sha256 `4a134d91…15eb`) by version/checksum, 1.5 s lock timeout with retries; worker + ingest stopped for the migration only. Bootstrap change log (4,766 keys) drained in one 15 s run. Artifacts `…/architecture-recovery/serve-fresh/` (manifest, `pgss-before.csv`, `parity-*.txt`) | worker `942b43b5…5602` | `cd /var/lib/wowcensus-maintenance/architecture-recovery/serve-fresh && python3 install-serve-fresh.py --rollback` under the data-refresh lock: restores `0a9668eb…` and runs `rollback-serve-fresh.sql` (`a3a2db09…`; exact inverse of 3012, restores the 3011 input triggers and the 5-min timer; round-trip tested on PG 16.16). Note: later workers replaced this one, so roll back the newer release first |
+| 2026-12-12 21:30 | Claude | Repair: the 3012 item bootstrap had counted 4 of 285 games (`LIMIT 1` over a hashed anti-join returned an arbitrary next game; tests ran on plans that kept index order) and dropped the other 281 `wc.serve_item_game` rows at 21:18. Restored by one REPEATABLE READ recount (285 games, 1,670,937 items = direct count); parity then 0 diffs on all six outputs. Item lists on cached pages could have been short for up to the cache TTL (21:18–22:30). Fix `0d99ff92` (reads the whole game list); latent on live because the bootstrap state is set | unchanged | none |
 | 2026-12-12 17:19 | Codex | Worker start guard override 6 → 12 GiB (`production-start-guard.conf`, `WC_MIN_FREE_GIB=12`); binary unchanged; 6 GiB hard floor unchanged | `064da527…bfd2` | remove the drop-in, `systemctl daemon-reload` |
 
 Storage work on the same day (all under the data-refresh lock, artifacts in
@@ -246,7 +248,7 @@ deployed · **S** serving production traffic · **R** legacy computation retired
 | 2.7 | Collection reconciliation | yes | yes (sample) | yes 12-12 17:09 | yes | yes (census-consumer collection recount unsubscribed) | no | bootstrap ETA ~04:00 UTC 12-13, then production parity |
 | 1.1 / 1.2 | Rolling membership + bootstrap | yes | partly (codec, lock, write-count evidence) | no | no | no | no | source/identity provenance gates; bootstrap disk budget; 0.1 |
 | 2.4 | Windows → rolling engine | no | no | no | no | no | no | 1.1 |
-| 2.1 | `serve_page_fresh` incremental | yes (branch `claude/serving-incremental`) | no | no | no | no | no | bounded bootstrap (no long RR txn / DELETE-all), committed-ingest freshness signal, PG16 replay; 0.1 |
+| 2.1 | `serve_page_fresh` incremental | yes | yes (PG 16.16) | yes 12-12 21:16 (`4cd3f4fa`, mig. 3012 `4a134d91…15eb`) | yes | **yes**: full `serve_refresh_zones` / `serve_refresh_realm_games` / item, pop, inspect GROUP BYs no longer run (functions kept only for parity checks) | no | 24 h measurement; next worker build must include `0d99ff92` |
 | 2.2 / 2.3 / 2.6 | pack pages, guild roster | no | no | no | no | no | no | in progress (Claude); must not touch `serve/fresh.go` / 3012 (main session) or 5.1 public-route tables (pg-budgets) |
 | 2.5 | item-wear backfill | yes | — | yes | yes | no | no | finish and stop |
 | 3 | PC ingestion preprocessing | partly | no | no | no | no | no | measured 12-12: server parse cost negligible, normalized JSON costlier; deferred, not required (user 12-12): no second ingestion path without a measured benefit |
@@ -267,7 +269,7 @@ from `wc.job_run`). These are what the remaining replacements must retire:
 | `home_activity_windows` | 15 min | 5.4 GB | 1.6 GB | 16 min | 1.1 / 2.4 |
 | `serve_guild_roster_active` | 1 min | 3.0 GB | 8.3 GB | 20 min | 2.3 |
 
-Retired so far: the collection recount inside the `census` consumer (2.7).
+Retired so far: the collection recount inside the `census` consumer (2.7); the `serve_page_fresh` full refresh (2.1, 12-12 21:16). First 16 min after 2.1: 14 runs, 24 s total incl. the one-time 15 s bootstrap, 0 temp files, ~35 MB reads (old: ~23 s and ~320 MB temp per run, 57 GB temp / 280 GB reads / 4.8 GB WAL per 20 h top-level).
 
 **Rolling bootstrap disk budget (1.2).** Production counts: 8.72 M identities,
 11.35 M legacy identities. Rolling state at the measured 128.57 B/identity:
@@ -281,10 +283,9 @@ extra while the legacy tables stay (they stay until A11/A12). Peak on `/`
 above the 12 GiB guard. Before starting, move `history` (2.2 GB) to
 `vol_pgdata` for margin (seconds-long lock, as with the auction table).
 
-**Build source.** Production binaries come from `codex/production-integration`
-until 2.1 ships: merged `go-native` also contains the 3012 freshness code and
-the compact rolling engine (draft 1035), and a worker built from it would run
-the new `serve_page_fresh` without 3012 applied.
+**Build source.** Since 2.1 shipped (3012 applied 12-12 21:16), production
+workers build from `go-native` at or after the live commit. The compact rolling
+engine (draft 1035) in it is not wired into any binary; 1035 stays unapplied.
 
 **Known test failures (pre-existing, unrelated to deployed changes; same on
 `72ad3914`; root-causing claimed by Claude, session `pc-ingest-preprocess`, 2026-12-12):** `identity.TestNormalisationMatchesLegacyKey` on the Windows
