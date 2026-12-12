@@ -152,8 +152,35 @@ func (s *Store) CollectionAliases(ctx context.Context) (map[string]string, error
 	return out, rows.Err()
 }
 
-// SavedItemNames is a saved scan's name per item id (local_auction_snapshots, first by game then newest capture).
+// SavedItemNames is the canonical en_US name per item (wc_serve.item_name).
+// The winner is the auction observation with the lowest game in byte order,
+// then the newest capture. Absence means the name is unknown. This does not
+// read local_auction_snapshots.
 func (s *Store) SavedItemNames(ctx context.Context, source string) (map[int64]string, error) {
+	out := map[int64]string{}
+	rows, err := s.db.Query(ctx, `SELECT item_id, name FROM wc_serve.item_name
+		WHERE source_game = $1 AND locale = 'en_US'`, source)
+	if err != nil {
+		if missingTable(err) {
+			return out, nil
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var n string
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
+}
+
+// savedItemNamesFromSnapshots is the pre-3020 query, kept only so tests can
+// prove the dictionary matches it. Request paths must not call it.
+func (s *Store) savedItemNamesFromSnapshots(ctx context.Context, source string) (map[int64]string, error) {
 	rows, err := s.db.Query(ctx, `SELECT DISTINCT ON (item_id) item_id, name FROM marketlens_import.local_auction_snapshots
 		WHERE source_game = $1 AND name != '' AND name NOT ILIKE 'item:%' ORDER BY item_id, game COLLATE "C", captured_at DESC`, source)
 	if err != nil {

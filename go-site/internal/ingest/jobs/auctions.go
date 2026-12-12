@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"wowcensus.io/go-site/internal/ingest"
 	"wowcensus.io/go-site/internal/ingest/auctions"
 	"wowcensus.io/go-site/internal/ingest/blizzard"
@@ -567,20 +568,21 @@ func (r *Runner) stageAuctionCapture(ctx context.Context, cap *auctions.Capture)
 			}
 		}
 	}
-	// Resolve names by incoming ids only; never rebuild a whole-database name
-	// dictionary as the Python job did. Unknown names stay explicit item:<id>.
+	// Resolve names from the canonical dictionary, by incoming ids only.
+	// Unknown names stay explicit item:<id>. Do not read auction history.
 	itemIDs := make([]int64, 0, len(ids))
 	for id := range ids {
 		itemIDs = append(itemIDs, id)
 	}
 	for start := 0; start < len(itemIDs); start += 500 {
 		end := min(start+500, len(itemIDs))
-		rows, err := r.Worker.Pool.Query(ctx, `SELECT i.item_id,n.name
-		 FROM unnest($2::bigint[]) i(item_id) CROSS JOIN LATERAL (
-		  SELECT name FROM marketlens_import.local_auction_snapshots
-		  WHERE source_game=$1 AND item_id=i.item_id AND name NOT LIKE 'item:%'
-		  ORDER BY captured_at DESC LIMIT 1) n`, src, itemIDs[start:end])
+		rows, err := r.Worker.Pool.Query(ctx, `SELECT item_id, name FROM wc_serve.item_name
+		 WHERE source_game=$1 AND locale='en_US' AND item_id = ANY($2::bigint[])`, src, itemIDs[start:end])
 		if err != nil {
+			var pe *pgconn.PgError
+			if errors.As(err, &pe) && (pe.Code == "42P01" || pe.Code == "42703") {
+				break
+			}
 			return "", err
 		}
 		for rows.Next() {

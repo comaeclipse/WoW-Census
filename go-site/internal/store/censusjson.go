@@ -71,13 +71,14 @@ func (s *Store) CensusRollups(ctx context.Context, source string) (CensusRollups
 		out.Scans = append(out.Scans, *m)
 	}
 	sort.Slice(out.Scans, func(i, j int) bool { return out.Scans[i].Game < out.Scans[j].Game })
-	rows, qerr = s.db.Query(ctx, `SELECT cgame FROM wc.census_cnt_guild WHERE edition = $1 AND n <> 0 GROUP BY cgame ORDER BY cgame COLLATE "C"`, source)
+	rows, qerr = s.db.Query(ctx, `SELECT cgame FROM wc.census_cnt_guild WHERE edition = $1 AND n <> 0 GROUP BY cgame`, source)
 	if out.GuildGames, err = collect(rows, qerr, func(r pgx.Rows) (string, error) {
 		var g string
 		return g, r.Scan(&g)
 	}); err != nil {
 		return out, err
 	}
+	sort.Strings(out.GuildGames)
 	out.Zones, err = s.CensusZones(ctx, source)
 	return out, err
 }

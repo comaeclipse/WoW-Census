@@ -9,10 +9,10 @@ import (
 	"wowcensus.io/go-site/internal/store"
 )
 
-// savedNames keeps each edition's saved auction item names (store.SavedItemNames) in memory.
-// The legacy fallback is loaded only when a route needs it and expires after
-// two hours. There is no timer scanning every edition without a reader. This
-// fallback still needs a serving dictionary before those routes are inexpensive.
+// savedNames keeps each edition's canonical item names (store.SavedItemNames,
+// an indexed read of wc_serve.item_name) in memory. An edition is loaded only
+// when a route needs it and is reloaded after ten minutes. A missing name is
+// unknown; this cache never falls back to scanning auction snapshots.
 type savedNames struct {
 	mu      sync.Mutex
 	entries map[string]*savedNamesEntry
@@ -50,7 +50,7 @@ func (sn *savedNames) get(ctx context.Context, st *store.Store, source string) (
 		sn.entries = map[string]*savedNamesEntry{}
 	}
 	e := sn.entries[source]
-	if e == nil || time.Since(e.loaded) >= 2*time.Hour {
+	if e == nil || time.Since(e.loaded) >= 10*time.Minute {
 		e = sn.load(st, source)
 		sn.entries[source] = e
 	}

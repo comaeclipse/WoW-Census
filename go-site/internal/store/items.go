@@ -41,11 +41,13 @@ func (s *Store) ItemAuctionScans(ctx context.Context, source string, id int64) (
 	return out, err
 }
 
-// RecipeTaught is the newest scan row named name: what a recipe teaches.
+// RecipeTaught is the dictionary row for this exact name: what a recipe teaches.
+// Several items can share a name; the newest winning observation is the one returned.
 func (s *Store) RecipeTaught(ctx context.Context, source, name string) (int64, string, bool, error) {
 	var id int64
 	var crafter *string
-	err := s.db.QueryRow(ctx, `SELECT item_id, crafter FROM local_auction_snapshots WHERE source_game=$1 AND name=$2
+	err := s.db.QueryRow(ctx, `SELECT item_id, crafter FROM wc_serve.item_name
+		WHERE source_game=$1 AND locale='en_US' AND name=$2
 		ORDER BY captured_at DESC LIMIT 1`, source, name).Scan(&id, &crafter)
 	if err == pgx.ErrNoRows || missingTable(err) {
 		return 0, "", false, nil
@@ -57,11 +59,11 @@ func (s *Store) RecipeTaught(ctx context.Context, source, name string) (int64, s
 	return id, c, err == nil, err
 }
 
-// LatestScanName is bestiary_loot_item_name()'s first lookup.
+// LatestScanName is the canonical en_US name. An absent row is unknown, not a blank item.
 func (s *Store) LatestScanName(ctx context.Context, source string, id int64) (string, error) {
 	var n string
-	err := s.db.QueryRow(ctx, `SELECT name FROM local_auction_snapshots WHERE source_game=$1 AND item_id=$2 AND name <> '' AND name !~ '^item:[0-9]+$'
-		ORDER BY captured_at DESC LIMIT 1`, source, id).Scan(&n)
+	err := s.db.QueryRow(ctx, `SELECT name FROM wc_serve.item_name
+		WHERE source_game=$1 AND locale='en_US' AND item_id=$2`, source, id).Scan(&n)
 	if err == pgx.ErrNoRows || missingTable(err) {
 		return "", nil
 	}

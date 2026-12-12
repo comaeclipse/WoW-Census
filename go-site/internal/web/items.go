@@ -663,7 +663,14 @@ func (s *Server) foreverItemModel(ctx context.Context, id int64) (*itemModel, er
 		case sales != nil && sales.Name != nil:
 			name = *sales.Name
 		default:
-			name = fmt.Sprintf("Item %d", id)
+			n, err := s.store.LatestScanName(ctx, src, id)
+			if err != nil {
+				return nil, err
+			}
+			if n == "" {
+				n = fmt.Sprintf("Item %d", id)
+			}
+			name = n
 		}
 	}
 	m.Name = name
@@ -775,6 +782,13 @@ func (s *Server) armoryItemModel(ctx context.Context, source string, id int64) (
 	}
 	if name == "" {
 		name = itemNameCache(branch)[id]
+	}
+	if name == "" {
+		n, err := s.store.LatestScanName(ctx, source, id)
+		if err != nil {
+			return nil, err
+		}
+		name = n
 	}
 	if name == "" {
 		name = fmt.Sprintf("Item %d", id)

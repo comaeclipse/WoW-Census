@@ -17,6 +17,8 @@ func Jobs() []sched.Job {
 		{Name: "serve_guild_roster_active", Heavy: true, Run: refreshGuildRosters},
 		{Name: "serve_item_wear_backfill", Heavy: true, Run: backfillWorn},
 		{Name: "serve_page_fresh", Run: refreshFresh},
+		// Name dictionary bootstrap only. Disabled until deployment enables it.
+		{Name: "serve_item_names", Run: itemNames},
 	}
 }
 

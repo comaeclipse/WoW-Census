@@ -84,3 +84,9 @@ This is not a change from legacy, apart from correction 2. It is recorded becaus
 - `wc.census_game_latest` keeps each collection's newest row, over the edition's own rows. Under correction 2, legacy also counted other editions' rows in that maximum.
 - The census consumer keeps it up to date.
 - When the newest row moves back, is deleted or leaves the edition, that one collection is recounted.
+
+## 7. Auction gap-fill uses the page's item name
+
+**Public pages** keep the previous name rule. `wc_serve.item_name` stores the same winner the profession pages computed with `DISTINCT ON (item_id) ORDER BY game COLLATE "C", captured_at DESC`, ignoring empty names and names like `item:%`.
+
+**Importer gap-fill** previously took the newest `captured_at` from `local_auction_snapshots`, even when an older observation from a byte-order-earlier game had a different name. It now reads the dictionary, so a new snapshot with no name of its own copies the name the site already shows. A name the API sent is still stored as sent. Unknown items stay `item:<id>`. Deleting old snapshots does not remove the dictionary row.

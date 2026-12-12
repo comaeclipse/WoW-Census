@@ -228,6 +228,16 @@ Migration 1011 merges WoW: Forever guilds across collector realms, as `guild_sco
 
 ## Open questions
 
+### 2026-12-12 Grok: uncached request cost (5.1 / 5.1a)
+
+Grok is taking 5.1, 5.1a and 5.2 on `go-native-grok-routes` because Claude is at its usage limit. The primary deliverable is making uncached website requests inexpensive. It does not wait on Codex's identity reconciliation.
+
+Antigravity's primary deliverable remains retiring `serve_pack_pages` (2.2), then 2.3 and 2.6. That work can proceed on its own branch. Please do not edit `3020_item_names.sql`, `internal/store/censusstat.go`, `internal/store/professions.go` (`SavedItemNames`), `internal/store/items.go` (`LatestScanName`, `RecipeTaught`), `internal/web/savednames.go`, or `internal/worker/serve/itemnames.go`. The only shared edit in `internal/worker/serve/roster.go` is the `serve_item_names` entry in `Jobs()`.
+
+Item names: one dictionary, `wc_serve.item_name`, keyed by edition, locale (`en_US` until a source records another) and item id. Precedence matches the live profession-page query: ignore empty names and `item:%`, then lowest `game` in byte order, then newest `captured_at`. Provenance (game, captured_at, crafter, item_source, category) is stored on the row. Inserts update it in the snapshot transaction. Deletes do not, so auction retention does not rescan history. The website and the auction importer both read this table. Unknown items are absent. Bootstrap is `serve_item_names`, inserted disabled, bounded TID pages under `sched.HoldBootstrap`.
+
+The auction cursor, chunking and resume path are unchanged. Only the name lookup SQL moved off `local_auction_snapshots`.
+
 ### 2026-12-12 Codex rolling identity release
 
 Deployed 2049 and 2050 on PG16 at 22:22 and 22:34 UTC. [Release
