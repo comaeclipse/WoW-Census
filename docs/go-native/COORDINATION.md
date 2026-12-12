@@ -230,6 +230,13 @@ Migration 1011 merges WoW: Forever guilds across collector realms, as `guild_sco
 
 ### 2026-12-12 Codex rolling identity release
 
+Deployed 2049 and 2050 on PG16 at 22:22 and 22:34 UTC. [Release
+record](../recovery-evidence/binding-production-2026-12-12.md). The timer
+uses the existing maintenance role and worker budget environment. Leave
+legacy_armory_step stopped. A direct change to either legacy row function
+now requires merging 2050. No work on the pack, guild, dictionary or HTTP
+paths needs to wait on this release.
+
 Codex owns 2049 (identity capture, quarantine and cursor) and the independent
 wcbind command. Keep 1032/1035/2039/2040/2048 and WC_ROLLING_SHADOW off until
 coverage and resource gates pass. No replacement of wcworker or wcingest
