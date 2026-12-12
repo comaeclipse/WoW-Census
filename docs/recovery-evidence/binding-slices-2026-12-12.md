@@ -1,8 +1,22 @@
 # Identity reconciliation checkpoint, 12 December 2026 UTC
 
-At 23:24 the timer still used v3. v5 source 695eebd2 and v4 c45b6af2
-are pushed. Check systemctl show wcbind.service -p ExecStart and the latest
-release entry before resuming. Do not run v3 history alongside the new slices.
+**23:25 UTC production handoff.** The timer now runs v5 from 695eebd2,
+SHA-256 56bb96ebb0f93e439be153f595e7c0bc3636d1a7647418aea6352d6ebe20775e.
+v4 trials were from c45b6af2. Verified the first v5 invocation committed
+128 SoD bindings and deferred at 512 foreground entries. The queue drained.
+The timer wakes ten seconds after completion, up to 64 pages per invocation.
+Check systemctl show wcbind.service -p ExecStart and journalctl -u wcbind.
+Do not run v3 history alongside the new slices.
+14 recent slices enabled, including five waiting for Forever collections.
+Taiwan stays held because the reader has no realm evidence for that source.
+Do not manufacture 3,558 identical failures. Four examples remain quarantined.
+Four Armory editions have no recent missing keys. The remaining slices resume
+from wc.binding_slice, not the superseded wc.binding_walk.
+Pause with `systemctl disable --now wcbind.timer`, let the service finish,
+and preserve all captures, queues, audit rows and checkpoints. The previous
+units are /srv/wcstaging/wcbind-2049/wcbind.before5.{service,timer}.
+For rollback, restore the units with the service's -history flag removed.
+Keep migrations 2051/1032/1035 and the empty unpublished rolling tables.
 Use [the bounded status query](../../tools/rolling-binding-status.sql) against
 PG 16.16 port 5433 on the Go host. Preserve reviewed keys and source cursors.
 Never rerun the inventory to poll status.
