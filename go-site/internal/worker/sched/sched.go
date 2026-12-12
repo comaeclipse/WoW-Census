@@ -67,7 +67,10 @@ type Scheduler struct {
 	// DiskPath is below MinFree. Free defaults to the OS free-space call.
 	DiskPath string
 	MinFree  uint64
-	Free     func(path string) (uint64, error)
+	// PauseAlert raises a job alert once a job has been held by resource
+	// guards (no success) for this long. Default 30 minutes.
+	PauseAlert time.Duration
+	Free       func(path string) (uint64, error)
 
 	Logf func(string, ...any)
 
@@ -91,6 +94,9 @@ func (s *Scheduler) init() {
 	s.once.Do(func() {
 		if s.Lease <= 0 {
 			s.Lease = 2 * time.Minute
+		}
+		if s.PauseAlert <= 0 {
+			s.PauseAlert = 30 * time.Minute
 		}
 		if s.Tick <= 0 {
 			s.Tick = 5 * time.Second
@@ -303,6 +309,7 @@ func (s *Scheduler) finish(ctx context.Context, name string, start time.Time, ro
 			UPDATE wc.job SET lease_owner = NULL, lease_until = NULL, last_ms = $3, last_error = $4,
 			       consecutive_failures=CASE WHEN $4::text IS NULL THEN 0 WHEN $5::bigint > 0 THEN consecutive_failures ELSE least(consecutive_failures+1,30) END,
 			       last_ok = CASE WHEN $4::text IS NULL THEN now() ELSE last_ok END,
+			       paused_since = CASE WHEN $4::text IS NULL THEN NULL WHEN $5::bigint > 0 THEN coalesce(paused_since, now()) ELSE paused_since END,
 			       next_run = CASE
 			         WHEN $5::bigint > 0 THEN now() + make_interval(secs => $5::bigint)
 			         WHEN $4::text IS NOT NULL THEN now()+make_interval(secs=>least(3600,30*power(2,least(consecutive_failures,7)))::integer)
@@ -320,7 +327,14 @@ func (s *Scheduler) finish(ctx context.Context, name string, start time.Time, ro
 			if _, err := tx.Exec(ctx, `DELETE FROM wc.job_alert WHERE job=$1`, name); err != nil {
 				return err
 			}
-		} else if delay == 0 {
+		} else if delay > 0 {
+			if _, err := tx.Exec(ctx, `INSERT INTO wc.job_alert(job,last_error,failures)
+			 SELECT name,'held since '||to_char(paused_since AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI')||' UTC: '||last_error,0
+			   FROM wc.job WHERE name=$1 AND paused_since <= now()-make_interval(secs=>$2::bigint)
+			 ON CONFLICT(job) DO UPDATE SET last_error=excluded.last_error`, name, int64(s.PauseAlert/time.Second)); err != nil {
+				return err
+			}
+		} else {
 			if _, err := tx.Exec(ctx, `INSERT INTO wc.job_alert(job,last_error,failures)
 			 SELECT name,last_error,consecutive_failures FROM wc.job WHERE name=$1 AND consecutive_failures>=3
 			 ON CONFLICT(job) DO UPDATE SET last_error=excluded.last_error,failures=excluded.failures`, name); err != nil {

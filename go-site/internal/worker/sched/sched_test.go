@@ -214,7 +214,11 @@ func TestDeferredJobsRetrySoonWithoutFailing(t *testing.T) {
 	d := testkit.New(t)
 	ctx := context.Background()
 	addJob(t, d, "guarded", "ingest", "5 seconds")
+	held := true
 	s := &sched.Scheduler{Pool: rolePool(t, d, "wc_ingest"), Owner: "defer-test", Jobs: []sched.Job{{Name: "guarded", Run: func(context.Context, *pgxpool.Pool) (int64, error) {
+		if !held {
+			return 1, nil
+		}
 		return 0, fmt.Errorf("%w: feed backpressure", sched.ErrDeferred)
 	}}}}
 	for i := 0; i < 5; i++ {
@@ -230,6 +234,28 @@ func TestDeferredJobsRetrySoonWithoutFailing(t *testing.T) {
 	var failures, alerts int
 	if err := d.Pool.QueryRow(ctx, `SELECT consecutive_failures, (SELECT count(*) FROM wc.job_alert WHERE job='guarded') FROM wc.job WHERE name='guarded'`).Scan(&failures, &alerts); err != nil || failures != 0 || alerts != 0 {
 		t.Fatal(failures, alerts, err)
+	}
+	// A pause longer than PauseAlert raises one alert event; success clears it.
+	d.Exec(t, `UPDATE wc.job SET paused_since=now()-interval '31 minutes', next_run=now()-interval '1 second' WHERE name='guarded'`)
+	for i := 0; i < 2; i++ {
+		d.Exec(t, `UPDATE wc.job SET next_run=now()-interval '1 second' WHERE name='guarded'`)
+		if _, err := s.RunDue(ctx, "ingest"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var events int
+	if err := d.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM wc.job_alert WHERE job='guarded' AND failures=0),
+	 (SELECT count(*) FROM wc.alert_event WHERE entity='guarded' AND summary LIKE 'Job paused by resource guards: held since %')`).Scan(&alerts, &events); err != nil || alerts != 1 || events != 1 {
+		t.Fatal(alerts, events, err)
+	}
+	held = false
+	d.Exec(t, `UPDATE wc.job SET next_run=now()-interval '1 second' WHERE name='guarded'`)
+	if _, err := s.RunDue(ctx, "ingest"); err != nil {
+		t.Fatal(err)
+	}
+	var paused *time.Time
+	if err := d.Pool.QueryRow(ctx, `SELECT paused_since, (SELECT count(*) FROM wc.job_alert WHERE job='guarded') FROM wc.job WHERE name='guarded'`).Scan(&paused, &alerts); err != nil || paused != nil || alerts != 0 {
+		t.Fatal(paused, alerts, err)
 	}
 }
 
