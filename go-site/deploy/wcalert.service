@@ -1,0 +1,22 @@
+[Unit]
+Description=WoWCensus durable production failure email digest
+After=postgresql@16-replica.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=postgres
+EnvironmentFile=/etc/wowcensus/secrets.env
+EnvironmentFile=/etc/wowcensus/alerts.env
+Environment=GOMEMLIMIT=24MiB
+ExecStart=/srv/wcstaging/wcalert
+TimeoutStartSec=45
+MemoryHigh=48M
+MemoryMax=96M
+TasksMax=32
+CPUQuota=20%
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+

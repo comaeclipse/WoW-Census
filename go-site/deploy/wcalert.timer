@@ -1,0 +1,12 @@
+[Unit]
+Description=Check durable production failure alerts every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+RandomizedDelaySec=5
+Persistent=true
+Unit=wcalert.service
+
+[Install]
+WantedBy=timers.target
