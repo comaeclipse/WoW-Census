@@ -10,6 +10,13 @@
 
 ### 2026-12-12: architectural recovery integration (Codex)
 
+**User resolved realm semantics:** count a transferring character only on its
+current realm in each activity window, not on every historically observed realm.
+Carry its unioned activity days to that current realm; retain independent
+collection scopes and one edition contribution. Codex is adapting the source
+reader; historical realm ambiguity does not justify counting the character on
+multiple realms. Unknown current realm remains a coverage/readiness issue.
+
 The user reaffirmed systemic replacement on the existing 2 vCPU / 4 GB host.
 RECOVERY-CHECKLIST.md remains the single shared acceptance contract; no item
 becomes accepted from query timings, PHP retirement or component fixtures alone.

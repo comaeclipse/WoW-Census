@@ -98,6 +98,13 @@ benchmark or retirement of PHP processes never substitutes for elapsed 24/72 h.
 
 ## Approved statistical contract (December 12 clarification of existing scope)
 
+**Realm transfer clarification (user, December 12):** 7/30/60-day realm
+population counts a canonical character only on its current realm. Historical
+activity within the window follows that character to the current realm;
+retained sightings on former realms do not add current realm memberships.
+Edition totals count the identity once. Current-realm evidence must have
+provenance; unknown or conflicting current location is incomplete coverage.
+
 - Public 7/30/60-day windows use current UTC calendar day D: [D-N+1,D],
   inclusive. Quiet periods expire automatically; observation-anchored results
   may remain only as explicitly labelled historical snapshots.
