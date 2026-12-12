@@ -39,6 +39,36 @@ func setup(t *testing.T) (*testkit.DB, *ingest.Worker, staging.Submission) {
 	return d, w, in
 }
 
+func TestCompressedArchivePreservesCommittedReceiptAndAcknowledgement(t *testing.T) {
+	d, w, in := setup(t)
+	in.Payload = bytes.Repeat([]byte("retained original\n"), 1000)
+	in.ID = "compressed-archive"
+	if _, err := w.Spool.Put(in); err != nil {
+		t.Fatal(err)
+	}
+	w.Adapters[in.Kind] = adapter(nil)
+	ctx := context.Background()
+	if err := w.Process(ctx, in.Key()); err != nil {
+		t.Fatal(err)
+	}
+	if old, new, err := w.Spool.CompressDone(in.Key(), in.Digest()); err != nil || old <= new {
+		t.Fatal(old, new, err)
+	}
+	if _, err := w.Spool.Put(in); err != nil {
+		t.Fatal("committed duplicate", err)
+	}
+	w.Adapters[in.Kind] = func(context.Context, staging.Submission) (ingest.Apply, error) {
+		t.Error("duplicate reparsed")
+		return nil, errors.New("unexpected replay")
+	}
+	if err := w.Process(ctx, in.Key()); err != nil {
+		t.Fatal(err)
+	}
+	count(t, d, "marketlens_import.ingest_receipts", 1)
+	count(t, d, "marketlens_import.ingest_acknowledgements", 1)
+	count(t, d, "import_fixture", 1)
+}
+
 func TestHTTPAcceptanceThenAsynchronousImportAsIngestRole(t *testing.T) {
 	d, w, in := setup(t)
 	d.Exec(t, `GRANT SELECT,INSERT,UPDATE,DELETE ON import_fixture TO wc_ingest`)
