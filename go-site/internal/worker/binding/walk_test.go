@@ -88,11 +88,31 @@ func TestVerifiedForeverOwner(t *testing.T) {
 	if r, err := Step(ctx, d.Pool, 8, false); err != nil || r.Unresolved != 1 {
 		t.Fatal(r, err)
 	}
-	d.Exec(t, `UPDATE marketlens_import.forever_armory_profiles SET class_name='Mage'`)
+	d.Exec(t, `UPDATE marketlens_import.external_verified_characters SET class='Warrior' WHERE region='us' AND name='Test One'`)
 	if r, err := Step(ctx, d.Pool, 8, false); err != nil || r.Bound != 1 {
 		t.Fatal(r, err)
 	}
 	if r, err := Step(ctx, d.Pool, 8, false); err != nil || r.Examined != 0 {
 		t.Fatal(r, err)
+	}
+}
+
+func TestLegacyCannotClaimCurrentName(t *testing.T) {
+	d := testkit.New(t)
+	ctx := context.Background()
+	d.Exec(t, `SELECT wc.install_legacy_armory();
+ INSERT INTO wc.character_identity(edition,region,armory_id) VALUES('retail','us',22);
+ INSERT INTO wc.character_name(edition,region,realm_key,name_key,id) VALUES('retail','us','realm','test',1);
+ SET ROLE wc_ingest;
+ INSERT INTO marketlens_import.character_armory_profiles(source_game,region,public_id,character_id,name,name_slug,realm_name,realm_slug,fetched_at,profile_json)
+ VALUES('retail','us','100000000001',11,'Test','test','Realm','realm',now()-interval '5 days','{}'),
+       ('retail','us','100000000002',22,'Test','test','Realm','realm',now(),'{}');
+ RESET ROLE`)
+	var pending, matched, holders int
+	err := d.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM wc.binding_review WHERE reason='pending' AND k=ARRAY['retail','us','11']),
+ (SELECT count(*) FROM marketlens_import.character_armory_profiles WHERE character_id=22 AND identity_id=1),
+ (SELECT count(*) FROM wc.character_name WHERE id=1 AND name_key='test')`).Scan(&pending, &matched, &holders)
+	if err != nil || pending != 1 || matched != 1 || holders != 1 {
+		t.Fatal(pending, matched, holders, err)
 	}
 }
