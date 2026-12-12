@@ -14,8 +14,11 @@ type source struct{ keys, projection, joins string }
 // verification times are never inserted as activity.
 var sources = map[string]source{
 	"character_inspects": {"source_game,guid,captured_at",
-		`coalesce(r.region,''),p.name,p.realm,p.class_file,p.race,p.captured_at,p.game,p.character_key,NULL::bigint`,
-		`LEFT JOIN marketlens_import.census_collection_realms r ON r.game=p.game AND r.source_game=p.source_game`},
+		`coalesce(nullif(r.region,''),ci.region),p.name,p.realm,p.class_file,p.race,p.captured_at,p.game,p.character_key,NULL::bigint`,
+		`LEFT JOIN marketlens_import.census_collection_realms r ON r.game=p.game AND r.source_game=p.source_game
+		 LEFT JOIN marketlens_import.ingest_character_identity n ON (n.source_game,n.game,n.character_key)=(p.source_game,p.game,p.character_key)
+		 LEFT JOIN wc.legacy_identity l ON (l.source_game,l.game,l.character_key)=(p.source_game,p.game,p.character_key)
+		 LEFT JOIN wc.character_identity ci ON ci.id=coalesce(n.identity_id,l.id) AND ci.edition=p.source_game`},
 	"character_armory_profiles": {"source_game,region,character_id",
 		`p.region,p.name,p.realm_name,p.class_name,p.race_name,extract(epoch from p.last_login_at)::bigint,NULL,NULL,i.id`,
 		`LEFT JOIN wc.character_identity i ON p.source_game<>'forever' AND p.character_id>0 AND (i.edition,i.region,i.armory_id)=(p.source_game,p.region,p.character_id)`},

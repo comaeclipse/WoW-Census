@@ -36,7 +36,7 @@ func edition(src string, k []string) string {
 const candidates = `WITH RECURSIVE matches AS MATERIALIZED (
  SELECT c.game,c.source_game,c.character_key,c.realm,c.class,c.class_file,c.race,c.first_seen,c.last_seen
  FROM marketlens_import.characters c
- WHERE c.source_game=$1 AND lower(c.name)=lower($2)
+ WHERE c.source_game=$1 AND lower(c.name)=lower($2) AND ($7='' OR (c.game,c.character_key)=($7,$8))
  ORDER BY c.last_seen DESC LIMIT 33
 ), aliases AS (
  SELECT DISTINCT game,game target,ARRAY[game] path FROM matches
@@ -49,8 +49,9 @@ const candidates = `WITH RECURSIVE matches AS MATERIALIZED (
  FROM matches c JOIN terminal a USING(game)
  LEFT JOIN marketlens_import.ingest_character_identity n USING(game,source_game,character_key)
  LEFT JOIN wc.legacy_identity l USING(game,source_game,character_key)
- JOIN marketlens_import.census_collection_realms r ON r.game=a.target AND r.source_game=c.source_game
- WHERE r.region=$3 AND wc.realm_key(r.realm_name)=wc.realm_key($4)
+ LEFT JOIN marketlens_import.census_collection_realms r ON r.game=a.target AND r.source_game=c.source_game
+ WHERE ((r.region=$3 AND wc.realm_key(r.realm_name)=wc.realm_key($4))
+ OR (r.game IS NULL AND $7<>'' AND $6<>'' AND a.game=a.target))
  AND wc.realm_key(c.realm)=wc.realm_key($4) AND wc.realm_key($4)<>''
  AND (lower(c.class_file)=lower($5) OR lower(c.class)=lower($5))
  AND ($6='' OR lower(c.race)=lower($6))

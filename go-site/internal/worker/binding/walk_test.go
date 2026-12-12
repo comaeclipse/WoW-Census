@@ -17,7 +17,8 @@ func TestBackfill(t *testing.T) {
 	}
 	t.Log(version)
 	db.Exec(t, `INSERT INTO wc.character_identity(edition,region) VALUES ('retail','us'),('retail','us');
- INSERT INTO marketlens_import.census_collection_realms(game,source_game,realm_name,region) VALUES('g','retail','Realm','us');
+ INSERT INTO marketlens_import.census_collection_realms(game,source_game,realm_name,region) VALUES('current','retail','Realm','us');
+ INSERT INTO wc.collection_alias VALUES('g','intermediate'),('intermediate','current');
  INSERT INTO marketlens_import.characters(game,source_game,character_key,name,full_name,realm,class_file,first_seen,last_seen)
  VALUES('g','retail','key','Test','Test','Realm','MAGE',1,100);
  INSERT INTO wc.legacy_identity VALUES('retail','g','key',1);
