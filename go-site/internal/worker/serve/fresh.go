@@ -117,28 +117,31 @@ func bootstrapItems(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 	defer release()
 	var n int64
 	deadline := time.Now().Add(freshBudget)
-	after := ""
-	for exists {
+	// Every game, by skip scan of (game, id); a game created after this
+	// snapshot has only post-trigger rows, which the change log counts.
+	var games []string
+	if exists {
+		rows, err := pool.Query(ctx, `WITH RECURSIVE g AS (
+			  (SELECT game FROM marketlens_import.items ORDER BY game LIMIT 1)
+			  UNION ALL
+			  SELECT (SELECT i.game FROM marketlens_import.items i WHERE i.game > g.game ORDER BY i.game LIMIT 1)
+			    FROM g WHERE g.game IS NOT NULL)
+			SELECT g.game FROM g WHERE g.game IS NOT NULL
+			   AND NOT EXISTS (SELECT 1 FROM wc.serve_fresh_state s WHERE s.name = 'items:' || g.game)`)
+		if err != nil {
+			return 0, err
+		}
+		games, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return 0, err
+		}
+	}
+	for _, game := range games {
 		if time.Now().After(deadline) {
 			return n, nil
 		}
 		if err := sched.Yield(ctx); err != nil {
 			return n, err
-		}
-		var game *string
-		// Next game by skip scan of (game, id), past finished ones.
-		if err := pool.QueryRow(ctx, `WITH RECURSIVE g AS (
-			  (SELECT game FROM marketlens_import.items WHERE game > $1 ORDER BY game LIMIT 1)
-			  UNION ALL
-			  SELECT (SELECT i.game FROM marketlens_import.items i WHERE i.game > g.game ORDER BY i.game LIMIT 1)
-			    FROM g WHERE g.game IS NOT NULL)
-			SELECT game FROM g WHERE game IS NOT NULL
-			   AND NOT EXISTS (SELECT 1 FROM wc.serve_fresh_state s WHERE s.name = 'items:' || g.game)
-			LIMIT 1`, after).Scan(&game); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return n, err
-		}
-		if game == nil {
-			break
 		}
 		err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '10s'`); err != nil {
@@ -150,21 +153,20 @@ func bootstrapItems(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 				                      ORDER BY i.updated_at DESC LIMIT 1), ''),
 				       (SELECT count(*)::int FROM marketlens_import.items i WHERE i.game = $1)
 				ON CONFLICT (game) DO UPDATE SET n = EXCLUDED.n, updated_at = EXCLUDED.updated_at
-				 WHERE (t.n, t.updated_at) IS DISTINCT FROM (EXCLUDED.n, EXCLUDED.updated_at)`, *game)
+				 WHERE (t.n, t.updated_at) IS DISTINCT FROM (EXCLUDED.n, EXCLUDED.updated_at)`, game)
 			if err != nil {
 				return err
 			}
 			n += tag.RowsAffected()
-			if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_fresh_change WHERE kind = 'items' AND game = $1`, *game); err != nil {
+			if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_fresh_change WHERE kind = 'items' AND game = $1`, game); err != nil {
 				return err
 			}
-			_, err = tx.Exec(ctx, `INSERT INTO wc.serve_fresh_state (name) VALUES ('items:' || $1)`, *game)
+			_, err = tx.Exec(ctx, `INSERT INTO wc.serve_fresh_state (name) VALUES ('items:' || $1)`, game)
 			return err
 		})
 		if err != nil {
 			return n, err
 		}
-		after = *game
 	}
 	// Every game with items is counted. Rows for games that have none left
 	// are removed, and so are their pending deltas; then the fold takes over.

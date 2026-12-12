@@ -298,3 +298,25 @@ func TestFreshRollbackSQL(t *testing.T) {
 	}
 	runFresh(t, d)
 }
+
+// TestFreshItemBootstrapEveryGame: with hundreds of games (enough for hashed
+// plans, where row order is not index order) every game is counted exactly.
+func TestFreshItemBootstrapEveryGame(t *testing.T) {
+	d := testkit.New(t)
+	itemsTable(t, d)
+	d.Exec(t, `INSERT INTO marketlens_import.items (game, id, updated_at)
+		SELECT 'realm:us:retail:' || md5(g::text), i, '2026-12-01' FROM generate_series(1, 400) g, generate_series(1, (g % 7) * 40 + 1) i`)
+	d.Exec(t, `ANALYZE marketlens_import.items`)
+	// Finished games from an earlier run, as hash anti-join input.
+	d.Exec(t, `INSERT INTO wc.serve_fresh_state (name) SELECT 'items:x' || g FROM generate_series(1, 3000) g`)
+	d.Exec(t, `ANALYZE wc.serve_fresh_state`)
+	runFresh(t, d)
+	var games, total, wantGames, wantTotal int
+	if err := d.Pool.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM wc.serve_item_game), (SELECT coalesce(sum(n), 0) FROM wc.serve_item_game),
+		(SELECT count(DISTINCT game) FROM marketlens_import.items), (SELECT count(*) FROM marketlens_import.items)`).Scan(&games, &total, &wantGames, &wantTotal); err != nil {
+		t.Fatal(err)
+	}
+	if games != wantGames || total != wantTotal {
+		t.Fatalf("serve_item_game %d games / %d items, want %d / %d", games, total, wantGames, wantTotal)
+	}
+}
