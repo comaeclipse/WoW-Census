@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +23,26 @@ func TestProductionSchemaSample(t *testing.T) {
 		t.Skip("set WC_PRODUCTION_SAMPLE_DIR to private schema/sample capture")
 	}
 	ctx := context.Background()
-	d := testkit.New(t)
+	var d *testkit.DB
+	if target := os.Getenv("WC_PRODUCTION_EXISTING_DATABASE_URL"); target != "" {
+		u, err := url.Parse(target)
+		if err != nil || !strings.HasPrefix(strings.TrimPrefix(u.Path, "/"), "wc_compat_") {
+			t.Fatal("existing compatibility target must be an isolated wc_compat_* database")
+		}
+		pool, err := pgxpool.New(ctx, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		var actual string
+		if err = pool.QueryRow(ctx, `SELECT current_database()`).Scan(&actual); err != nil || actual != strings.TrimPrefix(u.Path, "/") {
+			t.Fatal("compatibility target differs", err)
+		}
+		d = &testkit.DB{Pool: pool}
+		d.Exec(t, `CREATE SCHEMA IF NOT EXISTS wc; CREATE SCHEMA IF NOT EXISTS marketlens_import`)
+	} else {
+		d = testkit.New(t)
+	}
 	var version int
 	if err := d.Pool.QueryRow(ctx, `SELECT current_setting('server_version_num')::int`).Scan(&version); err != nil || version/10000 != 16 {
 		t.Fatal("production compatibility requires PG16", version, err)
