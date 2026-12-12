@@ -24,6 +24,19 @@ import (
 
 const Kind = "auction_snapshot_v1"
 
+// InlineDocuments is the most raw API JSON one capture stores inline in
+// ingest_auction_documents. Parsing a larger body into jsonb inside the
+// import's final chunk does not fit its 3.5 s statement budget (Forever
+// house + commodities documents reach ~50 MB), so a larger capture stores a
+// reference to its byte-exact spool submission and per-document hashes.
+const InlineDocuments = 8 << 20
+
+type documentRef struct {
+	SHA256       string `json:"sha256"`
+	Bytes        int    `json:"bytes"`
+	LastModified string `json:"last_modified"`
+}
+
 // []byte deliberately uses base64 in the spool: RawMessage marshaling would
 // compact JSON and change the original API bytes used by the legacy SHA ledger.
 type Response struct {
@@ -104,6 +117,8 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 	hasher := sha256.New()
 	digest := ""
 	var rawDocs []json.RawMessage
+	var refs []documentRef
+	rawBytes := 0
 	for _, response := range c.Responses {
 		stamp, err := http.ParseTime(response.LastModified)
 		if err != nil {
@@ -119,6 +134,8 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 			digest = hex.EncodeToString(h[:])
 		}
 		rawDocs = append(rawDocs, json.RawMessage(response.Body))
+		refs = append(refs, documentRef{SHA256: hex.EncodeToString(h[:]), Bytes: len(response.Body), LastModified: response.LastModified})
+		rawBytes += len(response.Body)
 		var body struct {
 			Auctions []row `json:"auctions"`
 		}
@@ -316,6 +333,9 @@ func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 			return 0, err
 		}
 		documents, _ := json.Marshal(rawDocs)
+		if rawBytes > InlineDocuments {
+			documents, _ = json.Marshal(map[string]any{"stored": "spool", "submission_key": in.Key(), "documents": refs})
+		}
 		tag, err := tx.Exec(ctx, `INSERT INTO marketlens_import.ingest_auction_documents VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, c.Source, c.Game, captured, c.Region, c.House, digest, string(documents))
 		if err != nil {
 			return 0, err
