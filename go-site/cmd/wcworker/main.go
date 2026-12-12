@@ -62,7 +62,7 @@ func run(ctx context.Context) error {
 	minGiB, _ := strconv.Atoi(envOr("WC_MIN_FREE_GIB", "12"))
 
 	consumers := []sched.Consumer{{Name: census.Consumer, Batch: 100, Apply: census.Apply},
-		{Name: census.CollectionConsumer, Batch: 1, Apply: census.Apply},
+		{Name: census.CollectionConsumer, Batch: 1, Apply: census.Apply, Background: true},
 		{Name: census.ArmoryConsumer, Batch: 1000, Apply: census.ApplyArmory}}
 	consumers = append(consumers, serve.Consumers(pool)...)
 	consumers = append(consumers, dungeon.Consumers()...)

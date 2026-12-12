@@ -46,6 +46,9 @@ type Consumer struct {
 	Name  string
 	Batch int
 	Apply feed.Apply
+	// Background work must leave a pool slot for foreground consumers, obey
+	// the existing start guard, and yield between committed bootstrap pages.
+	Background bool
 }
 
 type Scheduler struct {
@@ -143,12 +146,31 @@ func (s *Scheduler) drain(ctx context.Context, c Consumer) {
 	}
 	idle := 200 * time.Millisecond
 	for ctx.Err() == nil {
+		if c.Background {
+			stat := s.Pool.Stat()
+			if s.guard() != "" || stat.MaxConns() > 1 && stat.AcquiredConns() >= stat.MaxConns()-1 {
+				sleep(ctx, time.Second)
+				continue
+			}
+		}
+		started := time.Now()
 		progress, err := fc.ProcessBatch(ctx, batch, c.Apply)
 		if err != nil && ctx.Err() == nil {
 			s.Logf("sched: consumer %s: %v", c.Name, err)
 		}
 		if progress.Applied > 0 && err == nil {
 			idle = 200 * time.Millisecond
+			if c.Background {
+				delay := time.Second
+				var foreground bool
+				probe, cancel := context.WithTimeout(ctx, time.Second)
+				probeErr := s.Pool.QueryRow(probe, `SELECT EXISTS(SELECT 1 FROM wc.feed_pending WHERE consumer='census' AND kind='character' LIMIT 1)`).Scan(&foreground)
+				cancel()
+				if foreground || probeErr != nil || time.Since(started) > 500*time.Millisecond {
+					delay = 2 * time.Second
+				}
+				sleep(ctx, delay)
+			}
 			continue
 		}
 		sleep(ctx, idle)

@@ -308,3 +308,41 @@ func TestConsumerLoopsDrainTheFeed(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBackgroundConsumerWaitsForHeadroomAndResumes(t *testing.T) {
+	d := testkit.New(t)
+	d.Exec(t, `INSERT INTO wc.feed_consumer(name,owner,kinds) VALUES('background_fixture','codex','{character}'); SELECT wc.feed_emit('character','classic','{one}')`)
+	var free atomic.Bool
+	var applied atomic.Int32
+	pool := rolePool(t, d, "wc_worker")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &sched.Scheduler{Pool: pool, Owner: "background-guard", DiskPath: "fixture", MinFree: 12 << 30,
+		Free: func(string) (uint64, error) {
+			if free.Load() {
+				return 13 << 30, nil
+			}
+			return 11 << 30, nil
+		},
+		Consumers: []sched.Consumer{{Name: "background_fixture", Batch: 1, Background: true, Apply: func(context.Context, pgx.Tx, []feed.Item) error { applied.Add(1); return nil }}}}
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	time.Sleep(200 * time.Millisecond)
+	if applied.Load() != 0 {
+		t.Fatal("background consumer ignored disk guard")
+	}
+	free.Store(true)
+	deadline := time.Now().Add(4 * time.Second)
+	for applied.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if applied.Load() != 1 {
+		t.Fatal("background consumer did not resume", applied.Load())
+	}
+	cancel()
+	<-done
+	var pending int
+	if err := d.Pool.QueryRow(context.Background(), `SELECT count(*) FROM wc.feed_pending WHERE consumer='background_fixture'`).Scan(&pending); err != nil || pending != 0 {
+		t.Fatal("queue not acknowledged", pending, err)
+	}
+}
