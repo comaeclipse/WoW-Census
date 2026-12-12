@@ -516,17 +516,7 @@ func missingRelation(err error) bool {
 func backfillWorn(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 	var edition string
 	var last int64
-	err := pool.QueryRow(ctx, `SELECT p.source_game, coalesce(b.last_id, 0)
-		FROM (
-			SELECT DISTINCT source_game FROM marketlens_import.character_armory_profiles WHERE identity_id IS NOT NULL
-			UNION
-			SELECT 'forever' WHERE EXISTS (
-				SELECT 1 FROM marketlens_import.forever_armory_profiles WHERE identity_id IS NOT NULL)
-		) p
-		LEFT JOIN wc.serve_item_backfill b ON b.edition = p.source_game
-		WHERE NOT coalesce(b.done, false)
-		ORDER BY p.source_game
-		LIMIT 1`).Scan(&edition, &last)
+	err := pool.QueryRow(ctx, backfillEditionSQL).Scan(&edition, &last)
 	if errors.Is(err, pgx.ErrNoRows) || missingRelation(err) {
 		return 0, nil
 	}
@@ -588,3 +578,26 @@ func backfillWorn(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 	}
 	return done, nil
 }
+
+// Enumerate distinct source prefixes by indexed probes, not by scanning every
+// profile again for each small backfill batch. This also discovers new editions.
+const backfillEditionSQL = `WITH RECURSIVE sources(source_game) AS (
+	 (SELECT source_game FROM marketlens_import.character_armory_profiles
+	  WHERE identity_id IS NOT NULL ORDER BY source_game LIMIT 1)
+	 UNION ALL
+	 SELECT n.source_game FROM sources s CROSS JOIN LATERAL (
+	  SELECT source_game FROM marketlens_import.character_armory_profiles
+	  WHERE identity_id IS NOT NULL AND source_game>s.source_game
+	  ORDER BY source_game LIMIT 1) n
+	)
+	SELECT p.source_game, coalesce(b.last_id, 0)
+		FROM (
+			SELECT source_game FROM sources
+			UNION
+			SELECT 'forever' WHERE EXISTS (
+				SELECT 1 FROM marketlens_import.forever_armory_profiles WHERE identity_id IS NOT NULL)
+		) p
+		LEFT JOIN wc.serve_item_backfill b ON b.edition = p.source_game
+		WHERE NOT coalesce(b.done, false)
+		ORDER BY p.source_game
+		LIMIT 1`

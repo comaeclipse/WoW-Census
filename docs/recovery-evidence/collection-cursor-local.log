@@ -1,0 +1,7 @@
+=== RUN   TestCollectionCursorPlanDoesNotReadFullRemainingCollection
+    cursor_plan_test.go:58: fixture_identities=200000 page_identities=200 before_ms=0.183 after_ms=0.155 before_pg_buffers=12 after_pg_buffers=9 before_temp_read_blocks=0 before_temp_write_blocks=0 after_temp_read_blocks=0 after_temp_write_blocks=0
+--- PASS: TestCollectionCursorPlanDoesNotReadFullRemainingCollection (3.13s)
+=== RUN   TestCollectionCursorBoundsUniqueUnionInputs
+--- PASS: TestCollectionCursorBoundsUniqueUnionInputs (1.62s)
+PASS
+ok  	wowcensus.io/go-site/internal/worker/census	4.918s

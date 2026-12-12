@@ -77,17 +77,11 @@ func reconcileCollection(ctx context.Context, tx pgx.Tx, edition, game string) e
 		edition, game).Scan(&after); err != nil {
 		return err
 	}
-	src := `SELECT id FROM wc.legacy_identity WHERE source_game = $1 AND game = $2 AND id > $3
-	  UNION SELECT identity FROM wc.census_member WHERE edition = $1 AND game = $2 AND identity > $3`
 	var hasIngest bool
 	if err := tx.QueryRow(ctx, `SELECT to_regclass('marketlens_import.ingest_character_identity') IS NOT NULL`).Scan(&hasIngest); err != nil {
 		return err
 	}
-	if hasIngest {
-		src += ` UNION SELECT identity_id FROM marketlens_import.ingest_character_identity
-		  WHERE source_game = $1 AND game = $2 AND identity_id > $3`
-	}
-	rows, err := tx.Query(ctx, `SELECT id FROM (`+src+`) x ORDER BY id LIMIT $4`, edition, game, after, CollectionChunk)
+	rows, err := tx.Query(ctx, collectionQuery(hasIngest), edition, game, after, CollectionChunk)
 	if err != nil {
 		return err
 	}
@@ -109,6 +103,20 @@ func reconcileCollection(ctx context.Context, tx pgx.Tx, edition, game string) e
 		return err
 	}
 	return feed.Emit(ctx, tx, "collection", edition, []string{game})
+}
+
+func collectionQuery(hasIngest bool) string {
+	// Bound every union input, not just its final output. A global LIMIT after
+	// UNION otherwise materializes/deduplicates the entire remaining collection
+	// on every 200-identity page. Each branch's first K unique ids contains every
+	// id that could appear in the union's first K unique ids.
+	src := `(SELECT DISTINCT id FROM wc.legacy_identity WHERE source_game = $1 AND game = $2 AND id > $3 ORDER BY id LIMIT $4)
+	 UNION (SELECT DISTINCT identity FROM wc.census_member WHERE edition = $1 AND game = $2 AND identity > $3 ORDER BY identity LIMIT $4)`
+	if hasIngest {
+		src += ` UNION (SELECT DISTINCT identity_id FROM marketlens_import.ingest_character_identity
+		 WHERE source_game = $1 AND game = $2 AND identity_id > $3 ORDER BY identity_id LIMIT $4)`
+	}
+	return `SELECT id FROM (` + src + `) x ORDER BY id LIMIT $4`
 }
 
 // applyIDs recomputes the census members of ids (wc.census_apply), then the
