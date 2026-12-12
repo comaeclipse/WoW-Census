@@ -62,7 +62,7 @@ Status: `open` · `in progress (agent)` · `built` (tested locally) · `deployed
 | 2.7 | Collection definition reconciliation | Codex | deployed 2026-12-12 17:09; bootstrap running | 7 scopes left (~1.24 M identities) at ~2,400 identities/min, bound by `census_apply` (~22 ms/identity): ETA ~04:00 UTC 2026-12-13. Then production parity (capture + isolated replay, as for the sample) and acceptance (§6). Legacy path = `census` consumer recounting whole collections; unsubscribed at deploy, stays retired once rollback is no longer needed |
 | 3 | Local Go companion ingestion on the PC: R2 download, parse, validate, normalize, dedup, bounded authenticated batches, durable receipts, resume | Codex | in progress | Preserve original hashes and transactional remote receipts; no raw-payload parsing on remote writer |
 | 4.1 | Scheduler: guard/backpressure refusals are deferrals (retry 30 s, no failure count); a pause with no success for 30 min raises a job alert (`paused_since`, mig. 1036); root and tablespace volume guarded separately (`WC_VOLUME_PATH=/mnt/pgdata`, 5 GiB) and sampled (`server_health_sample.vol_free_mb`) | Claude | **deployed 2026-12-12 19:19** | worker `0405c7f8…`, ingest `bcd855ec…`, source `5ab73d93`; also ships Codex's compressed-archive reader to ingest (live ingest predated it) |
-| 4.2 | **`daily_auctions` fails at the 45-min timeout every run** (30+ in a row; 2026-12-12 18:04 run: 290,016 rows, 6.4 GB WAL, `context deadline exceeded`). Fix: durable cursor per source/region/house, bounded commits (< 5 s), skip unchanged snapshots, progress kept across runs, `sched.ErrDeferred` on guard waits; 45-min timeout unchanged | Claude (daily-auctions session) | in progress | branch `claude/daily-auctions-bounded-71a1e9` |
+| 4.2 | **`daily_auctions` fails at the 45-min timeout every run** (30+ in a row; 2026-12-12 18:04 run: 290,016 rows, 6.4 GB WAL, `context deadline exceeded`). Fix: durable cursor per source/region/house, bounded commits (< 5 s), skip unchanged snapshots, progress kept across runs, `sched.ErrDeferred` on guard waits; 45-min timeout unchanged | Claude (daily-auctions session) | **deployed 2026-12-12 19:47 / 19:58**; first ok run 20:27 | Cursor `ingest_auction_cursor`/`_catalog` (mig. 2042), hourly wake, 30-min run budget, house due every 23 h, staged-key resume of committed chunks, unchanged snapshots skipped, guard → `sched.ErrDeferred`, failing house backs off alone; captures > 8 MiB raw store a spool reference instead of jsonb bodies. Source `830a6fca` + `b46b47b5`, now live inside the PG-budget release `795657e6` (ingest `88c50c35…`). Root cause and measurements in §6 |
 | 4 | Server-wide PG budget: pools, heavy-query semaphore, temp, txn duration, locks, worker throughput | Claude (pg-resource-budgets session) | in progress | branch `claude/pg-resource-budgets-681f9f`; ARCHITECTURE §6 table is the target; production still `max_connections=100` |
 | 5.1 | Public-route audit: every uncached route indexed reads only | Codex (items), Claude (census, guild, Forever equipment) | in progress | `pg_stat_statements` top web statements |
 | 5.2 | Restore item comparison fields; statistical completeness | Codex | open | Recovery doc: item handlers no longer fill the detailed model |
@@ -138,6 +138,9 @@ provenance; unknown or conflicting current location is incomplete coverage.
 | 2026-12-12 18:46 | Claude | `local_auction_snapshots` + its 3 indexes moved to `vol_pgdata` (one `ALTER … SET TABLESPACE` each, 2 s lock timeout; locks held 1/1/5/14 s). Free on `/` 12.86 → 17.88 GB; volume 5.0 GB used. Log: `…/production-integration/auction-tablespace-move.log` | unchanged | `ALTER TABLE/INDEX … SET TABLESPACE pg_default` (needs ~5 GB free on `/`) |
 | 2026-12-12 18:53 | Claude | `ingest_submissions` `next_run` reset to now: it was parked until 19:46 by exponential failure backoff after guard/backpressure refusals. First run imported 3,789 rows in 41 s | unchanged | none |
 | 2026-12-12 19:19 | Claude | 4.1 release: wcworker + wcingest from `5ab73d93`, migration 1036; env `WC_VOLUME_PATH=/mnt/pgdata`, `WC_VOLUME_MIN_FREE_GIB=5` in `/etc/wowcensus/worker-budget.env` and `/srv/wcstaging/wcingest.env` (`.before-volume` copies kept). First 4 min: every job ok, ingest 58/58 runs ok | worker `0405c7f8…cb`, ingest `bcd855ec…57` | `cd /var/lib/wowcensus-maintenance/architecture-recovery/sched-release && python3 install-sched-defer.py --rollback` (restores `064da527…` / `b6e03ff3…`; 1036 stays, additive) |
+| 2026-12-12 19:47 | Claude | 4.2 `daily_auctions` cursor release: wcingest from `830a6fca` (base `5ab73d93`, live hash re-checked `bcd855ec…` before install), migration 2042 only (checksum `571feebc…cb10`, 500 ms lock / 3.5 s statement timeouts): cursor + catalog tables, job `every` 1 day → 1 hour. Under the data-refresh lock, readiness on :8093 | ingest `ecb113b1…5135` | `cd …/production-integration/auction-release && python3 install-daily-auctions.py --rollback` (restores `bcd855ec…`, `every` back to 1 day; 2042 tables stay, additive) |
+| 2026-12-12 19:58 | Claude | 4.2 follow-up: wcingest from `b46b47b5` (expected live `ecb113b1…`): auction captures > 8 MiB raw store `{"stored":"spool","submission_key",documents:[{sha256,bytes,last_modified}]}` in `ingest_auction_documents` (no reader) instead of ~50 MB of jsonb, which exceeded the final chunk's 3.5 s budget for every Forever house. `next_run` reset to now after the install (cancelled run had parked it 1 h) | ingest `c54b8d0a…9d5f` | `…/auction-release-2 && python3 install-daily-auctions.py --rollback` restores `ecb113b1…` (then `UPDATE wc.job SET every='1 hour' WHERE name='daily_auctions'`, the script resets it to 1 day) |
+| 2026-12-12 20:20 | Claude (pg-budgets) | PG-budget release `795657e6` merges `b46b47b5`; it replaced `c54b8d0a…` and cancelled the running auction import (resumed from the cursor; `next_run` reset to now 20:22) | ingest `88c50c35…a99f` | see item 4 |
 | 2026-12-12 17:19 | Codex | Worker start guard override 6 → 12 GiB (`production-start-guard.conf`, `WC_MIN_FREE_GIB=12`); binary unchanged; 6 GiB hard floor unchanged | `064da527…bfd2` | remove the drop-in, `systemctl daemon-reload` |
 
 Storage work on the same day (all under the data-refresh lock, artifacts in
@@ -198,6 +201,7 @@ deployed · **S** serving production traffic · **R** legacy computation retired
 | 2.5 | item-wear backfill | yes | — | yes | yes | no | no | finish and stop |
 | 3 | PC ingestion preprocessing | partly | no | no | no | no | no | see below |
 | 4.1 | Deferred scheduling, pause alerts, volume guard | yes | yes (PG 16.16) | yes 12-12 19:19 | yes | — | no | 24 h observation |
+| 4.2 | `daily_auctions` cursor | yes | yes (PG 16.16) | yes 12-12 19:47, 19:58 | yes, every house ≤ 23 h old 20:43 | n/a (old full walk replaced in the same binary) | no | 24 h: hourly runs ok, no house older than 24 h; then 72 h |
 | 4 | PG budget | no | no | no | no | no | no | |
 | 6 | Legacy removal | — | — | `census_dirty` dropped | — | partly | no | each needs its replacement accepted |
 
@@ -238,8 +242,36 @@ the new `serve_page_fresh` without 3012 applied.
 PG 16.16 instance only (its database lowercases `Á` differently; production
 C.UTF-8 gives the expected result); `armory.TestPublicIDTakeoverEvidenceAndStaleRetry`;
 `dungeon.TestParitySampleFromMarketlensLocal` (Scholomance text in the local
-fixture changed). `daily_auctions` on production has failed 30 times in a row at
-its 45-minute timeout: open, unowned.
+fixture changed). `daily_auctions`: fixed, see 4.2 below.
+
+**4.2 `daily_auctions`: root cause and measurements (2026-12-12).**
+Root cause, from `wc.job_run`, `ingest_receipts`/`ingest_chunks`, `pg_stat_statements` and the
+`wcingest` journal: (1) every run started over at the top, walking retail US (catalog plus 85
+connected realms) first, so in 30 runs `ingest_auction_state` only ever held 58 retail US houses;
+retail EU/KR/TW and MoP Classic were last updated before the cutover (12-11 ~10:15) and Forever
+was never reached; (2) `Runner.wait` blocked inside the run on the disk guard: the 18:04 run
+imported 31 houses by 18:09:31, then waited until 18:46:52 (37 of its 45 min); (3) importing is
+not the cost: 5–20 s per house, 100-item chunks of 0.1–0.8 s, snapshot INSERT 0.1 ms mean, no
+lock waits in `db_activity`; (4) once reached, every Forever house failed in its final chunk:
+~50 MB of house + commodities JSON parsed into jsonb (`ingest_auction_documents`) exceeds the
+3.5 s chunk statement budget. `job_run` WAL/temp are server-wide deltas over the run, not the
+job's own (its 8.8 GB "temp" was other jobs; auction statements wrote 0 temp blocks).
+
+| | Before (12-11 22:06 → 12-12 19:47) | After (cursor) |
+|---|---|---|
+| Runs | 30 consecutive failures, 0 ok, each 45 min | 19:49 (v1) and 19:59 (v2) runs cancelled by installs, progress kept; 20:27 run **ok in 15.5 min**, ended early with nothing due |
+| Rows | 290,016 in the last run | 93,895 + 582,317 + 407,768 (all houses once) |
+| Server WAL in run window | 6.4 GB (18:04 run) | 1.92 GB (20:27 run); job statements: snapshot INSERT 2.2 GB, history 1.1 GB, documents 127 MB for 256 captures (before: 235 MB for 203 retail captures) |
+| Temp | 8.8 GB server-wide | 0 blocks from auction statements |
+| Physical reads | — | name lookup 2.25 M blocks (598 s, 266 ms/call), snapshot INSERT 0.43 M |
+| Freshness | retail US only; retail EU/KR/TW, MoP stale ~34 h; Forever partly days old | 298/298 houses (retail 192, MoP 61, Forever 60) with a snapshot ≤ 23 h old, 0 errors, 0 pending |
+
+Remaining cost: the item-name lookup (`LATERAL … name NOT LIKE 'item:%' ORDER BY captured_at
+DESC LIMIT 1` per incoming item) is now the job's dominant cost (about 18 GB of physical reads
+per daily cycle). Next step: a keyed `(source_game, item_id) → name` table maintained by the
+import. Raw-body retention: captures above 8 MiB keep their byte-exact bodies only in the spool
+submission, which `ingest_prune` removes 14 days after the receipt; smaller captures keep jsonb
+bodies as before.
 
 **2.7 runbook.** Artifacts: `…/production-integration/collection-release/`
 (manifest pins every hash; source commit `72ad3914`).
