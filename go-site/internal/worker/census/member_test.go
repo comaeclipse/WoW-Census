@@ -78,6 +78,7 @@ func drainBatch(t *testing.T, d *testkit.DB, batch, maxRounds int) {
 	ctx := context.Background()
 	bridge := &feed.Consumer{Pool: d.Pool, Name: legacy.Consumer, Owner: "t", Lease: time.Minute}
 	cens := &feed.Consumer{Pool: d.Pool, Name: census.Consumer, Owner: "t", Lease: time.Minute}
+	collections := &feed.Consumer{Pool: d.Pool, Name: census.CollectionConsumer, Owner: "t-collections", Lease: time.Minute}
 	for i := 0; i < maxRounds; i++ {
 		a, err := bridge.Process(ctx, batch, legacy.Apply)
 		if err != nil {
@@ -87,16 +88,20 @@ func drainBatch(t *testing.T, d *testkit.DB, batch, maxRounds int) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var left int
-		if err := d.Pool.QueryRow(ctx, `SELECT count(*) FROM wc.feed_pending WHERE consumer IN ('legacy_bridge', 'census')`).Scan(&left); err != nil {
+		c, err := collections.Process(ctx, 1, census.Apply)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if a+b == 0 && left == 0 {
+		var left int
+		if err := d.Pool.QueryRow(ctx, `SELECT count(*) FROM wc.feed_pending WHERE consumer IN ('legacy_bridge', 'census','census_collections')`).Scan(&left); err != nil {
+			t.Fatal(err)
+		}
+		if a+b+c == 0 && left == 0 {
 			return
 		}
-		if a+b == 0 && left > 0 {
+		if a+b+c == 0 && left > 0 {
 			var errText *string
-			_ = d.Pool.QueryRow(ctx, `SELECT max(last_error) FROM wc.feed_pending WHERE consumer IN ('legacy_bridge', 'census')`).Scan(&errText)
+			_ = d.Pool.QueryRow(ctx, `SELECT max(last_error) FROM wc.feed_pending WHERE consumer IN ('legacy_bridge', 'census','census_collections')`).Scan(&errText)
 			if errText != nil {
 				t.Fatalf("feed stuck: %s", *errText)
 			}
