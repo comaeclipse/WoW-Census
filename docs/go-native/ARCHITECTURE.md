@@ -108,32 +108,38 @@ Implemented in `db/migrations/1000_wc_core.sql` and `internal/worker/feed` (test
 **Scheduling:**
 - `wc.job` replaces the 13 systemd timers and the cron. `wcworker` runs one scheduler.
 - Each job belongs to one area (`ingest`, `census`, `serving`, `maintenance`), and each area runs one job at a time under a lease.
-- There is no global lock.
+- There is no global lock; heavy jobs and bootstraps share the server-wide slots below.
 - Every run writes `wc.job_run` with its duration, rows processed, WAL bytes and temp bytes.
 
-**Server-wide connection budget** (`max_connections = 60` on the 4 GB server):
+**Server-wide connection budget** (checklist item 4, deployed 2026-12-12; PG 16 `max_connections = 100`, 3 superuser-reserved; 60 at the next planned restart):
 
-| Role | Pool | statement_timeout | lock_timeout | idle_in_transaction |
-|---|---|---|---|---|
-| `wc_web` (read-only by default) | 12 | 3 s | 1 s | 10 s |
-| `wc_ingest` | 4 | 30 s | 2 s | 30 s |
-| `wc_worker` | 4 | 30 s | 5 s | 30 s |
-| `wc_maint` | 2 | 30 min | 10 s | 60 s |
-| superuser / replication / spare | 10 | — | — | — |
+| Login role | Service | Pool | CONNECTION LIMIT | statement_timeout | lock_timeout | idle_in_transaction | temp_file_limit |
+|---|---|---|---|---|---|---|---|
+| `go_replica` (production web; `wc_web` same values, 256MB temp) | wowcensus data pool | 4 | 6 | 10 s | 500 ms | 10 s | 1 GB |
+| `wc_ingest` | wcingest 4, wcspool 1, PC batch endpoint 1 | 6 | 8 | 30 s | **5 s** (longest) | 30 s | 1 GB |
+| `wc_worker_su` (`wc_worker` generic: 30 s, 1 GB) | wcworker main pool + ≤ 3 budget lock connections | 4 | 8 | 10 min | 2 s | 60 s | 6 GB |
+| `wc_maint_su` (`wc_maint` generic) | wcworker maintenance pool | 3 | 5 | 30 min | 5 s | 60 s | 6 GB |
+| `wowcensus` | operator MCP, read-only | – | 5 | – | – | – | – |
+| `postgres` | operators, wcalert | – | superuser | – | – | – | 6 GB (cluster) |
 
-**Role settings** come from migration 1001 (`db/migrations/1001_roles.sql`, Claude):
-- The roles are created without passwords. Production passwords are set separately and never committed.
-- `CONNECTION LIMIT` is the pool size plus 2, which leaves room for an operator session.
-- Each role has a `temp_file_limit`: web 256 MB, ingest and worker 1 GB, maintenance 6 GB.
+Limits sum to 32 of 100. Rule 5: ingest's `lock_timeout` is the longest of any writer, so background work gives up a contended lock first.
 
-**Pool sizes:** application pools never exceed their row. An agent needing more asks Claude.
+**Role settings:** generic roles from migrations 1001 and 1037 (`db/migrations/1037_resource_budget.sql`). Production-only roles from `go-site/deploy/apply-pg-budget.sql`:
+- The roles are created without passwords; login is by peer map (`pg_ident` map `wcingest`, `wcworker`).
+- `wc_worker_su` / `wc_maint_su` are NOSUPERUSER login roles with the role setting `role = postgres`: the legacy jobs still need the object owner's rights (REINDEX, VACUUM, cancelling runaway queries), but the connection limit and timeouts bind because the login role is not a superuser. They go away when the worker runs as `wc_worker`/`wc_maint`.
+- `CONNECTION LIMIT` is the pool size plus lock connections plus room for an operator session.
+
+**Pool sizes:** application pools never exceed their row (`WC_POOL_MAX`, `WC_MAINT_POOL_MAX` in wcworker; fixed in wcingest and the web). An agent needing more asks Claude.
 
 **Access:**
 - `wc_ingest` reaches the feed only through `wc.feed_emit`, which runs with its owner's rights.
 - `wc_web` is read-only, except that it can delete drained rows from `wc.page_invalidation`.
 
-**Concurrency limits:**
-- **Heavy queries:** at most 2 concurrent heavy worker queries (semaphore in `wcworker`).
+**Server-wide admission** (`internal/worker/sched/budget.go`, wcworker only):
+- **Heavy jobs:** at most `WC_HEAVY_SLOTS` (2) across every process, as session advisory locks (`classid` 30563, objid 1..N) held on a dedicated connection while the job runs. No free slot: the job is deferred (`sched.ErrDeferred`, retry in 30 s, no failure count, alert after 30 min paused).
+- **Bootstraps:** exactly one at a time (advisory objid 1000) plus a heavy slot: `sched.HoldBootstrap(ctx)`; bounded bootstraps call `sched.Yield(ctx)` between pages.
+- **Pressure** (any one defers heavy jobs and pauses background consumers): live temp files on all tablespaces ≥ `WC_TEMP_BUDGET_GIB` (4); client backends ≥ 80 % of `max_connections`; a `wc_ingest` backend waiting on a lock; an `ingest` job overdue ≥ 2 min without a lease; a foreground feed consumer's oldest change ≥ 2 min.
+- **Ingest is never admitted through the budget:** wcingest keeps its own per-process heavy slots, so background load never makes it wait.
 - **Web DB loads:** a semaphore per process, with excess requests served stale or 503 + `Retry-After`.
 
 **Lock ordering:** all multi-row writes lock in key order (feed rows, applied state, aggregate rows). Deadlocks are retried once, then the batch is split.

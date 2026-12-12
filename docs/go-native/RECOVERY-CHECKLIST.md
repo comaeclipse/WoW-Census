@@ -63,7 +63,7 @@ Status: `open` · `in progress (agent)` · `built` (tested locally) · `deployed
 | 3 | Local Go companion ingestion on the PC: R2 download, parse, validate, normalize, dedup, bounded authenticated batches, durable receipts, resume | Codex | in progress | Preserve original hashes and transactional remote receipts; no raw-payload parsing on remote writer |
 | 4.1 | Scheduler: guard/backpressure refusals are deferrals (retry 30 s, no failure count); a pause with no success for 30 min raises a job alert (`paused_since`, mig. 1036); root and tablespace volume guarded separately (`WC_VOLUME_PATH=/mnt/pgdata`, 5 GiB) and sampled (`server_health_sample.vol_free_mb`) | Claude | **deployed 2026-12-12 19:19** | worker `0405c7f8…`, ingest `bcd855ec…`, source `5ab73d93`; also ships Codex's compressed-archive reader to ingest (live ingest predated it) |
 | 4.2 | **`daily_auctions` fails at the 45-min timeout every run** (30+ in a row; 2026-12-12 18:04 run: 290,016 rows, 6.4 GB WAL, `context deadline exceeded`). Fix: durable cursor per source/region/house, bounded commits (< 5 s), skip unchanged snapshots, progress kept across runs, `sched.ErrDeferred` on guard waits; 45-min timeout unchanged | Claude (daily-auctions session) | in progress | branch `claude/daily-auctions-bounded-71a1e9` |
-| 4 | Server-wide PG budget: pools, heavy-query semaphore, temp, txn duration, locks, worker throughput | Claude (pg-resource-budgets session) | in progress | branch `claude/pg-resource-budgets-681f9f`; ARCHITECTURE §6 table is the target; production still `max_connections=100` |
+| 4 | Server-wide PG budget: pools, heavy-query semaphore, temp, txn duration, locks, worker throughput | Claude (pg-resource-budgets session) | **deployed 2026-12-12 20:20**, not accepted | Per-role CONNECTION LIMIT + pool sizes (limits sum 32 of 100); worker logs in as non-superuser `wc_worker_su`/`wc_maint_su` (role setting `role=postgres`) so limits and timeouts bind; cross-process heavy semaphore (2 advisory-lock slots) + exactly-one bootstrap (`sched.HoldBootstrap`, `sched.Yield`); pressure admission (live temp ≥ 4 GiB, connections ≥ 80 %, ingest lock waits / overdue ingest, feed lag ≥ 2 min) defers heavy work and pauses background consumers; ingest never admitted through it; lock_timeout ingest 5 s ≥ maint 5 s ≥ worker 2 s; census window jobs now Heavy (so also disk-guarded). Tests on PG 16.16: `budget_test.go` (4), `TestRoleSettingsAndPrivileges`; role round-trip apply → rollback exact. Source `795657e6`, migration 1037 (§4, §6) |
 | 5.1 | Public-route audit: every uncached route indexed reads only | Codex (items), Claude (census, guild, Forever equipment) | in progress | `pg_stat_statements` top web statements |
 | 5.2 | Restore item comparison fields; statistical completeness | Codex | open | Recovery doc: item handlers no longer fill the detailed model |
 | 6 | Legacy tables, triggers, jobs, indexes: remove after replacement proven | Claude | open | `census_dirty` triggers removed (Codex); table (98 MB) has no writer or reader. Still firing with no Go reader: `record_home_guild_observation` (→ `homepage_guild_observations`, replaced by `wc.home_activity_stats`). `character_cleanup_*` triggers feed `character_cleanup_evidence` (588 MB, 1.1 M inserts since cutover) for `tools/character-cleanup.py` only; keep until that tool has a Go owner or is retired |
@@ -138,6 +138,7 @@ provenance; unknown or conflicting current location is incomplete coverage.
 | 2026-12-12 18:46 | Claude | `local_auction_snapshots` + its 3 indexes moved to `vol_pgdata` (one `ALTER … SET TABLESPACE` each, 2 s lock timeout; locks held 1/1/5/14 s). Free on `/` 12.86 → 17.88 GB; volume 5.0 GB used. Log: `…/production-integration/auction-tablespace-move.log` | unchanged | `ALTER TABLE/INDEX … SET TABLESPACE pg_default` (needs ~5 GB free on `/`) |
 | 2026-12-12 18:53 | Claude | `ingest_submissions` `next_run` reset to now: it was parked until 19:46 by exponential failure backoff after guard/backpressure refusals. First run imported 3,789 rows in 41 s | unchanged | none |
 | 2026-12-12 19:19 | Claude | 4.1 release: wcworker + wcingest from `5ab73d93`, migration 1036; env `WC_VOLUME_PATH=/mnt/pgdata`, `WC_VOLUME_MIN_FREE_GIB=5` in `/etc/wowcensus/worker-budget.env` and `/srv/wcstaging/wcingest.env` (`.before-volume` copies kept). First 4 min: every job ok, ingest 58/58 runs ok | worker `0405c7f8…cb`, ingest `bcd855ec…57` | `cd /var/lib/wowcensus-maintenance/architecture-recovery/sched-release && python3 install-sched-defer.py --rollback` (restores `064da527…` / `b6e03ff3…`; 1036 stays, additive) |
+| 2026-12-12 20:20 | Claude | Item 4 PG budget: wcworker + wcingest from `795657e6` (= `5ab73d93` + daily_auctions `830a6fca`/`b46b47b5`, live ingest at deploy, + budget `77d13034`); migration **1037** (sha256 `0427453c…2721`) by version/checksum + `apply-pg-budget.sql` (`71bcf3d9…a3ba`) in one transaction; pg_hba/pg_ident peer map `wcworker` (+3 lines), reload only, no restart; `/srv/wcstaging/env` `DATABASE_URL` user postgres → `wc_worker_su`, new `WC_MAINT_URL` (`wc_maint_su`); `worker-budget.env` + `WC_POOL_MAX=4 WC_MAINT_POOL_MAX=3 WC_HEAVY_SLOTS=2 WC_TEMP_BUDGET_GIB=4`. Restart cancelled one `census_seen_windows` and a 21-min `daily_auctions` run (resumable; next run ok). Artifacts, `before-state.json` (`e054900d…`), `rollback.sql` (`fa63e4bc…`), `*.before-budget`: `…/architecture-recovery/pg-budget/release/` | worker `0a9668eb…6496`, ingest `88c50c35…a99f` | `cd /var/lib/wowcensus-maintenance/architecture-recovery/pg-budget/release && python3 install-pg-budget.py --rollback` under the data-refresh lock: restores worker `0405c7f8…` / ingest `c54b8d0a…`, env files, pg_hba/pg_ident (reload), runs `rollback.sql` (exact inverse of every role change, drops `wc_worker_su`/`wc_maint_su`, deletes the 1037 row) |
 | 2026-12-12 17:19 | Codex | Worker start guard override 6 → 12 GiB (`production-start-guard.conf`, `WC_MIN_FREE_GIB=12`); binary unchanged; 6 GiB hard floor unchanged | `064da527…bfd2` | remove the drop-in, `systemctl daemon-reload` |
 
 Storage work on the same day (all under the data-refresh lock, artifacts in
@@ -198,7 +199,7 @@ deployed · **S** serving production traffic · **R** legacy computation retired
 | 2.5 | item-wear backfill | yes | — | yes | yes | no | no | finish and stop |
 | 3 | PC ingestion preprocessing | partly | no | no | no | no | no | see below |
 | 4.1 | Deferred scheduling, pause alerts, volume guard | yes | yes (PG 16.16) | yes 12-12 19:19 | yes | — | no | 24 h observation |
-| 4 | PG budget | no | no | no | no | no | no | |
+| 4 | PG budget | yes | yes (PG 16.16; role apply/rollback round-trip) | yes 12-12 20:20 | yes | — | no | 24 h observation: deferral counts, census_apply 3.5 s timeouts, connections per role; `max_connections` 100 → 60 at next planned restart |
 | 6 | Legacy removal | — | — | `census_dirty` dropped | — | partly | no | each needs its replacement accepted |
 
 **Legacy full-window jobs still running** (last 24 h to 2026-12-12 19:10 UTC,
@@ -280,6 +281,32 @@ receipts / 37,065 changed source rows, the after window none.
 
 Memory peaks: PostgreSQL 3.0 GB, site 0.3–0.5 GB, wcingest 0.35 GB, worker
 < 30 MB. Persistent DB size unchanged within the windows.
+
+**4. PG budget: measured** (`go-site/deploy/measure-pg-budget.py`, two 30-min windows, 10 s samples,
+isolated uncached origin crawled at 1 req/s; files `…/architecture-recovery/pg-budget/{before,after}.*`).
+Not a matched comparison: the after window started 13 s after the restart (catch-up), committed 456
+receipts / 387,916 rows vs. 182 / 618,534, and contains a full successful `daily_auctions` run (930 s,
+407,768 rows; the before window's run failed). The daily_auctions release (`830a6fca`) went live 20 s into
+the before window.
+
+| Window (UTC) | Conns max (by role) | Lock waits / ingest waits / deadlocks | Temp | Live temp peak | WAL | CPU busy | Mem avail min | Feed lag max | Ingest overdue max | HTTP p50/p95/p99 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| before 19:46–20:16 | 14 (postgres 7, go_replica 5, wc_ingest 4) | 0 / 0 / 0 | 6.94 GB | 532 MB | 2.51 GB | 81.4 % | 522 MB | 0 s | 42 s | 8 / 22 / 42 ms |
+| after 20:20–20:50 | 18 (wc_worker_su 6, go_replica 5, wc_ingest 4, postgres 2, wc_maint_su 1) | 0 / 0 / 0 | 6.94 GB | 686 MB | 2.53 GB | 74.9 % | 1,267 MB | 5 s | 41 s | 8 / 25 / 47 ms |
+
+PostgreSQL CPU 61 → 66 % of a core, wcingest 54 → 66 % (more receipts), worker 0.2 → 1.9 %; memory peaks
+unchanged (PG 3.0 GB, web 0.5 GB, ingest 0.76 → 0.63 GB, worker 18 → 110 MB after restart). Budget locks held:
+max 2; no job was deferred by the budget and none failed in the after window (all `wc.job.last_error` clear
+at 20:51). No `too many connections` errors. The collection consumer's own 3.5 s `census_apply` statement
+bound fired 5 times before and 18 after (11 in the first 11 min of catch-up, 7 in the remaining 19) — watch
+in the 24 h observation. Found for 5.1: the web's `SELECT DISTINCT ON (item_id) item_id, name FROM
+local_auction_snapshots …` hits the 10 s statement timeout ~20 times every hour all day, and public pages
+spill up to ~800 MB temp per file (hence `go_replica` temp_file_limit 1 GB, not 256 MB).
+
+What the budget does *not* change yet: heavy slots (2) equal the number of heavy-capable worker areas, so
+they bind only when a bootstrap or one-off command joins; temp volume per day is the legacy jobs' (1.1/2.1/2.4).
+Next: wrap the 2.1 and 1.2 bootstraps in `sched.HoldBootstrap` / `sched.Yield`; move the worker to plain
+`wc_worker`/`wc_maint` once legacy jobs no longer need owner rights; `max_connections` 60 at a planned restart.
 
 **3. PC ingestion preprocessing: why it is still open.** Production still
 pulls raw companion saves from R2 (`companion_pull`) and parses, normalizes and
