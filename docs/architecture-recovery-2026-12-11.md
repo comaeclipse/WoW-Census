@@ -101,14 +101,16 @@ page-cache TTL/stale both zero. Logs confirm model-cache MISS:
 
 | Route | Earlier production MISS | Isolated recovery probe |
 |---|---:|---:|
-| `/forever/item/13064` | 9,566.9 ms | 42.848 ms |
-| `/forever/item/270227` | 11,949.0 ms | 5.737 ms |
-| `/forever/item/24222` | 6,338.0 ms | 10.839 ms |
-| `/forever/` | not paired | 4.310 ms |
-| `/retail/` | not paired | 3.856 ms |
-| `/forever/gear` | not paired | 3.822 ms |
-| `/retail/gear` | not paired | 3.196 ms |
-| `/` | not paired | 12.362 ms |
+| `/forever/item/13064` | 9,566.9 ms | 98.203 ms |
+| `/forever/item/270227` | 11,949.0 ms | 13.113 ms |
+| `/forever/item/24222` | 6,338.0 ms | 13.268 ms |
+| `/retail/item/215174` | 4,531.8 ms | 58.422 ms |
+| `/retail/item/194399` | 2,733.4 ms | 11.562 ms |
+| `/forever/` | not paired | 4.340 ms |
+| `/retail/` | not paired | 4.313 ms |
+| `/forever/gear` | not paired | 9.642 ms |
+| `/retail/gear` | not paired | 3.317 ms |
+| `/` | not paired | 14.906 ms |
 
 These are individual requests under different temporal workloads, not
 population-level p95 estimates. They do not prove every public route is cheap,
@@ -148,6 +150,17 @@ been demonstrated complete. Twenty submissions were quarantined for missing
 Auctionator region provenance, and two transient submissions remained pending
 at the end of this observation. The disk guard again paused some starts. These
 are unresolved P0 outcomes, not success claims.
+
+Follow-up at December 11, 6:38 pm CST: verified redundant deployment candidates
+and server-side archive copies were removed, reclaiming **386,430,840 B**.
+The local bundles, actual rollback binaries, source files, and receipts remain.
+The original 12 GiB start / 6 GiB hard disk guards were preserved. Ingestion
+resumed: eight completed companion saves (27,781 changed source rows) and 92
+auction submissions (436,778 changed source rows; later duplicate submissions
+changed zero facts). One transient submission and 20 quarantined submissions
+still remained. All three Go services were active. Free disk remained close to
+the start guard; this cleanup is not a substitute for eliminating recomputation.
+Cleanup evidence is in `recovery-evidence/candidate-cleanup.json`.
 
 ## Why the PC path disappeared
 
@@ -190,3 +203,13 @@ heavy-query/temp budget; PostgreSQL role/pool alignment; workload-based checkpoi
 and WAL compression tuning after waste is removed; verified obsolete storage
 cleanup; and the complete nine-part acceptance suite with matched before/after
 workloads and longer sustained-ingestion observations.
+
+## Definitions requiring clarification before the rolling replacement
+
+The current implementation anchors 7/30-day windows to the newest observation
+day and counts distinct `(collection, stable identity)` pairs. The user has
+been asked whether the intended replacement should preserve those definitions,
+or instead use wall-clock expiration and/or one unique identity per edition.
+Those choices change statistical results and the membership key; they must be
+settled before implementing the replacement. The deployed interim guard keeps
+the existing definitions.

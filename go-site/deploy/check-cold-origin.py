@@ -36,7 +36,8 @@ try:
     else:
         raise RuntimeError("isolated origin readiness timeout")
     for route in ("/forever/item/13064", "/forever/item/270227", "/forever/item/24222",
-                  "/forever/", "/retail/", "/forever/gear", "/retail/gear", "/"):
+                  "/retail/item/215174", "/retail/item/194399", "/forever/", "/retail/",
+                  "/forever/gear", "/retail/gear", "/"):
         result = subprocess.run(["curl", "-sS", "--max-time", "20", "-o", "/dev/null",
                                  "-H", "Host: wowcensus.io", "-H", "X-Forwarded-Proto: https",
                                  "-A", "WoWCensus-controlled-origin-test", "-w",
