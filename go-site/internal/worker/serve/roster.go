@@ -13,10 +13,10 @@ import (
 // and enables them.
 func Jobs() []sched.Job {
 	return []sched.Job{
-		{Name: "serve_pack_pages", Heavy: true, Run: packPages},
+		sched.OnlyChanged(sched.Job{Name: "serve_pack_pages", Heavy: true, Run: packPages}),
 		{Name: "serve_guild_roster_active", Heavy: true, Run: refreshGuildRosters},
 		{Name: "serve_item_wear_backfill", Heavy: true, Run: backfillWorn},
-		{Name: "serve_page_fresh", Heavy: true, Run: refreshFresh},
+		{Name: "serve_page_fresh", Run: refreshFresh},
 	}
 }
 

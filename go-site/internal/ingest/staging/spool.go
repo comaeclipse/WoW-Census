@@ -4,6 +4,7 @@ package staging
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -170,11 +171,25 @@ func (s *Spool) read(key, state string) (Submission, error) {
 		return in, err
 	}
 	f, err := openFile(path)
+	compressed := false
+	if errors.Is(err, os.ErrNotExist) && state == "done" {
+		f, err = openFile(path + ".gz")
+		compressed = err == nil
+	}
 	if err != nil {
 		return in, err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, MaxEnvelope+1))
+	var reader io.Reader = f
+	if compressed {
+		z, err := gzip.NewReader(f)
+		if err != nil {
+			return in, err
+		}
+		defer z.Close()
+		reader = z
+	}
+	b, err := io.ReadAll(io.LimitReader(reader, MaxEnvelope+1))
 	if err != nil {
 		return in, err
 	}
@@ -211,6 +226,25 @@ func (s *Spool) Finish(key string) error {
 		return err
 	}
 	dst, _ := s.path(key, "done")
+	if _, err := os.Stat(dst + ".gz"); err == nil {
+		done, err := s.read(key, "done")
+		if err != nil {
+			return err
+		}
+		pending, err := s.Read(key)
+		if err == nil && pending.Digest() != done.Digest() {
+			return ErrConflict
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err = os.Remove(src); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return syncDir(filepath.Dir(src))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	if err := publish(src, dst); err != nil {
 		if !errors.Is(err, os.ErrExist) && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -311,6 +345,10 @@ func (s *Spool) PruneDone(key, digest string, before time.Time) (bool, error) {
 	}
 	info, e := os.Stat(target)
 	if errors.Is(e, os.ErrNotExist) {
+		target += ".gz"
+		info, e = os.Stat(target)
+	}
+	if errors.Is(e, os.ErrNotExist) {
 		pending, _ := s.path(key, "pending")
 		if _, e = os.Stat(pending); errors.Is(e, os.ErrNotExist) {
 			return true, nil
@@ -332,6 +370,18 @@ func (s *Spool) PruneDone(key, digest string, before time.Time) (bool, error) {
 	}
 	if e = os.Remove(target); e != nil {
 		return false, e
+	}
+	// A crash after compressed publication can retain both complete copies.
+	// Never leave an untracked compressed copy after pruning the plain copy.
+	plain, _ := s.path(key, "done")
+	if target == plain {
+		if _, err := os.Stat(plain + ".gz"); err == nil {
+			if err = os.Remove(plain + ".gz"); err != nil {
+				return false, err
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
 	}
 	return true, syncDir(filepath.Dir(target))
 }

@@ -56,6 +56,10 @@ func Prepare(prepareCtx context.Context, in staging.Submission) ([]ingest.Apply,
 	if err != nil {
 		return nil, err
 	}
+	return prepareBuckets(prepareCtx, in, buckets)
+}
+
+func prepareBuckets(prepareCtx context.Context, in staging.Submission, buckets []Bucket) ([]ingest.Apply, error) {
 	// Legacy's final repair expands guild realm suffixes using realm spellings
 	// actually present in the imported character facts. Build that catalog from
 	// this bounded input, rather than scanning/re-writing all stored characters.
@@ -187,11 +191,9 @@ func Prepare(prepareCtx context.Context, in staging.Submission) ([]ingest.Apply,
 		add(b, "datasets", "game,source_game,updated_at", "game", []any{b.Game, b.Source, updated}, map[string]string{"source_game": "CASE WHEN datasets.updated_at IS NULL OR excluded.updated_at>datasets.updated_at THEN excluded.source_game ELSE datasets.source_game END", "updated_at": "GREATEST(datasets.updated_at,excluded.updated_at)"}, "")
 		return nil
 	}
-	var blank []*Bucket
 	for i := range buckets {
 		if buckets[i].Blank {
-			blank = append(blank, &buckets[i])
-			continue
+			return nil, fmt.Errorf("blank realm requires companion.Prepared resolver")
 		}
 		if err := build(&buckets[i], add); err != nil {
 			return nil, err
@@ -209,41 +211,6 @@ func Prepare(prepareCtx context.Context, in staging.Submission) ([]ingest.Apply,
 		end := min(start+100, len(ops))
 		batch := ops[start:end]
 		plan = append(plan, func(ctx context.Context, tx pgx.Tx) (int64, error) { return apply(ctx, tx, batch) })
-	}
-	// Blank-realm WoW: Forever buckets are placed inside the transaction,
-	// from realms already in the database (recover.go).
-	for _, bb := range blank {
-		bb := bb
-		plan = append(plan, func(ctx context.Context, tx pgx.Tx) (int64, error) {
-			parts, _, err := recoverForever(ctx, tx, bb)
-			if err != nil {
-				return 0, err
-			}
-			var local []operation
-			localAdd := func(b *Bucket, name, cols, conflict string, row []any, merge map[string]string, key string) {
-				local = append(local, operation{name, strings.Split(cols, ","), row, strings.Split(conflict, ","), merge, b, key})
-			}
-			for i := range parts {
-				if err := build(&parts[i], localAdd); err != nil {
-					return 0, err
-				}
-			}
-			sort.SliceStable(local, func(i, j int) bool {
-				if local[i].table != local[j].table {
-					return local[i].table < local[j].table
-				}
-				return jsonText(local[i].values) < jsonText(local[j].values)
-			})
-			var total int64
-			for start := 0; start < len(local); start += 100 {
-				changed, err := apply(ctx, tx, local[start:min(start+100, len(local))])
-				if err != nil {
-					return 0, err
-				}
-				total += changed
-			}
-			return total, nil
-		})
 	}
 	ledgerPlans, err := ledger.Prepare(prepareCtx, in)
 	if err != nil {

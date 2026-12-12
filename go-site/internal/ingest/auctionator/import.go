@@ -45,13 +45,13 @@ func number(v any) (int64, bool) {
 }
 func Prepare(_ context.Context, in staging.Submission) ([]ingest.Apply, error) {
 	if in.Region != "us" && in.Region != "eu" && in.Region != "kr" && in.Region != "tw" {
-		return nil, fmt.Errorf("auctionator requires explicit region provenance")
+		return nil, ingest.Permanent("auctionator requires explicit region provenance")
 	}
 	if in.AccountID == "" {
-		return nil, fmt.Errorf("auctionator requires source account identity")
+		return nil, ingest.Permanent("auctionator requires source account identity")
 	}
 	if in.Edition != "forever" && in.Edition != "classic_era" {
-		return nil, fmt.Errorf("unsupported Auctionator edition")
+		return nil, ingest.Permanent("unsupported Auctionator edition")
 	}
 	globals, err := savedlua.Parse(in.Payload)
 	if err != nil {

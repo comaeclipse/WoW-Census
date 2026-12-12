@@ -41,7 +41,7 @@ func TestDisabledJobsAndIngestRoleScheduler(t *testing.T) {
 		t.Fatal(ran, calls, err)
 	}
 	var disabled int
-	if err = d.Pool.QueryRow(ctx, `SELECT count(*) FROM wc.job WHERE owner='codex' AND area='ingest' AND NOT enabled`).Scan(&disabled); err != nil || disabled != 12 {
+	if err = d.Pool.QueryRow(ctx, `SELECT count(*) FROM wc.job WHERE owner='codex' AND area IN ('ingest','fetch','transport') AND NOT enabled`).Scan(&disabled); err != nil || disabled != 12 {
 		t.Fatal(disabled, err)
 	}
 	payload := []byte(`WoWCensusDB={realms={["eu:retail:Test Realm-Alliance"]={identity={region="eu",regionID=3,game="retail",realmName="Test Realm",faction="Alliance"},population={samples={{t=1794000000,observed=0,total=0}}}}}}`)
@@ -59,7 +59,7 @@ func TestDisabledJobsAndIngestRoleScheduler(t *testing.T) {
 		t.Fatal(rows, ok, err)
 	}
 	d.Exec(t, `UPDATE wc.job SET enabled=false WHERE name='ingest_submissions';UPDATE wc.job SET enabled=true WHERE name='hourly_armory';INSERT INTO marketlens_import.hourly_armory_queue(source,region,realm,name,realm_key,name_key) VALUES('retail','eu','Test Realm','Test','test realm','test')`)
-	if ran, err := scheduler.RunDue(ctx, "ingest"); err != nil || !ran || calls != 1 || api.calls != 4 {
+	if ran, err := scheduler.RunDue(ctx, "fetch"); err != nil || !ran || calls != 1 || api.calls != 4 {
 		t.Fatal(ran, calls, api.calls, err)
 	}
 	if err = d.Pool.QueryRow(ctx, `SELECT rows_in,ok FROM wc.job_run WHERE job='hourly_armory' ORDER BY started_at DESC LIMIT 1`).Scan(&rows, &ok); err != nil || rows <= 0 || !ok {

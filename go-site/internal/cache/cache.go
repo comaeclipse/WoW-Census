@@ -26,7 +26,7 @@ import (
 const prefix = "wc:v2:"
 
 // loadTimeout bounds one load; it runs detached from the request so a closed tab can't cancel it.
-const loadTimeout = 5 * time.Minute
+const loadTimeout = 15 * time.Second
 
 // RetryAfter is the Retry-After value, in seconds, for ErrBusy.
 const RetryAfter = 2

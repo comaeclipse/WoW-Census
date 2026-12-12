@@ -19,6 +19,9 @@ func (w *Worker) processPlan(ctx context.Context, key string, in staging.Submiss
 		return fmt.Errorf("empty import plan")
 	}
 	for index, apply := range plan {
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < 4*time.Second {
+			return ErrYield
+		}
 		if w.Guard != nil {
 			if err := w.Guard(ctx); err != nil {
 				return fmt.Errorf("%w: %v", ErrBackpressure, err)
@@ -49,7 +52,7 @@ func (w *Worker) processPlan(ctx context.Context, key string, in staging.Submiss
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
-			err = tx.QueryRow(txctx, `SELECT content_sha256 FROM marketlens_import.ingest_chunks WHERE submission_key=$1 AND chunk_index=$2`, key, index).Scan(&digest)
+			err = tx.QueryRow(txctx, `SELECT content_sha256 FROM marketlens_import.ingest_chunks WHERE submission_key=$1 AND chunk_index=$2 AND plan_version=2`, key, index).Scan(&digest)
 			if err == nil {
 				if digest != in.Digest() {
 					return staging.ErrConflict
@@ -63,7 +66,7 @@ func (w *Worker) processPlan(ctx context.Context, key string, in staging.Submiss
 			if err != nil {
 				return err
 			}
-			if _, err = tx.Exec(txctx, `INSERT INTO marketlens_import.ingest_chunks VALUES($1,$2,$3,$4,now())`, key, index, in.Digest(), changed); err != nil {
+			if _, err = tx.Exec(txctx, `INSERT INTO marketlens_import.ingest_chunks(submission_key,chunk_index,content_sha256,rows_changed,committed_at,plan_version) VALUES($1,$2,$3,$4,now(),2)`, key, index, in.Digest(), changed); err != nil {
 				return err
 			}
 			if index == len(plan)-1 {
@@ -76,6 +79,10 @@ func (w *Worker) processPlan(ctx context.Context, key string, in staging.Submiss
 					return err
 				}
 				_, err = tx.Exec(txctx, `DELETE FROM marketlens_import.ingest_retry WHERE submission_key=$1`, key)
+				if err != nil {
+					return err
+				}
+				_, err = tx.Exec(txctx, `DELETE FROM marketlens_import.ingest_prepared_plan WHERE submission_key=$1`, key)
 				return err
 			}
 			return nil

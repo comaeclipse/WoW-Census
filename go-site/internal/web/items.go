@@ -521,153 +521,6 @@ func parseJSON(raw []byte) any {
 	return v
 }
 
-// sortedCounts is arsort(): count descending, ties in insertion order.
-func sortedCounts(c *store.OrderedCounts) []string {
-	keys := append([]string(nil), c.Keys...)
-	sort.SliceStable(keys, func(i, j int) bool { return c.N[keys[i]] > c.N[keys[j]] })
-	return keys
-}
-
-// armoryWearers is forever_armory_wearers() / armory_item_wearers() from the wear rows and the pool.
-func (s *Server) armoryWearers(ctx context.Context, source string, w *store.ArmoryWear, pool store.WearPool, itemLevel *int) (*armoryWearView, error) {
-	n := w.N
-	factions := sortedCounts(w.Faction)
-	classPool := map[int]int{}
-	poolChars := 0
-	for _, f := range factions {
-		for cid, c := range pool.Class[f] {
-			classPool[cid] += c
-			poolChars += c
-		}
-	}
-	out := &armoryWearView{Players: n, Chars: pool.Chars, Pool: poolChars}
-	sf := &store.OrderedCounts{N: w.Faction.N, Keys: factions}
-	out.Factions = sf
-	for _, k := range sortedCounts(w.Class) {
-		cid, _ := strconv.Atoi(k)
-		cf, ok := classFiles[cid]
-		if source == professionSource {
-			if _, ok2 := foreverClassFiles[cid]; !ok2 {
-				ok = false
-			}
-		}
-		c := awClass{N: w.Class.N[k], Pool: classPool[cid], Color: "#c8b898", Name: "Class " + k}
-		if ok {
-			c.File = strings.ToLower(cf)
-			if m, ok := classMeta[cf]; ok {
-				c.Name, c.Color = m[0], "#"+m[1]
-			}
-		}
-		if classPool[cid] > 0 {
-			of := phpRound(100*float64(c.N)/float64(classPool[cid]), 0)
-			c.Of = &of
-		}
-		out.Classes = append(out.Classes, c)
-	}
-	for i := range out.Classes {
-		c := out.Classes[i]
-		if c.Of != nil && float64(c.N) >= math.Max(5, float64(n)*.05) && (out.Top == nil || *c.Of > *out.Top.Of) {
-			out.Top = &out.Classes[i]
-		}
-	}
-	for _, k := range sortedCounts(w.Race) {
-		out.Races = append(out.Races, [2]any{k, w.Race.N[k]})
-	}
-	regionNames := map[string]string{"eu": "Europe", "us": "Americas", "kr": "Korea", "tw": "Taiwan"}
-	for _, k := range sortedCounts(w.Region) {
-		name := regionNames[k]
-		if name == "" {
-			name = strings.ToUpper(k)
-		}
-		out.Regions = append(out.Regions, [2]any{name, w.Region.N[k]})
-	}
-	for i, k := range sortedCounts(w.Level) {
-		if i >= 3 {
-			break
-		}
-		lv, _ := strconv.Atoi(k)
-		out.Levels = append(out.Levels, [2]int{lv, w.Level.N[k]})
-	}
-	if len(w.Ilvl.Keys) > 0 {
-		lo, hi := math.MaxInt, math.MinInt
-		total := 0
-		for _, k := range w.Ilvl.Keys {
-			lv, _ := strconv.Atoi(k)
-			lo, hi = min(lo, lv), max(hi, lv)
-			total += w.Ilvl.N[k]
-		}
-		bw := max(1, int(math.Ceil(float64(hi-lo+1)/10)))
-		h := &awHist{W: bw, Buckets: map[int]int{}, Min: lo, Max: hi, Own: itemLevel}
-		for b := lo; b <= hi; b += bw {
-			h.Keys = append(h.Keys, b)
-			h.Buckets[b] = 0
-		}
-		sum := 0
-		above := 0
-		for _, k := range w.Ilvl.Keys {
-			lv, _ := strconv.Atoi(k)
-			c := w.Ilvl.N[k]
-			h.Buckets[lo+(lv-lo)/bw*bw] += c
-			sum += lv * c
-			if itemLevel != nil && lv > *itemLevel {
-				above += c
-			}
-		}
-		h.Avg = phpRound(float64(sum)/float64(total), 0)
-		if itemLevel != nil {
-			h.Above = &above
-		}
-		out.Hist = h
-	}
-	top := w.Slots["TRINKET_1"] + w.Slots["FINGER_1"]
-	bottom := w.Slots["TRINKET_2"] + w.Slots["FINGER_2"]
-	if top > 0 {
-		out.Slots = append(out.Slots, [2]any{"Top", top})
-	}
-	if bottom > 0 {
-		out.Slots = append(out.Slots, [2]any{"Bottom", bottom})
-	}
-	if len(out.Slots) == 0 {
-		if v := w.Slots["MAIN_HAND"]; v > 0 {
-			out.Slots = append(out.Slots, [2]any{"Main hand", v})
-		}
-		if v := w.Slots["OFF_HAND"]; v > 0 {
-			out.Slots = append(out.Slots, [2]any{"Off hand", v})
-		}
-	}
-	pairKeys := sortedCounts(w.Pairs)
-	if len(pairKeys) > 8 {
-		pairKeys = pairKeys[:8]
-	}
-	var ids []int
-	for _, k := range pairKeys {
-		id, _ := strconv.Atoi(k)
-		ids = append(ids, id)
-	}
-	names, err := s.store.ArmoryItemNames(ctx, source, ids)
-	if err != nil {
-		return nil, err
-	}
-	for i, k := range pairKeys {
-		p := struct {
-			ID, Quality, N int
-			Name           string
-		}{ID: ids[i], Quality: 1, N: w.Pairs.N[k], Name: "Item " + k}
-		if nm, ok := names[ids[i]]; ok {
-			if nm[0] != "" {
-				p.Name = nm[0]
-			}
-			if q, ok := foreverQuality[nm[1]]; ok {
-				p.Quality = q
-			}
-		}
-		out.Pairs = append(out.Pairs, p)
-	}
-	return out, nil
-}
-
-var foreverClassFiles = map[int]string{1: "WARRIOR", 2: "PALADIN", 3: "HUNTER", 4: "ROGUE", 5: "PRIEST", 7: "SHAMAN", 8: "MAGE", 9: "WARLOCK", 11: "DRUID"}
-
 func wearFromStored(x *store.ItemWearers) *wearView {
 	if x == nil {
 		return nil
@@ -781,21 +634,8 @@ func (s *Server) foreverItemModel(ctx context.Context, id int64) (*itemModel, er
 		}
 		m.Tip = itemTipFrom(armory, false)
 	}
-	if wearers == nil && raw != nil {
-		w, err := s.store.ForeverArmoryWear(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		if w != nil {
-			pool, err := s.store.ForeverArmoryWearPool(ctx)
-			if err != nil {
-				return nil, err
-			}
-			if m.ArmoryWearers, err = s.armoryWearers(ctx, src, w, pool, m.Tip.Ilvl); err != nil {
-				return nil, err
-			}
-		}
-	}
+	// Wearer statistics come from the serving rows. A missing row is pending
+	// or unavailable; HTTP never recounts every equipped character as a fallback.
 	name := armoryName
 	var cat, crafter string
 	for _, r := range rows {
@@ -966,21 +806,6 @@ func (s *Server) armoryItemModel(ctx context.Context, source string, id int64) (
 		q = wearers.Quality
 	}
 	m.Quality = &q
-	if raw != nil {
-		w, err := s.store.ArmoryItemWear(ctx, source, id)
-		if err != nil {
-			return nil, err
-		}
-		if w != nil {
-			pool, err := s.store.ArmoryWearPool(ctx, source)
-			if err != nil {
-				return nil, err
-			}
-			if m.ArmoryWearers, err = s.armoryWearers(ctx, source, w, pool, m.Tip.Ilvl); err != nil {
-				return nil, err
-			}
-		}
-	}
 	if m.Loot, err = s.itemLoot(ctx, source, id, nil); err != nil {
 		return nil, err
 	}

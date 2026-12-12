@@ -16,6 +16,7 @@ import (
 	"wowcensus.io/go-site/internal/ingest/staging"
 	"wowcensus.io/go-site/internal/ingest/tw"
 	"wowcensus.io/go-site/internal/testkit"
+	"wowcensus.io/go-site/internal/worker/rolling"
 )
 
 func encoded(v any) []byte { b, _ := json.Marshal(v); return b }
@@ -84,6 +85,50 @@ func TestEveryIdentitySourceRecordsActivityInItsWriteTransaction(t *testing.T) {
 			}
 			if source == 0 || tracked == 0 || (f.active && days == 0) || (!f.active && days != 0) {
 				t.Fatal(source, tracked, days)
+			}
+			// The replacement must recover these same activity facts directly from
+			// authoritative sources, under its actual read role, without trusting
+			// the old activity_day cache. Listings alone must contribute no play.
+			rows, err := tx.Query(ctx, `SELECT edition,id FROM wc.character_identity WHERE merged_into IS NULL`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var keys []rolling.Key
+			for rows.Next() {
+				var k rolling.Key
+				if err = rows.Scan(&k.Edition, &k.Identity); err != nil {
+					rows.Close()
+					t.Fatal(err)
+				}
+				keys = append(keys, k)
+			}
+			rows.Close()
+			if err = rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = tx.Exec(ctx, `SET LOCAL ROLE wc_worker`); err != nil {
+				t.Fatal(err)
+			}
+			facts, err := rolling.AuthoritativeEvidence(ctx, tx, keys, rolling.Day(at))
+			if err != nil {
+				t.Fatal("authoritative rolling evidence", err)
+			}
+			if _, err = tx.Exec(ctx, `RESET ROLE`); err != nil {
+				t.Fatal(err)
+			}
+			observed := map[int]bool{}
+			for _, entries := range facts {
+				for _, e := range entries {
+					if e.Scope.Kind == "edition" {
+						observed[e.First] = true
+						for _, d := range e.Days {
+							observed[d] = true
+						}
+					}
+				}
+			}
+			if (len(observed) > 0) != f.active {
+				t.Fatalf("rolling source coverage: %s active=%t, days=%v", f.name, f.active, observed)
 			}
 			if f.active {
 				wantMin, wantMax := stamp, stamp

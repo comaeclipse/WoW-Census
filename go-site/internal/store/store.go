@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"wowcensus.io/go-site/internal/telemetry"
 )
 
 var ErrNotFound = errors.New("not found")
@@ -16,19 +17,41 @@ var ErrNotFound = errors.New("not found")
 // site holds what the Go site writes itself (sessions, shoutbox, comments, votes) and its own tables.
 type Store struct{ db, site *pgxpool.Pool }
 
+func (s *Store) PoolStats() any {
+	return map[string]any{"data": telemetry.Pool(s.db), "site": telemetry.Pool(s.site)}
+}
+
 func Open(ctx context.Context, url, siteURL string) (*Store, error) {
-	pool, err := pgxpool.New(ctx, url)
+	pool, err := openWebPool(ctx, url, 4, "wowcensus-data")
 	if err != nil {
 		return nil, err
 	}
 	st := &Store{db: pool, site: pool}
 	if siteURL != "" && siteURL != url {
-		if st.site, err = pgxpool.New(ctx, siteURL); err != nil {
+		if st.site, err = openWebPool(ctx, siteURL, 2, "wowcensus-site"); err != nil {
 			pool.Close()
 			return nil, err
 		}
 	}
 	return st, nil
+}
+
+func openWebPool(ctx context.Context, url string, max int32, application string) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.MaxConns > max {
+		cfg.MaxConns = max
+	}
+	if cfg.MinConns > cfg.MaxConns {
+		cfg.MinConns = cfg.MaxConns
+	}
+	cfg.ConnConfig.RuntimeParams["application_name"] = application
+	cfg.ConnConfig.RuntimeParams["statement_timeout"] = "10s"
+	cfg.ConnConfig.RuntimeParams["lock_timeout"] = "500ms"
+	cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "10s"
+	return pgxpool.NewWithConfig(ctx, cfg)
 }
 
 func (s *Store) Close() {

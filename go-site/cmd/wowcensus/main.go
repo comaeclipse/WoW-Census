@@ -15,6 +15,7 @@ import (
 	"wowcensus.io/go-site/internal/cache"
 	"wowcensus.io/go-site/internal/config"
 	"wowcensus.io/go-site/internal/store"
+	"wowcensus.io/go-site/internal/telemetry"
 	"wowcensus.io/go-site/internal/web"
 )
 
@@ -28,6 +29,9 @@ func main() {
 		log.Fatalf("postgres: %v", err)
 	}
 	defer st.Close()
+	if err := telemetry.Start(ctx, st.PoolStats); err != nil {
+		log.Fatalf("metrics: %v", err)
+	}
 	if err := st.Ping(ctx); err != nil {
 		log.Fatalf("postgres: %v", err)
 	}

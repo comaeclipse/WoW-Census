@@ -29,6 +29,7 @@ import (
 
 	"wowcensus.io/go-site/db"
 	"wowcensus.io/go-site/internal/ingest/disk"
+	"wowcensus.io/go-site/internal/telemetry"
 	"wowcensus.io/go-site/internal/worker/census"
 	"wowcensus.io/go-site/internal/worker/dungeon"
 	"wowcensus.io/go-site/internal/worker/legacy"
@@ -53,9 +54,14 @@ func run(ctx context.Context) error {
 		defer maintPool.Close()
 	}
 	dataPath := envOr("WC_DATA_PATH", "/var/lib/postgresql")
+	if err := telemetry.Start(ctx, func() any {
+		return map[string]any{"worker": telemetry.Pool(pool), "maintenance": telemetry.Pool(maintPool)}
+	}); err != nil {
+		return err
+	}
 	minGiB, _ := strconv.Atoi(envOr("WC_MIN_FREE_GIB", "12"))
 
-	consumers := []sched.Consumer{{Name: census.Consumer, Batch: 500, Apply: census.Apply},
+	consumers := []sched.Consumer{{Name: census.Consumer, Batch: 100, Apply: census.Apply},
 		{Name: census.ArmoryConsumer, Batch: 1000, Apply: census.ApplyArmory}}
 	consumers = append(consumers, serve.Consumers(pool)...)
 	consumers = append(consumers, dungeon.Consumers()...)

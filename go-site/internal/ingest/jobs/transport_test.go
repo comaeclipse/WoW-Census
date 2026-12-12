@@ -32,11 +32,13 @@ func TestTransportJobsDisabledAckGatePruneAndSubscriberGuard(t *testing.T) {
 	s := Schedule{Worker: &ingest.Worker{Pool: d.Pool, Spool: spool}, Companion: func() (*companion.Client, error) { return &companion.Client{API: api.URL, Token: "test"}, nil }, Limit: 20}
 	jobs := s.Jobs()
 	lookup := map[string]sched.Job{}
+	names := make([]string, 0, len(jobs))
 	for _, j := range jobs {
 		lookup[j.Name] = j
+		names = append(names, j.Name)
 	}
 	var disabled int
-	if e = d.Pool.QueryRow(ctx, `SELECT count(*) FROM wc.job WHERE owner='codex' AND enabled=false`).Scan(&disabled); e != nil || disabled != 12 {
+	if e = d.Pool.QueryRow(ctx, `SELECT count(*) FROM wc.job WHERE owner='codex' AND enabled=false AND name=ANY($1)`, names).Scan(&disabled); e != nil || disabled != len(jobs) {
 		t.Fatal(disabled, e)
 	}
 	if n, e := lookup["companion_pull"].Run(ctx, d.Pool); e != nil || n != 0 || calls != 2 {

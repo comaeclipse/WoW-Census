@@ -1,0 +1,41 @@
+{
+  "removed": [
+    {
+      "path": "/var/lib/wowcensus-maintenance/architecture-recovery/recovery-v2.tar.gz",
+      "bytes": 40590677
+    },
+    {
+      "path": "/var/lib/wowcensus-maintenance/architecture-recovery/recovery-v3.tar.gz",
+      "bytes": 30558345
+    },
+    {
+      "path": "/var/lib/wowcensus-maintenance/architecture-recovery/recovery-v4.tar.gz",
+      "bytes": 10019473
+    },
+    {
+      "path": "/var/lib/wowcensus-maintenance/architecture-recovery/testbins",
+      "bytes": 87431896
+    },
+    {
+      "path": "/var/lib/wowcensus-maintenance/architecture-recovery/v2-20261212T000332Z/bin",
+      "bytes": 87431896
+    },
+    {
+      "path": "/var/lib/wowcensus-maintenance/architecture-recovery/v3-20261212T001004Z/bin",
+      "bytes": 67026743
+    },
+    {
+      "path": "/var/lib/wowcensus-maintenance/architecture-recovery/v4-20261212T002539Z/bin",
+      "bytes": 20388895
+    },
+    {
+      "path": "/srv/wcstaging/wcingest.recovery",
+      "bytes": 20355304
+    },
+    {
+      "path": "/srv/wcstaging/wcworker.recovery",
+      "bytes": 22627611
+    }
+  ],
+  "bytes": 386430840
+}

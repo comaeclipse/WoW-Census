@@ -18,6 +18,8 @@ import (
 var (
 	ErrBusy         = errors.New("submission is being imported")
 	ErrDeferred     = errors.New("submission is in retry backoff")
+	ErrQuarantined  = errors.New("submission requires source repair")
+	ErrYield        = errors.New("submission checkpointed for next job slice")
 	ErrUnsupported  = errors.New("submission adapter is not supported yet")
 	ErrBackpressure = errors.New("ingestion paused by resource guard")
 )
@@ -49,14 +51,17 @@ func (w *Worker) Process(ctx context.Context, key string) (err error) {
 		}
 	}
 	defer func() {
-		if err != nil && !errors.Is(err, ErrBusy) && !errors.Is(err, ErrDeferred) && !errors.Is(err, context.Canceled) {
+		if err != nil && ctx.Err() == nil && !errors.Is(err, ErrYield) && !errors.Is(err, ErrBusy) && !errors.Is(err, ErrDeferred) && !errors.Is(err, ErrQuarantined) && !errors.Is(err, ErrBackpressure) && !errors.Is(err, context.Canceled) {
 			w.recordFailure(key, err)
 		}
 	}()
-	var deferred bool
-	err = w.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM marketlens_import.ingest_retry WHERE submission_key=$1 AND not_before>now())`, key).Scan(&deferred)
+	var deferred, quarantined bool
+	err = w.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM marketlens_import.ingest_retry WHERE submission_key=$1 AND not_before>now()), EXISTS(SELECT 1 FROM marketlens_import.ingest_retry WHERE submission_key=$1 AND quarantined_at IS NOT NULL)`, key).Scan(&deferred, &quarantined)
 	if err != nil {
 		return err
+	}
+	if quarantined {
+		return ErrQuarantined
 	}
 	if deferred {
 		return ErrDeferred
@@ -66,6 +71,17 @@ func (w *Worker) Process(ctx context.Context, key string) (err error) {
 		return nil
 	} // Another worker finished it.
 	if err != nil {
+		return err
+	}
+	var prior string
+	err = w.Pool.QueryRow(ctx, `SELECT content_sha256 FROM marketlens_import.ingest_receipts WHERE submission_key=$1`, key).Scan(&prior)
+	if err == nil {
+		if prior != in.Digest() {
+			return staging.ErrConflict
+		}
+		return w.Spool.Finish(key)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
 	if prepare, ok := w.Plans[in.Kind]; ok {
@@ -150,10 +166,24 @@ func (w *Worker) recordFailure(key string, cause error) {
 	if len(message) > 1000 {
 		message = message[:1000]
 	}
-	_, err := w.Pool.Exec(ctx, `INSERT INTO marketlens_import.ingest_retry(submission_key,last_error,not_before)
-	 VALUES($1,$2,now()+interval '2 seconds') ON CONFLICT(submission_key) DO UPDATE SET
+	var permanent *PermanentError
+	park := errors.As(cause, &permanent) || errors.Is(cause, staging.ErrConflict) || errors.Is(cause, ErrUnsupported)
+	var attempts int
+	err := pgx.BeginFunc(ctx, w.Pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `INSERT INTO marketlens_import.ingest_retry(submission_key,last_error,not_before,quarantined_at)
+	 VALUES($1,$2,now()+interval '2 seconds',CASE WHEN $3 THEN now() END) ON CONFLICT(submission_key) DO UPDATE SET
 	 attempts=ingest_retry.attempts+1,last_error=excluded.last_error,updated_at=now(),
-	 not_before=now()+make_interval(secs=>LEAST(3600,power(2,LEAST(ingest_retry.attempts+1,12)))::integer)`, key, message)
+	 quarantined_at=coalesce(ingest_retry.quarantined_at,excluded.quarantined_at),
+	 not_before=now()+make_interval(secs=>LEAST(3600,power(2,LEAST(ingest_retry.attempts+1,12)))::integer)
+	 RETURNING attempts`, key, message, park).Scan(&attempts)
+		if err == nil && (park || attempts >= 5) {
+			_, err = tx.Exec(ctx, `INSERT INTO marketlens_import.ingest_alert(submission_key,reason) VALUES($1,$2) ON CONFLICT DO NOTHING`, key, message)
+		}
+		return err
+	})
+	if err == nil && (park || attempts >= 5) && w.Logf != nil {
+		w.Logf("ALERT ingestion submission=%s attempts=%d quarantined=%t: %s", key, attempts, park, message)
+	}
 	if err != nil && w.Logf != nil {
 		w.Logf("record import failure %s: %v", key, err)
 	}
@@ -171,7 +201,7 @@ func (w *Worker) Run(ctx context.Context) error {
 			if errors.Is(err, ErrBackpressure) {
 				return err
 			}
-			if err != nil && !errors.Is(err, ErrBusy) && !errors.Is(err, ErrDeferred) && w.Logf != nil {
+			if err != nil && !errors.Is(err, ErrBusy) && !errors.Is(err, ErrDeferred) && !errors.Is(err, ErrQuarantined) && w.Logf != nil {
 				w.Logf("import %s retained: %v", key, err)
 			}
 			return ctx.Err()

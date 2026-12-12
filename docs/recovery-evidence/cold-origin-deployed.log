@@ -1,0 +1,12 @@
+2026/12/12 00:33:58 cache: 64 MiB in memory, 1 db loads, redis disabled
+2026/12/12 00:33:58 listening on http://127.0.0.1:18090
+2026/12/12 00:33:58 200 GET    /forever/item/13064                                  96.5ms MISS skin:itempage:forever:13064
+2026/12/12 00:33:58 200 GET    /forever/item/270227                                 12.3ms MISS skin:itempage:forever:270227
+2026/12/12 00:33:58 200 GET    /forever/item/24222                                  12.6ms MISS skin:itempage:forever:24222
+2026/12/12 00:33:58 200 GET    /retail/item/215174                                  57.8ms MISS skin:itempage:retail:215174
+2026/12/12 00:33:58 200 GET    /retail/item/194399                                  11.0ms MISS skin:itempage:retail:194399
+2026/12/12 00:33:58 200 GET    /forever/                                             3.8ms MISS skin:census3:forever
+2026/12/12 00:33:58 200 GET    /retail/                                              3.7ms MISS skin:census3:retail
+2026/12/12 00:33:58 200 GET    /forever/gear                                         6.5ms MISS skin:gear:forever
+2026/12/12 00:33:58 200 GET    /retail/gear                                          2.6ms MISS skin:gear:retail
+2026/12/12 00:33:58 200 GET    /                                                    14.3ms MISS skin:home
