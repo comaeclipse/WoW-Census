@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"os"
 	"sort"
 	"strings"
 	"testing"
@@ -13,7 +14,6 @@ import (
 	"wowcensus.io/go-site/internal/testkit"
 	"wowcensus.io/go-site/internal/worker/serve"
 )
-
 
 // itemsTable creates production's marketlens_import.items shape, which test
 // databases lack, and installs the 3012 triggers on it.
@@ -215,4 +215,86 @@ func TestFreshItemBootstrapSnapshot(t *testing.T) {
 	if n != 26 || at != "2026-12-09" {
 		t.Fatalf("items n=%d updated_at=%s, want 26 2026-12-09", n, at)
 	}
+}
+
+// TestFreshItemBootstrapResumes: a bootstrap stopped after some games keeps
+// their counts, finishes the rest, and folds changes made in between once.
+func TestFreshItemBootstrapResumes(t *testing.T) {
+	d := testkit.New(t)
+	itemsTable(t, d)
+	for _, g := range []string{"a", "b", "c"} {
+		d.Exec(t, `INSERT INTO marketlens_import.items (game, id, updated_at) SELECT $1, i, '2026-12-01' FROM generate_series(1, 10) i`, g)
+	}
+	// A previous run finished game a only.
+	d.Exec(t, `INSERT INTO wc.serve_item_game (game, updated_at, n) VALUES ('a', '2026-12-01', 10)`)
+	d.Exec(t, `DELETE FROM wc.serve_fresh_change WHERE kind = 'items' AND game = 'a'`)
+	d.Exec(t, `INSERT INTO wc.serve_fresh_state (name) VALUES ('items:a')`)
+	// Changes while it was paused, and a game that no longer has items.
+	d.Exec(t, `INSERT INTO marketlens_import.items (game, id, updated_at) VALUES ('a', 11, '2026-12-05'), ('b', 11, '2026-12-06')`)
+	d.Exec(t, `DELETE FROM marketlens_import.items WHERE game = 'c' AND id <= 3`)
+	d.Exec(t, `INSERT INTO wc.serve_item_game (game, updated_at, n) VALUES ('gone', '2026-01-01', 4)`)
+	runFresh(t, d)
+	got := map[string]string{}
+	rows, err := d.Pool.Query(context.Background(), `SELECT game, n || ' ' || updated_at FROM wc.serve_item_game`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var g, v string
+		if err := rows.Scan(&g, &v); err != nil {
+			t.Fatal(err)
+		}
+		got[g] = v
+	}
+	rows.Close()
+	want := map[string]string{"a": "11 2026-12-05", "b": "11 2026-12-06", "c": "7 2026-12-01"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("items %v, want %v", got, want)
+	}
+	var left int
+	if err := d.Pool.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM wc.serve_fresh_change WHERE kind = 'items')
+		+ (SELECT count(*) FROM wc.serve_fresh_state WHERE name LIKE 'items:%')`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("leftover bootstrap rows %d (%v)", left, err)
+	}
+}
+
+// TestFreshRollbackSQL: deploy/rollback-serve-fresh.sql removes every 3012
+// object and restores the 3011 input-event triggers; 3012 then re-applies.
+func TestFreshRollbackSQL(t *testing.T) {
+	d := testkit.New(t)
+	itemsTable(t, d)
+	ctx := context.Background()
+	read := func(name string) string {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	state := func() string {
+		var s string
+		if err := d.Pool.QueryRow(ctx, `SELECT coalesce(string_agg(c.relname || '.' || t.tgname, ' ' ORDER BY c.relname, t.tgname), '')
+			FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+			WHERE NOT t.tgisinternal AND (t.tgname LIKE 'serve_fresh_%' OR t.tgname LIKE 'job_input_%')`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	applied := state()
+	d.Exec(t, read("../../../deploy/rollback-serve-fresh.sql"))
+	rolled := state()
+	if strings.Contains(rolled, "serve_fresh") || !strings.Contains(rolled, "items.job_input_ins") || !strings.Contains(rolled, "census_member_s.job_input_upd") {
+		t.Fatalf("after rollback: %s", rolled)
+	}
+	var objs int
+	if err := d.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM pg_proc WHERE proname LIKE 'serve_%_apply' OR proname LIKE 'serve_fresh_%')
+		+ (SELECT count(*) FROM pg_class WHERE relname IN ('serve_fresh_change', 'serve_fresh_state'))
+		+ (SELECT count(*) FROM wc.schema_migrations WHERE version = 3012)`).Scan(&objs); err != nil || objs != 0 {
+		t.Fatalf("3012 objects left: %d (%v)", objs, err)
+	}
+	d.Exec(t, read("../../../db/migrations/3012_serve_fresh_incremental.sql"))
+	if again := state(); again != applied {
+		t.Fatalf("re-applied triggers differ\n got  %s\n want %s", again, applied)
+	}
+	runFresh(t, d)
 }

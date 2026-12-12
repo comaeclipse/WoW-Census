@@ -9,6 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"wowcensus.io/go-site/internal/worker/sched"
 )
 
 // Bounds of one serve_page_fresh run (migration 3012).
@@ -25,8 +27,10 @@ const (
 // exact deltas, and zone, realm-list, population and recent-inspect rows
 // recomputed only for what changed. Rows are written only where they differ.
 func refreshFresh(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+	// While another bootstrap holds the slot or the server is under
+	// pressure, item deltas wait in the log and everything else still folds.
 	n, err := bootstrapItems(ctx, pool)
-	if err != nil {
+	if err != nil && !errors.Is(err, sched.ErrDeferred) {
 		return n, err
 	}
 	k, err := probeFreshness(ctx, pool)
@@ -92,40 +96,97 @@ func probeFreshness(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 	return n, nil
 }
 
-// bootstrapItems sets wc.serve_item_game from one snapshot of items, once.
-// Change-log rows the snapshot sees are already in those counts and are
-// deleted; rows from transactions it does not see stay for the fold, so the
-// counts are exact without blocking writers.
+// bootstrapItems sets wc.serve_item_game once, one game per short
+// REPEATABLE READ transaction: the game's count and newest updated_at come
+// from its (game, id) and (game, updated_at) indexes, and the transaction
+// deletes exactly the 'items' change-log rows of that game its snapshot sees
+// (they are already in the count). Rows committed later stay for the fold.
+// Finished games are recorded ('items:<game>'), so a paused or interrupted
+// bootstrap resumes where it stopped; it holds the server-wide bootstrap slot
+// while it runs and yields to budget pressure between games.
 func bootstrapItems(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
-	var done bool
-	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wc.serve_fresh_state WHERE name = 'items')`).Scan(&done); err != nil || done {
+	var done, exists bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wc.serve_fresh_state WHERE name = 'items'),
+		to_regclass('marketlens_import.items') IS NOT NULL`).Scan(&done, &exists); err != nil || done {
 		return 0, err
 	}
+	release, err := sched.HoldBootstrap(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
 	var n int64
-	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '10min'`); err != nil {
-			return err
+	deadline := time.Now().Add(freshBudget)
+	after := ""
+	for exists {
+		if time.Now().After(deadline) {
+			return n, nil
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_item_game`); err != nil {
-			return err
+		if err := sched.Yield(ctx); err != nil {
+			return n, err
 		}
-		var exists bool
-		if err := tx.QueryRow(ctx, `SELECT to_regclass('marketlens_import.items') IS NOT NULL`).Scan(&exists); err != nil {
-			return err
+		var game *string
+		// Next game by skip scan of (game, id), past finished ones.
+		if err := pool.QueryRow(ctx, `WITH RECURSIVE g AS (
+			  (SELECT game FROM marketlens_import.items WHERE game > $1 ORDER BY game LIMIT 1)
+			  UNION ALL
+			  SELECT (SELECT i.game FROM marketlens_import.items i WHERE i.game > g.game ORDER BY i.game LIMIT 1)
+			    FROM g WHERE g.game IS NOT NULL)
+			SELECT game FROM g WHERE game IS NOT NULL
+			   AND NOT EXISTS (SELECT 1 FROM wc.serve_fresh_state s WHERE s.name = 'items:' || g.game)
+			LIMIT 1`, after).Scan(&game); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return n, err
 		}
-		if exists {
-			tag, err := tx.Exec(ctx, `INSERT INTO wc.serve_item_game (game, updated_at, n)
-				SELECT game, coalesce(max(updated_at), ''), count(*)::int
-				  FROM marketlens_import.items GROUP BY game`)
+		if game == nil {
+			break
+		}
+		err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '10s'`); err != nil {
+				return err
+			}
+			tag, err := tx.Exec(ctx, `INSERT INTO wc.serve_item_game AS t (game, updated_at, n)
+				SELECT $1, coalesce((SELECT i.updated_at FROM marketlens_import.items i
+				                      WHERE i.game = $1 AND i.updated_at IS NOT NULL
+				                      ORDER BY i.updated_at DESC LIMIT 1), ''),
+				       (SELECT count(*)::int FROM marketlens_import.items i WHERE i.game = $1)
+				ON CONFLICT (game) DO UPDATE SET n = EXCLUDED.n, updated_at = EXCLUDED.updated_at
+				 WHERE (t.n, t.updated_at) IS DISTINCT FROM (EXCLUDED.n, EXCLUDED.updated_at)`, *game)
 			if err != nil {
 				return err
 			}
-			n = tag.RowsAffected()
+			n += tag.RowsAffected()
+			if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_fresh_change WHERE kind = 'items' AND game = $1`, *game); err != nil {
+				return err
+			}
+			_, err = tx.Exec(ctx, `INSERT INTO wc.serve_fresh_state (name) VALUES ('items:' || $1)`, *game)
+			return err
+		})
+		if err != nil {
+			return n, err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_fresh_change WHERE kind = 'items'`); err != nil {
+		after = *game
+	}
+	// Every game with items is counted. Rows for games that have none left
+	// are removed, and so are their pending deltas; then the fold takes over.
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM wc.serve_item_game t
+			 WHERE NOT EXISTS (SELECT 1 FROM wc.serve_fresh_state s WHERE s.name = 'items:' || t.game)`)
+		if err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO wc.serve_fresh_state (name) VALUES ('items')`)
+		n += tag.RowsAffected()
+		gone := `DELETE FROM wc.serve_fresh_change c WHERE c.kind = 'items'
+			   AND NOT EXISTS (SELECT 1 FROM wc.serve_fresh_state s WHERE s.name = 'items:' || c.game)`
+		if exists {
+			gone += ` AND NOT EXISTS (SELECT 1 FROM marketlens_import.items i WHERE i.game = c.game)`
+		}
+		if _, err := tx.Exec(ctx, gone); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_fresh_state WHERE name LIKE 'items:%'`); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO wc.serve_fresh_state (name) VALUES ('items')`)
 		return err
 	})
 	return n, err
@@ -138,7 +199,10 @@ type freshKey struct{ kind, edition, game string }
 // exactly the log rows it applied. Rows committed later, even with lower ids,
 // are read by a later round.
 func foldFresh(ctx context.Context, pool *pgxpool.Pool) (n int64, more bool, err error) {
-	rows, err := pool.Query(ctx, `SELECT id, kind, edition, game, dn FROM wc.serve_fresh_change ORDER BY id LIMIT $1`, freshReadLimit)
+	// Item deltas wait until the bootstrap has counted every game.
+	rows, err := pool.Query(ctx, `SELECT id, kind, edition, game, dn FROM wc.serve_fresh_change
+		 WHERE kind <> 'items' OR EXISTS (SELECT 1 FROM wc.serve_fresh_state WHERE name = 'items')
+		 ORDER BY id LIMIT $1`, freshReadLimit)
 	if err != nil {
 		return 0, false, err
 	}

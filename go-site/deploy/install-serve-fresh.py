@@ -1,116 +1,156 @@
 #!/usr/bin/env python3
-"""Install migration 3012 and the wcworker that folds wc.serve_fresh_change.
+"""Deploy (or roll back) incremental freshness: migration 3012 + wcworker.
 
-Applies only 3012 (draft migrations stay unapplied), replaces only a worker
-whose hash is the expected one, keeps the rollback binary, and restores it if
-the new worker does not come up. Run as root on the Go server from the
-directory holding this script, 3012_serve_fresh_incremental.sql, wcworker-serve-fresh
-and manifest.json (sha256 of both).
+Run as root on the Go server, under the data-refresh lock, from the directory
+holding this script, manifest.json and every file it pins. The manifest pins
+the new wcworker, 3012, rollback-serve-fresh.sql and the worker it expects to
+replace. Only 3012 is applied (draft migrations stay unapplied); wcingest is
+unchanged but is stopped while 3012 takes its brief trigger locks.
+
+Rollback restores the previous worker and runs rollback-serve-fresh.sql, the
+exact inverse of 3012 (the old worker must not run with 3012's triggers: it
+would never drain the change log).
 """
+import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent
-EXPECTED_LIVE = 'fa95d152d3c5fef24d1b6c347a35689f9dda33045fa68f5c9e0dd2c0f3f2f379'
+PSQL = ['sudo', '-u', 'postgres', 'psql', '-XqAt', '-p', '5433', '-d', 'marketlens', '-v', 'ON_ERROR_STOP=1']
+TARGET = '/srv/wcstaging/wcworker'
+UNITS = ['wcstaging-worker', 'wcingest']
+START_FLOOR = 12 * 2**30
+RESERVE = 512 * 2**20
 MIGRATION = '3012_serve_fresh_incremental.sql'
-PSQL = ['sudo', '-u', 'postgres', 'psql', '-X', '-p', '5433', '-d', 'marketlens', '-v', 'ON_ERROR_STOP=1', '-At']
-target = Path('/srv/wcstaging/wcworker')
-candidate = ROOT / 'wcworker-serve-fresh'
-backup = ROOT / 'wcworker.before-serve-fresh'
+ROLLBACK_SQL = 'rollback-serve-fresh.sql'
+BACKUP = ROOT / 'wcworker.before'
 
 
-def sha(p):
-    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def sql(statement):
-    return subprocess.run(PSQL, input=statement.encode(), check=True, capture_output=True).stdout.decode().strip()
+def sql(body):
+    return subprocess.run(PSQL, input=body, text=True, capture_output=True, check=True).stdout.strip()
 
 
-manifest = json.loads((ROOT / 'manifest.json').read_text())
-for name, digest in manifest.items():
-    if sha(ROOT / name) != digest:
-        raise SystemExit('Checksum mismatch: ' + name)
-if sha(target) != EXPECTED_LIVE:
-    raise SystemExit('Unexpected deployed worker; coordinate before changing it')
+def locked_sql(body, attempts=20):
+    """Runs body in one transaction with a short lock wait, retrying, so DDL
+    never holds web queries queued behind it for long."""
+    for _ in range(attempts):
+        try:
+            return sql("BEGIN; SET LOCAL lock_timeout='1500ms'; SET LOCAL statement_timeout='120s';"
+                       "SELECT pg_advisory_xact_lock(hashtextextended('wc:migrate',0));\n" + body + "\nCOMMIT;")
+        except subprocess.CalledProcessError as e:
+            if 'lock timeout' not in e.stderr:
+                raise RuntimeError(e.stderr)
+            time.sleep(3)
+    raise RuntimeError('could not take table locks')
+
 
 def free():
     st = os.statvfs('/var/lib/postgresql')
     return st.f_bavail * st.f_frsize
 
 
-# Wait (up to 30 minutes) for free space at the 12 GiB start guard rather than
-# lowering it; free space moves with other jobs' temporary files.
-deadline = time.time() + 1800
-while free() < 12 * 2**30:
-    if time.time() > deadline:
-        raise SystemExit('12 GiB start guard never satisfied in 30 minutes')
-    time.sleep(5)
+def quote(v):
+    return "'" + v.replace("'", "''") + "'"
 
-pid = subprocess.check_output(['systemctl', 'show', 'wcstaging-worker', '-p', 'MainPID', '--value']).decode().strip()
-owner = subprocess.check_output(['hostname']).decode().strip() + ':' + pid
-shutil.copy2(target, backup)
-subprocess.run(['systemctl', 'stop', 'wcstaging-worker'], check=True)
-ok = False
-try:
-    # Checked after the worker stops, so its cancelled queries have released
-    # their temporary files (as install-cursor-bound.py does).
-    space = os.statvfs('/var/lib/postgresql')
-    if space.f_bavail * space.f_frsize < 12 * 2**30:
-        raise SystemExit('12 GiB start guard refuses deployment')
-    sql(f"BEGIN; UPDATE wc.job SET lease_owner=NULL,lease_until=NULL,next_run=now() WHERE lease_owner='{owner}';"
-        f" UPDATE wc.feed_pending SET lease_owner=NULL,lease_until=NULL,claimed_version=NULL WHERE lease_owner='{owner}'; COMMIT;")
-    version, mname = MIGRATION[:-4].split('_', 1)
-    digest = manifest[MIGRATION]
-    previous = sql(f'SELECT checksum FROM wc.schema_migrations WHERE version={int(version)};')
-    if previous and previous != digest:
-        raise SystemExit('Existing migration differs: ' + MIGRATION)
-    if not previous:
-        body = (ROOT / MIGRATION).read_text()
-        for attempt in range(20):
-            try:
-                # Trigger creation needs brief table locks; never queue behind
-                # ingest for long, retry instead.
-                sql("BEGIN; SET LOCAL lock_timeout='1500ms'; SET LOCAL statement_timeout='120s';"
-                    "SELECT pg_advisory_xact_lock(hashtextextended('wc:migrate',0));" + body +
-                    f"\nINSERT INTO wc.schema_migrations(version,name,checksum) VALUES({int(version)},'{mname}','{digest}'); COMMIT;")
-                print('Applied', MIGRATION, 'attempt', attempt + 1)
-                break
-            except subprocess.CalledProcessError as e:
-                err = e.stderr.decode()
-                if 'lock timeout' not in err:
-                    raise SystemExit('Migration failed: ' + err)
-                time.sleep(3)
-        else:
-            raise SystemExit('Migration could not take its locks')
-    nxt = target.with_suffix('.next')
-    shutil.copy2(candidate, nxt)
+
+def install(src):
+    nxt = TARGET + '.next'
+    shutil.copy2(src, nxt)
     shutil.chown(nxt, 'postgres', 'postgres')
     os.chmod(nxt, 0o755)
-    os.replace(nxt, target)
-    ok = True
-finally:
-    if not ok:
-        shutil.copy2(backup, target)
-        shutil.chown(target, 'postgres', 'postgres')
-    subprocess.run(['systemctl', 'start', 'wcstaging-worker'], check=True)
-for _ in range(30):
+    os.replace(nxt, TARGET)
+
+
+def ready():
+    for _ in range(40):
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:8094/metrics', timeout=2) as r:
+                if r.status == 200:
+                    return True
+        except OSError:
+            time.sleep(.5)
+    return False
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--rollback', action='store_true')
+    args = ap.parse_args()
+    m = json.loads((ROOT / 'manifest.json').read_text())
+    for name, digest in m['files'].items():
+        if sha(ROOT / name) != digest:
+            raise SystemExit('artifact checksum mismatch: ' + name)
+    want = m['files']['wcworker'] if args.rollback else m['expected_live']['wcworker']
+    if sha(TARGET) != want:
+        raise SystemExit(f'{TARGET} is not the expected binary; refusing')
+    if args.rollback and (not BACKUP.exists() or sha(BACKUP) != m['expected_live']['wcworker']):
+        raise SystemExit('verified rollback binary missing')
+    active = {u: subprocess.run(['systemctl', 'is-active', '--quiet', u]).returncode == 0 for u in UNITS}
+    owners = [socket.gethostname() + ':' + subprocess.check_output(['systemctl', 'show', u, '-p', 'MainPID', '--value'], text=True).strip() for u in UNITS]
+    swapped = False
+    prev = None
     try:
-        with urllib.request.urlopen('http://127.0.0.1:8094/metrics', timeout=2) as r:
-            if r.status == 200:
-                print('Installed. worker sha256', sha(target), 'rollback', backup)
-                break
-    except OSError:
-        time.sleep(.5)
-else:
-    subprocess.run(['systemctl', 'stop', 'wcstaging-worker'], check=True)
-    shutil.copy2(backup, target)
-    shutil.chown(target, 'postgres', 'postgres')
-    subprocess.run(['systemctl', 'start', 'wcstaging-worker'], check=True)
-    raise SystemExit('New worker failed its metrics check; previous binary restored (migration 3012 stays; the old binary ignores it)')
+        subprocess.run(['systemctl', 'stop', 'wcstaging-worker'], check=True)
+        # Checked after the worker stops, so its cancelled queries have
+        # released their temporary files.
+        if not args.rollback and free() < START_FLOOR + RESERVE:
+            raise SystemExit('start guard plus 512 MiB reserve unavailable')
+        subprocess.run(['systemctl', 'stop', 'wcingest'], check=True)
+        sql("BEGIN; SET LOCAL lock_timeout='500ms'; SET LOCAL statement_timeout='3500ms';"
+            "UPDATE wc.job SET lease_owner=NULL,lease_until=NULL,next_run=least(next_run,now()) WHERE lease_owner IN (" + ','.join(map(quote, owners)) + ");"
+            "UPDATE wc.feed_pending SET lease_owner=NULL,lease_until=NULL,claimed_version=NULL WHERE lease_owner IN (" + ','.join(map(quote, owners)) + ");COMMIT;")
+        prev = sql('SELECT checksum FROM wc.schema_migrations WHERE version=3012')
+        if args.rollback:
+            if prev:
+                locked_sql((ROOT / ROLLBACK_SQL).read_text())
+            install(BACKUP)
+        else:
+            checksum = m['files'][MIGRATION]
+            if prev and prev != checksum:
+                raise RuntimeError('installed 3012 differs')
+            if not prev:
+                locked_sql((ROOT / MIGRATION).read_text() +
+                           "\nINSERT INTO wc.schema_migrations(version,name,checksum) VALUES(3012,'serve_fresh_incremental'," + quote(checksum) + ');')
+            if not BACKUP.exists():
+                shutil.copy2(TARGET, BACKUP)
+            if sha(BACKUP) != m['expected_live']['wcworker']:
+                raise RuntimeError('backup differs')
+            install(ROOT / 'wcworker')
+            swapped = True
+    except BaseException:
+        if not args.rollback:
+            if swapped:
+                install(BACKUP)
+            if sql('SELECT checksum FROM wc.schema_migrations WHERE version=3012') and not prev:
+                locked_sql((ROOT / ROLLBACK_SQL).read_text())
+        raise
+    finally:
+        for u in reversed(UNITS):
+            if active[u]:
+                subprocess.run(['systemctl', 'start', u], check=True)
+    if active['wcstaging-worker'] and not ready() and not args.rollback:
+        subprocess.run(['systemctl', 'stop', 'wcstaging-worker'], check=True)
+        try:
+            install(BACKUP)
+            locked_sql((ROOT / ROLLBACK_SQL).read_text())
+        finally:
+            subprocess.run(['systemctl', 'start', 'wcstaging-worker'], check=True)
+        raise SystemExit('new worker not ready; previous worker and pre-3012 schema restored')
+    print(json.dumps({'rollback': args.rollback, 'source_commit': m['source_commit'],
+                      'worker': sha(TARGET), 'migration_3012': sql('SELECT checksum FROM wc.schema_migrations WHERE version=3012'),
+                      'free_bytes': free()}))
+
+
+if __name__ == '__main__':
+    main()
