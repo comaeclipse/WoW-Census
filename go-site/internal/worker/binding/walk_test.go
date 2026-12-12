@@ -33,6 +33,12 @@ func TestBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Exec(t, "UPDATE wc.census_collection_cursor SET edition='forever'")
+	db.Exec(t, `INSERT INTO wc.feed_pending(consumer,kind,edition,key)
+	  SELECT 'census','character','test',i::text FROM generate_series(1,512) i`)
+	if _, err := Step(ctx, db.Pool, 1, true); !errors.Is(err, sched.ErrDeferred) {
+		t.Fatal(err)
+	}
+	db.Exec(t, "DELETE FROM wc.feed_pending WHERE consumer='census' AND edition='test'")
 	step := func() Result {
 		t.Helper()
 		r, e := Step(ctx, db.Pool, 1, true)

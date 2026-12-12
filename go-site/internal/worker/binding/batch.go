@@ -100,13 +100,25 @@ func batchSQL(src string, after bool) string {
 
 func historyPage(ctx context.Context, tx pgx.Tx, limit int) (Result, error) {
 	var r Result
+	// One Armory binding fans out to multiple serving consumers. Pause
+	// historical writes before the generic two-minute feed guard trips.
+	// Changed keys have already been given first refusal by Step.
+	var lag bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM wc.feed_pending
+	 WHERE consumer NOT IN ('census_collections','rolling_activity') LIMIT 1 OFFSET 511)`).Scan(&lag); err != nil {
+		return r, err
+	}
+	if lag {
+		return r, fmt.Errorf("%w: foreground queue at least 512", sched.ErrDeferred)
+	}
 	var ed string
 	var pos, high []string
 	err := tx.QueryRow(ctx, `SELECT src,edition,pos,high_key FROM wc.binding_slice s
  WHERE enabled AND NOT done AND need60>0 AND NOT EXISTS(
  SELECT FROM wc.census_collection_cursor c WHERE c.edition=s.edition)
+ AND (src<>'forever_armory_profiles' OR NOT EXISTS(SELECT FROM wc.binding_slice v
+ WHERE v.src='external_verified_characters' AND v.edition=s.edition AND v.enabled AND v.need60>0 AND NOT v.done))
  ORDER BY (need7>0) DESC,(need30>0) DESC,
- CASE src WHEN 'external_verified_characters' THEN 1 WHEN 'forever_armory_profiles' THEN 2 ELSE 3 END,
  touched NULLS FIRST,src,edition LIMIT 1 FOR UPDATE`).Scan(&r.Source, &ed, &pos, &high)
 	if err == pgx.ErrNoRows {
 		var blocked bool
