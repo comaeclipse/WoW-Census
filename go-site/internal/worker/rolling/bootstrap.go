@@ -6,6 +6,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"strconv"
+	"time"
 	"wowcensus.io/go-site/internal/worker/feed"
 )
 
@@ -19,7 +20,12 @@ func (e *Engine) Bootstrap(ctx context.Context, pool *pgxpool.Pool, limit int) (
 		return 0, fmt.Errorf("rolling: bootstrap identity budget must be 1..256")
 	}
 	var processed int64
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if err := transactionLimits(ctx, tx); err != nil {
+			return err
+		}
 		var enabled bool
 		if err := tx.QueryRow(ctx, `SELECT enabled FROM wc.feed_consumer WHERE name=$1`, Consumer).Scan(&enabled); err != nil {
 			return err

@@ -58,7 +58,11 @@ func CensusEvidence(ctx context.Context, tx pgx.Tx, keys []Key, today int) (map[
 	if err != nil {
 		return nil, err
 	}
-	return censusEvidence(ctx, tx, keys, today, aliases)
+	facts, err := censusEvidence(ctx, tx, keys, today, aliases)
+	if err != nil {
+		return nil, err
+	}
+	return currentRealmEvidence(ctx, tx, keys, facts)
 }
 
 func censusEvidence(ctx context.Context, tx pgx.Tx, keys []Key, today int, aliases map[string]string) (map[Key][]Evidence, error) {

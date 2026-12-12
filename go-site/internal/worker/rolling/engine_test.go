@@ -127,6 +127,18 @@ func TestEngineExactScopesCorrectionsAndQuietExpiration(t *testing.T) {
 		}
 	}
 	assertCounts(t, db, "edition", "retail", Counts{0, 0, 0, 0, 0, 2, 2})
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM wc.rolling_cohort WHERE span='day'`).Scan(&n); err != nil || n != 0 {
+		t.Fatal("expired chart bins retained", n, err)
+	}
+	// Replaying historical facts after bins were pruned must not subtract from
+	// deleted bins or recreate out-of-window bins.
+	e.Read = func(ctx context.Context, tx pgx.Tx, keys []Key, _ int) (map[Key][]Evidence, error) {
+		return map[Key][]Evidence{}, nil
+	}
+	if err := applyFixture(ctx, db, e, 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	assertCounts(t, db, "edition", "retail", Counts{})
 }
 
 func TestEngineConcurrentReplayAndRollback(t *testing.T) {

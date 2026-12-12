@@ -10,10 +10,24 @@ identity and scope, regardless of sightings/imports. Edition, region, realm and
 collection memberships are independent. Edition counts come from the edition
 membership, never the sum of collections or daily chart bins.
 
-`rolling_member` stores each identity/scope's earliest valid observation, the
-last recent day and a 60-bit presence map relative to that day. Flags record the
+The user's December 12 clarification makes realm windows **current-realm only**.
+Activity from all retained observations follows the canonical character to one
+current realm. Location confirmation time (profile fetch or sighting) selects
+location; it never supplies activity. Equally authoritative conflicting current
+locations produce `coverage/realm_unknown` contributions, not two realm counts.
+The indexed current-location reader currently covers census bindings, Armory
+profiles and inspects; remaining source coverage is a publication gate.
+
+`rolling_member` stores one indexed row per canonical identity, with edition,
+a versioned lossless payload and its earliest expiration deadline. The payload
+groups identical scope states without merging their independent contributions;
+each state retains its earliest valid observation, last recent day and a 60-bit
+presence map relative to that day. Flags record the
 contribution actually applied, earliest current 7/30-day activity supplies
-cohort charts, and `next_day` indexes the next possible change. Lifetime counts
+cohort charts, and `next_day` indexes the next actual contribution change.
+Expired daily chart bins are removed separately through an indexed bounded
+delete; pruning one histogram bin does not rewrite its contributing identities.
+Lifetime counts
 mean identities with actual observed activity; they do not imply that all
 listed characters have a known login. A separate listed/known population and
 unknown-login coverage remain necessary for homepage metadata parity.
@@ -25,6 +39,13 @@ then takes the same identity locks and rereads applied state. Expiration uses
 no source reader and performs no full-window distinct scan. Duplicate deliveries
 write no members, counts, cohorts or invalidations. Counter keys include 64
 disjoint identity shards; ingestion never directly updates these counters.
+
+Migration 1035 replaces only an **empty, unpublished** prototype table; it
+refuses populated prototype state rather than dropping contributions. Payload
+decoding rejects truncation, unknown versions, duplicate scopes and overflows.
+Limits are 4,096 scopes/identity, 256 KiB/payload and 16,384 loaded scope states
+per processing batch. A budget violation fails the transaction for retry/item
+isolation; it never silently truncates membership. No producer supplies SQL.
 
 `Bootstrap` uses a durable primary-key cursor and a frozen initial high-water
 mark, processing at most 256 canonical identities per transaction. Change capture
@@ -61,7 +82,10 @@ Before publication:
 - Prebuild migrations 2039/2040 indexes CONCURRENTLY under the production disk
   guards and verify the exact index definitions and validity before recording
   those migrations. Migration 1032's initial shadow state needs a measured disk
-  budget and safe retirement plan for the superseded state.
+  budget and safe retirement plan for the superseded state. The 200k-identity
+  local storage experiment is reproducible with `WC_ROLLING_STORAGE=1 go test
+  -run TestCompactStorageFootprint200k -v ./internal/worker/rolling`; this is
+  **not** either requested R2-to-website acceptance workload.
 - Implement readiness/unknown-data metadata, race/class/zone serving facets,
   current-window website reads, and explicitly labeled historical snapshots.
 - Complete bounded shadow bootstrap, statistical parity and expiration catchup.

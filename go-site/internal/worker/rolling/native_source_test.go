@@ -41,11 +41,15 @@ func TestNativeProfileHistoryUsesLoginNotFetchTime(t *testing.T) {
 	assertCounts(t, db, "realm", "us:testrealm", Counts{0, 1, 1, 1, 1, 1, 1})
 	// A login correction moves the latest-profile timestamp backwards. Retained
 	// snapshots preserve the still-valid day-10 observation. Fetch time adds none.
-	db.Exec(t, `UPDATE marketlens_import.character_armory_profiles SET last_login_at=$1,fetched_at=$2`, at.Add(-100*24*time.Hour), at.Add(time.Minute))
+	db.Exec(t, `UPDATE marketlens_import.character_armory_profiles SET last_login_at=$1,fetched_at=$2,realm_name='Transferred Realm'`, at.Add(-100*24*time.Hour), at.Add(time.Minute))
 	if err := applyFixture(ctx, db, e, id); err != nil {
 		t.Fatal(err)
 	}
 	assertCounts(t, db, "edition", "retail", Counts{0, 1, 1, 1, 1, 1, 1})
+	// All retained activity follows the current realm, even when historical
+	// snapshots still contain the previous realm or only a trimmed login field.
+	assertCounts(t, db, "realm", "us:testrealm", Counts{})
+	assertCounts(t, db, "realm", "us:transferredrealm", Counts{0, 1, 1, 1, 1, 1, 1})
 	// Removing the actual snapshot retracts that historical contribution.
 	db.Exec(t, `DELETE FROM marketlens_import.character_armory_snapshots WHERE snapshot_at=$1`, at)
 	if err := applyFixture(ctx, db, e, id); err != nil {

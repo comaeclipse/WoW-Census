@@ -26,7 +26,7 @@ func AuthoritativeEvidence(ctx context.Context, tx pgx.Tx, keys []Key, today int
 	for k, e := range native {
 		out[k] = append(out[k], e...)
 	}
-	return out, nil
+	return currentRealmEvidence(ctx, tx, keys, out)
 }
 
 // NativeEvidence probes indexed identity bindings for only the changed roots.
@@ -36,7 +36,11 @@ func NativeEvidence(ctx context.Context, tx pgx.Tx, keys []Key, today int) (map[
 	if err != nil {
 		return nil, err
 	}
-	return nativeEvidence(ctx, tx, keys, today, aliases)
+	facts, err := nativeEvidence(ctx, tx, keys, today, aliases)
+	if err != nil {
+		return nil, err
+	}
+	return currentRealmEvidence(ctx, tx, keys, facts)
 }
 
 func nativeEvidence(ctx context.Context, tx pgx.Tx, keys []Key, today int, aliases map[string]string) (map[Key][]Evidence, error) {

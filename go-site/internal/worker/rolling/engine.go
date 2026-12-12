@@ -85,6 +85,11 @@ func lock(ctx context.Context, tx pgx.Tx, keys []Key) error {
 }
 
 func (e *Engine) Apply(ctx context.Context, tx pgx.Tx, items []feed.Item) error {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	if err := transactionLimits(ctx, tx); err != nil {
+		return err
+	}
 	keys := make([]Key, 0, len(items))
 	for _, it := range items {
 		if it.Kind != "character" && it.Kind != "armory_profile" && it.Kind != "inspect" && it.Kind != "rolling_identity" {
@@ -131,6 +136,9 @@ func (e *Engine) Apply(ctx context.Context, tx pgx.Tx, items []feed.Item) error 
 				return fmt.Errorf("rolling: cross-edition evidence")
 			}
 			scopes = append(scopes, f.Scope)
+			if len(scopes) > 16384 {
+				return fmt.Errorf("rolling: desired batch state budget exceeded")
+			}
 		}
 	}
 	ids, err := ensureScopes(ctx, tx, scopes)
@@ -152,7 +160,7 @@ func (e *Engine) Apply(ctx context.Context, tx pgx.Tx, items []feed.Item) error 
 			next[mk] = stored{mk, f.Scope, state}
 		}
 	}
-	return applyStates(ctx, tx, old, next)
+	return applyStates(ctx, tx, old, next, today)
 }
 
 func ensureScopes(ctx context.Context, tx pgx.Tx, in []Scope) (map[Scope]int32, error) {
@@ -218,29 +226,78 @@ func load(ctx context.Context, tx pgx.Tx, keys []Key) (map[memberKey]stored, err
 		ed[i] = k.Edition
 		ids[i] = k.Identity
 	}
-	rows, err := tx.Query(ctx, `SELECT m.scope,m.identity,s.edition,s.kind,s.key,m.first_day,m.last_day,m.days,m.flags,m.min7,m.min30,m.next_day
- FROM wc.rolling_member m JOIN wc.rolling_scope s ON s.id=m.scope
- JOIN unnest($1::text[],$2::bigint[]) k(edition,identity) ON k.edition=s.edition AND k.identity=m.identity
- ORDER BY m.scope,m.identity FOR UPDATE OF m`, ed, ids)
+	rows, err := tx.Query(ctx, `SELECT m.edition,m.identity,m.payload FROM wc.rolling_member m
+ JOIN unnest($1::text[],$2::bigint[]) k(edition,identity) USING(edition,identity)
+ ORDER BY m.edition,m.identity FOR UPDATE OF m`, ed, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := map[memberKey]stored{}
+	scopeIDs := map[int32]bool{}
+	for rows.Next() {
+		var edition string
+		var identity int64
+		var payload []byte
+		if err = rows.Scan(&edition, &identity, &payload); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		states, decodeErr := decodeStates(payload)
+		if decodeErr != nil {
+			rows.Close()
+			return nil, decodeErr
+		}
+		if len(out)+len(states) > 16384 {
+			rows.Close()
+			return nil, fmt.Errorf("rolling: batch state budget exceeded")
+		}
+		for scope, state := range states {
+			mk := memberKey{scope, identity}
+			out[mk] = stored{mk, Scope{Edition: edition}, state}
+			scopeIDs[scope] = true
+		}
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if len(out) == 0 {
+		return out, nil
+	}
+	list := make([]int32, 0, len(scopeIDs))
+	for id := range scopeIDs {
+		list = append(list, id)
+	}
+	rows, err = tx.Query(ctx, `SELECT id,edition,kind,key FROM wc.rolling_scope WHERE id=ANY($1::integer[])`, list)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[memberKey]stored{}
+	scopes := map[int32]Scope{}
 	for rows.Next() {
-		var r stored
-		var signed int64
-		r.state = &State{}
-		if err = rows.Scan(&r.key.scope, &r.key.identity, &r.scope.Edition, &r.scope.Kind, &r.scope.Key, &r.state.First, &r.state.Last, &signed, &r.state.Flags, &r.state.Min7, &r.state.Min30, &r.state.Next); err != nil {
+		var id int32
+		var s Scope
+		if err = rows.Scan(&id, &s.Edition, &s.Kind, &s.Key); err != nil {
 			return nil, err
 		}
-		r.state.Days = uint64(signed)
-		out[r.key] = r
+		scopes[id] = s
 	}
-	return out, rows.Err()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	for k, r := range out {
+		s, ok := scopes[k.scope]
+		if !ok || s.Edition != r.scope.Edition {
+			return nil, fmt.Errorf("rolling: missing or cross-edition payload scope %d", k.scope)
+		}
+		r.scope = s
+		out[k] = r
+	}
+	return out, nil
 }
 
-func applyStates(ctx context.Context, tx pgx.Tx, old, next map[memberKey]stored) error {
+func applyStates(ctx context.Context, tx pgx.Tx, old, next map[memberKey]stored, today int) error {
 	keys := []memberKey{}
 	seen := map[memberKey]bool{}
 	for k := range old {
@@ -260,6 +317,7 @@ func applyStates(ctx context.Context, tx pgx.Tx, old, next map[memberKey]stored)
 	})
 	d := deltas{map[counterKey]Counts{}, map[cohortKey]int64{}}
 	changed := map[string]bool{}
+	changedRoots := map[Key]bool{}
 	for _, k := range keys {
 		a, b := old[k], next[k]
 		if same(a.state, b.state) {
@@ -270,6 +328,7 @@ func applyStates(ctx context.Context, tx pgx.Tx, old, next map[memberKey]stored)
 			scope = b.scope
 		}
 		changed[scope.Edition] = true
+		changedRoots[Key{scope.Edition, k.identity}] = true
 		ck := counterKey{k.scope, int16(k.identity % 64)}
 		ac, bc := a.state.counts(), b.state.counts()
 		sum := d.counts[ck]
@@ -279,23 +338,21 @@ func applyStates(ctx context.Context, tx pgx.Tx, old, next map[memberKey]stored)
 		d.counts[ck] = sum
 		if scope.Kind == "edition" {
 			for c, n := range a.state.cohorts() {
+				if c.span == "day" && c.day < today-59 {
+					continue
+				}
 				d.cohorts[cohortKey{ck, c.span, c.day}] -= n
 			}
 			for c, n := range b.state.cohorts() {
+				if c.span == "day" && c.day < today-59 {
+					continue
+				}
 				d.cohorts[cohortKey{ck, c.span, c.day}] += n
 			}
 		}
-		if b.state == nil {
-			if _, err := tx.Exec(ctx, `DELETE FROM wc.rolling_member WHERE scope=$1 AND identity=$2`, k.scope, k.identity); err != nil {
-				return err
-			}
-		} else {
-			s := b.state
-			if _, err := tx.Exec(ctx, `INSERT INTO wc.rolling_member(scope,identity,first_day,last_day,days,flags,min7,min30,next_day) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
-    ON CONFLICT(scope,identity) DO UPDATE SET first_day=excluded.first_day,last_day=excluded.last_day,days=excluded.days,flags=excluded.flags,min7=excluded.min7,min30=excluded.min30,next_day=excluded.next_day`, k.scope, k.identity, s.First, s.Last, int64(s.Days), s.Flags, s.Min7, s.Min30, s.Next); err != nil {
-				return err
-			}
-		}
+	}
+	if err := saveRoots(ctx, tx, next, changedRoots); err != nil {
+		return err
 	}
 	if err := d.flush(ctx, tx); err != nil {
 		return err
@@ -392,9 +449,14 @@ func (e *Engine) Expire(ctx context.Context, pool *pgxpool.Pool, limit int) (int
 		return 0, fmt.Errorf("rolling: expiration identity budget must be 1..256")
 	}
 	var processed int64
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if err := transactionLimits(ctx, tx); err != nil {
+			return err
+		}
 		today := e.today()
-		rows, err := tx.Query(ctx, `SELECT s.edition,m.identity FROM wc.rolling_member m JOIN wc.rolling_scope s ON s.id=m.scope WHERE m.next_day<=$1 ORDER BY m.next_day,m.scope,m.identity LIMIT $2`, today, limit)
+		rows, err := tx.Query(ctx, `SELECT edition,identity FROM wc.rolling_member WHERE next_day<=$1 ORDER BY next_day,edition,identity LIMIT $2`, today, limit)
 		if err != nil {
 			return err
 		}
@@ -408,7 +470,8 @@ func (e *Engine) Expire(ctx context.Context, pool *pgxpool.Pool, limit int) (int
 		}
 		keys = sortedKeys(keys)
 		if len(keys) == 0 {
-			return nil
+			processed, err = pruneDayCohorts(ctx, tx, today, limit)
+			return err
 		}
 		if err = lock(ctx, tx, keys); err != nil {
 			return err
@@ -424,10 +487,14 @@ func (e *Engine) Expire(ctx context.Context, pool *pgxpool.Pool, limit int) (int
 			r.state = &copy
 			next[k] = r
 		}
-		if err = applyStates(ctx, tx, old, next); err != nil {
+		if err = applyStates(ctx, tx, old, next, today); err != nil {
 			return err
 		}
-		processed = int64(len(keys))
+		pruned, err := pruneDayCohorts(ctx, tx, today, limit)
+		if err != nil {
+			return err
+		}
+		processed = int64(len(keys)) + pruned
 		return nil
 	})
 	return processed, err

@@ -114,3 +114,31 @@ func TestDuplicateSourcesAndUnknownFirst(t *testing.T) {
 		t.Fatal("future-only input became activity")
 	}
 }
+
+func TestDeadlinesOnlyScheduleContributionChanges(t *testing.T) {
+	const today = 20800
+	s := Build(Evidence{First: today - 100, Days: []int{today - 59, today - 58}}, today)
+	if s.Next == nil || *s.Next != today+2 {
+		t.Fatal("overlapping expiry scheduled a no-op", s.Next)
+	}
+	r := rand.New(rand.NewSource(831))
+	for trial := 0; trial < 2000; trial++ {
+		days := []int{today - r.Intn(120)}
+		for i := 0; i < 20; i++ {
+			days = append(days, today-r.Intn(120))
+		}
+		state := Build(Evidence{Days: days}, today)
+		flags, a, b := state.contributionAt(today)
+		want := 0
+		for d := today + 1; d <= today+121; d++ {
+			f, x, y := state.contributionAt(d)
+			if f != flags || x != a || y != b {
+				want = d
+				break
+			}
+		}
+		if want == 0 && state.Next != nil || want != 0 && (state.Next == nil || *state.Next != want) {
+			t.Fatalf("trial=%d deadline=%v want=%d", trial, state.Next, want)
+		}
+	}
+}

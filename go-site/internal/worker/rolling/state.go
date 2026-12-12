@@ -75,7 +75,7 @@ func Build(e Evidence, today int) *State {
 	return st
 }
 
-func (s *State) Evaluate(today int) {
+func (s *State) effectiveDays(today int) uint64 {
 	effective := s.Days
 	shift := today - s.Last
 	if shift >= 60 {
@@ -91,42 +91,86 @@ func (s *State) Evaluate(today int) {
 			effective >>= uint(-shift)
 		}
 	}
-	s.Flags = lifetime
+	return effective & ((1 << 60) - 1)
+}
+
+func (s *State) contributionAt(today int) (flags int16, min7, min30 int) {
+	effective := s.effectiveDays(today)
+	flags = lifetime
+	if w := effective & 127; w != 0 {
+		flags |= now7
+		min7 = today - (63 - bits.LeadingZeros64(w))
+	}
+	if (effective>>7)&127 != 0 {
+		flags |= prior7
+	}
+	if w := effective & ((1 << 30) - 1); w != 0 {
+		flags |= now30
+		min30 = today - (63 - bits.LeadingZeros64(w))
+	}
+	if (effective>>30)&((1<<30)-1) != 0 {
+		flags |= prior30
+	}
+	if effective&((1<<60)-1) != 0 {
+		flags |= now60
+	}
+	if s.First <= today-30 {
+		flags |= priorLifetime
+	}
+	return
+}
+
+func (s *State) Evaluate(today int) {
+	flags, min7, min30 := s.contributionAt(today)
+	s.Flags = flags
 	s.Min7 = nil
 	s.Min30 = nil
 	s.Next = nil
-	if w := effective & 127; w != 0 {
-		s.Flags |= now7
-		s.Min7 = pointer(today - (63 - bits.LeadingZeros64(w)))
+	if min7 > 0 {
+		s.Min7 = pointer(min7)
 	}
-	if (effective>>7)&127 != 0 {
-		s.Flags |= prior7
+	if min30 > 0 {
+		s.Min30 = pointer(min30)
 	}
-	if w := effective & ((1 << 30) - 1); w != 0 {
-		s.Flags |= now30
-		s.Min30 = pointer(today - (63 - bits.LeadingZeros64(w)))
-	}
-	if (effective>>30)&((1<<30)-1) != 0 {
-		s.Flags |= prior30
-	}
-	if effective&((1<<60)-1) != 0 {
-		s.Flags |= now60
-	}
-	if s.First <= today-30 {
-		s.Flags |= priorLifetime
-	}
+	// Earliest current-window observations determine actual cohort changes.
+	// Current 60-day membership expires only when the latest observation leaves.
+	// Overlapping older observations must not create no-op expiration writes.
 	setNext := func(d int) {
 		if d > today && (s.Next == nil || d < *s.Next) {
 			s.Next = pointer(d)
 		}
 	}
 	setNext(s.First + 30)
-	for b := s.Days; b != 0; {
-		bit := bits.TrailingZeros64(b)
-		b &= b - 1
-		d := s.Last - bit
-		for _, span := range []int{7, 14, 30, 60} {
-			setNext(d + span)
+	if min7 > 0 {
+		setNext(min7 + 7)
+	}
+	if min30 > 0 {
+		setNext(min30 + 30)
+	}
+	effective := s.effectiveDays(today)
+	if effective != 0 {
+		setNext(today - bits.TrailingZeros64(effective) + 60)
+	}
+	// An inactive prior window can activate only when its current-window
+	// minimum leaves, already scheduled above. For an active prior window, find
+	// the first gap before an earlier known deadline. At most 60 bit operations
+	// are needed; no per-day arrays, sorting or source reads are involved.
+	for _, window := range []struct {
+		span int
+		flag int16
+	}{{7, prior7}, {30, prior30}} {
+		if flags&window.flag == 0 {
+			continue
+		}
+		mask := uint64(1<<window.span) - 1
+		for offset := 1; offset <= window.span*2; offset++ {
+			if s.Next != nil && today+offset >= *s.Next {
+				break
+			}
+			if ((effective<<uint(offset))>>uint(window.span))&mask == 0 {
+				setNext(today + offset)
+				break
+			}
 		}
 	}
 }

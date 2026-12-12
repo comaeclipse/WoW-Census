@@ -41,7 +41,8 @@ func TestCensusSourcesCanonicalBindingsAndCorrections(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertCounts(t, db, "edition", "retail", Counts{1, 1, 1, 0, 1, 1, 1})
-	assertCounts(t, db, "realm", "us:two", Counts{0, 1, 1, 0, 1, 1, 1})
+	assertCounts(t, db, "realm", "us:two", Counts{})
+	assertCounts(t, db, "realm", "us:one", Counts{1, 1, 1, 0, 1, 1, 1})
 	// Deleting a source observation removes its contribution, including after
 	// a merge. Future days must never activate an identity prematurely.
 	db.Exec(t, `DELETE FROM marketlens_import.character_observations WHERE day=$1`, today-2)
