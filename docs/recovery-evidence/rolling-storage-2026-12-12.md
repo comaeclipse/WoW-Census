@@ -50,3 +50,12 @@ CPU, peak memory, physical IO, lock waits, full queue drain and HTTP p95/p99
 were not measured by this storage experiment. Those remain required in the
 shared architecture acceptance checklist; no performance-completion claim is
 made from these numbers.
+
+Final component validation: rolling, census, feed, scheduler, serving and
+wcworker package tests passed against disposable PostgreSQL databases. Rolling
+tests additionally verify a contended identity lock fails within the transaction
+budget, rolls back cleanly and succeeds on retry; four changed scope states
+write one identity row. The rolling suite passed after the realm clarification
+(14.868 s). A two-worker decoder fuzz run passed 63,821 executions in 3 s;
+`go vet` passed for rolling, feed, scheduler and wcworker. Rolling operations
+enforce a four-second context, 3.5-second statement timeout and 500 ms lock wait.
