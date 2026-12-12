@@ -180,6 +180,57 @@ checksum-verified instance, production schema restore, reference replays,
 archive verification). It cannot hold production state the site reads, so it
 does not solve 0.1.
 
+**Direction (user, 2026-12-12): measured bottlenecks first.** The objective is
+to remove systemic CPU, memory, disk, WAL and locking waste on production, not
+to use the gaming PCs for their own sake. PC companion preprocessing (3) is
+deferred and not required. Development priority, in order:
+(1) production rolling membership bootstrap and publication (1.1/1.2);
+(2) retire `census_seen_windows`, `census_realm_windows`,
+`home_activity_windows` (2.4); (3) incremental `serve_page_fresh` deployment
+(2.1); (4) incremental talent/gear and guild statistics (2.2, 2.3, 2.6);
+(5) fix `daily_auctions` timeouts; (6) coordinated PostgreSQL resource budgets
+(4); (7) production end-to-end acceptance (A1–A12).
+
+**Follow-ups from the item 3 measurement (Claude, 2026-12-12, read-only).**
+
+- *5,400 "uploads" a day vs. 65 saves in 48 h.* `companion_pull` counts
+  receipts downloaded and verified per run, not new uploads. The companion API
+  keeps listing receipts until they are acknowledged, and quarantined ones never
+  are, so every successful run re-downloaded the same 22 (21 Auctionator files
+  quarantined for missing region, 1 retail save with an unimplemented
+  `population.census` section). Over 24 h the per-run count was 22 in 113 runs
+  and 20–34 in 134 more; 211 runs pulled nothing, nearly all refused by the
+  disk guard (before the volume). Real new companion imports in 24 h: 65
+  `wowcensus_save_v1`, 0 add-on files. Cost of the re-downloads: ~2 s wall a
+  run, small files, negligible CPU; skipping receipts whose submission is
+  already in the spool or quarantined would remove it, but it is not a measured
+  bottleneck. The 22 quarantined inputs need a source decision (repair or
+  remote fail), not more pulls.
+- *Repeated preparation of auction snapshots.* `ingest_chunks` already makes
+  a resumed import skip committed chunks; only `Prepare` re-runs. Measured on
+  the real 39 MB Forever snapshot `c6dc…` (160 chunks): envelope decode 89 ms +
+  Prepare 250–265 ms on the PC, 80 MB allocated (estimate ~3–4× slower on the Go
+  server, within wcingest's 384 MiB `GOMEMLIMIT`). In 24 h, 241 of 375
+  snapshots had 43–157 chunks and each finished inside one slice (~15 s span),
+  so re-preparation happens only after a yield or a failure. The observed repeat
+  was `c6dc…` failing its final chunk (documents → jsonb over 3.5 s), which
+  `claude/daily-auctions-bounded-71a1e9` `b46b47b5` fixes. A durable prepared
+  plan would write ~the snapshot again into PG (WAL) to save ~1 s of CPU per
+  resume, so it is not recommended; an unbounded in-memory cache isn't either.
+  Revisit if production shows more than a few resumes per snapshot.
+- *Local compute, where it pays.* Good fits: parity and statistical
+  reconciliation (already on the PC's PG 16.16 with the production schema),
+  reference replays, and archive verification — read-only on production, no
+  second write path. Conditional fit: the 1.2 rolling bootstrap, *only if* it is
+  computed from a consistent snapshot taken at a recorded change-log high-water
+  mark, loaded as bounded keyed COPY batches (~1.05 GB state, WAL as for an
+  on-box bootstrap) and then caught up by the normal consumer from that mark.
+  That moves the bootstrap's reads and temp off production, but the snapshot
+  export itself reads ~6.3 GB once. Decide on measured on-box bootstrap
+  read/temp cost (Codex, 1.2). Poor fit: anything whose output must be
+  re-derived from production state at write time (blank-realm placement,
+  identity resolution), and routine ingest.
+
 ## 6. Production tracking (six stages)
 
 Stages: **L** implemented locally · **C** tested on production-compatible
