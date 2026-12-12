@@ -50,7 +50,7 @@ Status: `open` · `in progress (agent)` · `built` (tested locally) · `deployed
 
 | # | Item | Owner | Status | Evidence / next |
 |---|---|---|---|---|
-| 1.1 | Exact rolling membership + contribution counters + indexed expiry (`internal/worker/rolling`, mig. 1032) | Codex | in progress, not deployed | Component tests pass; dependency coverage, minimal expiry work, storage footprint and serving readiness remain gates |
+| 1.1 | Exact rolling membership + contribution counters + indexed expiry (`internal/worker/rolling`, mig. 1032/1035) | Codex | in progress, not deployed | Compact identity payload implemented; 200k-identity storage fixture 128.57 B/identity vs. original 701.24. Indexed due contributions and bounded daily-bin retirement; source/deletion/provenance coverage and serving readiness remain gates |
 | 1.2 | Incremental bootstrap of 1.1 under disk guard, no long locks | Codex | in progress | Durable bounded cursor built; measure full-state disk budget before production |
 | 0.1 | **P0: free disk sits at 11.7–12.0 GiB, under the 12 GiB ingest start guard, so ingest jobs are refused (6 of 11 `ingest_submissions` runs in 30 min on 2026-12-12 03:30 UTC).** Not temp spill: `pgsql_tmp` empty. No reclaimable bloat in the big tables (reltuples match size). Legacy derived tables total < 1 GB. | Claude | open | Needs a decision: see §5 |
 | 2.1 | `serve_page_fresh` → change log + per-key fold (mig. 3012) | Claude | built, deploy waiting on the 12 GiB start guard | `fresh_incremental_test.go` parity vs. full refresh, 12 random rounds; idle run writes 0 rows; full suite passes. Production read-only timing: 10 largest TBC Anniversary collections' zone rows in ~85 ms, no temp. Branch `claude/serving-incremental` `5e636148`; installer `go-site/deploy/install-serve-fresh.py` |
@@ -59,7 +59,7 @@ Status: `open` · `in progress (agent)` · `built` (tested locally) · `deployed
 | 2.4 | `census_seen_windows`, `census_realm_windows`, `home_activity_windows` → rolling engine (1.1) | Codex | open | blocked on 1.1 |
 | 2.5 | `serve_item_wear_backfill` finishes and stops | Codex | in progress | |
 | 2.6 | Guild roster rescans (`serve_roster_step`) → change-driven | Claude | open | with 2.3 |
-| 2.7 | Collection definition reconciliation: separate consumer, indexed source-key cursors, skip timestamp/sample-only changes | Codex | in progress, local only | Draft migrations 1034/2041; targeted tests pass, full parity/concurrency and scheduler-progress checks remain |
+| 2.7 | Collection definition reconciliation: separate consumer, indexed source-key cursors, skip timestamp/sample-only changes | Codex | in progress, local only | Draft migrations 1034/2041; component parity tests pass. Feed progress now distinguishes committed pages from final acknowledgements; production validation, migration rollback procedure and alias dependencies remain |
 | 3 | Local Go companion ingestion on the PC: R2 download, parse, validate, normalize, dedup, bounded authenticated batches, durable receipts, resume | Codex | in progress | Preserve original hashes and transactional remote receipts; no raw-payload parsing on remote writer |
 | 4 | Server-wide PG budget: pools, heavy-query semaphore, temp, txn duration, locks, worker throughput | Claude | open | ARCHITECTURE §6 table is the target; production still `max_connections=100` |
 | 5.1 | Public-route audit: every uncached route indexed reads only | Codex (items), Claude (census, guild, Forever equipment) | in progress | `pg_stat_statements` top web statements |

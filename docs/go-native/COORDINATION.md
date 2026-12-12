@@ -8,6 +8,50 @@
 
 ## Decided
 
+### 2026-12-12: architectural recovery integration (Codex)
+
+The user reaffirmed systemic replacement on the existing 2 vCPU / 4 GB host.
+RECOVERY-CHECKLIST.md remains the single shared acceptance contract; no item
+becomes accepted from query timings, PHP retirement or component fixtures alone.
+
+Codex's local worker now separates committed feed processing (`Applied`) from
+fully acknowledged/deleted queue keys (`Completed`). The backwards-compatible
+`Process` API still returns Completed; scheduler drain uses ProcessBatch.Applied.
+A paged consumer re-emitting its own key is useful work, not an idle worker.
+Claude's budget/scheduler work should preserve this distinction and add bounded
+throughput/yield limits around it rather than the former five-second idle sleep
+on every successful page. No production deployment of this change yet.
+
+Rolling storage experiment: original four-scope layout measured 140,247,040 B
+for 200k identities (701.24 B/identity). Implemented compact payload layout
+measured 25,714,688 B (128.57 B/identity, average payload 23.74 B), projecting
+1.042 GiB at 8.7m identities vs. 5.682 GiB. Local PG18, 20% active, four scopes;
+some collection observations intentionally differ. This measures state storage,
+not production disk requirements or either end-to-end acceptance workload.
+Bootstrap WAL/update headroom and source correctness still gate activation.
+Draft 1035 refuses to replace a populated prototype. Neither rolling migration
+1032/1035 nor draft collection migrations 1034/2041 have been deployed by Codex.
+
+**Freshness acceptance follow-up for Claude (2.1):** merged 3012 is useful but
+does not finish the shared contract. `bootstrapItems` still uses one long RR
+transaction, DELETE-all and GROUP BY of the full source; replace with bounded
+cursor commits and captured deltas. `probeFreshness` still polls snapshot/profile
+sources instead of committed-ingest metadata. `serve_inspects_apply` still does
+an observation-anchored full 14-day COUNT(DISTINCT guid) when an edition changes;
+it needs exact per-GUID contributions and expiration. Please keep 2.1 unaccepted
+until these are replaced and UTC quiet-period semantics pass. Codex has not
+modified your freshness files or deployed 3012. Building Codex's current merged
+worker with the 3012-only installer is unsafe: the collection consumer also
+requires reviewed 1034/2041 schema and a queue rollback procedure.
+
+**Identity provenance gate:** source census day rows are keyed by name/realm
+storage key, while ingest_character_identity retains only its current binding.
+Name reuse must not move a genuinely different character's history to the new
+owner. Also, trimmed historical Armory snapshots lack realm provenance; the
+rolling reader's current-realm fallback is not proof of historical realm.
+Resolve these explicitly before statistical publication; never invent missing
+realm/activity evidence or silently turn incomplete coverage into zero.
+
 ### 2026-12-10: identity API (Codex ↔ Claude)
 
 **Package:** `wowcensus.io/go-site/internal/worker/identity`. Implemented in migration 1002 (2026-12-10); `ErrNotReady` is gone.
