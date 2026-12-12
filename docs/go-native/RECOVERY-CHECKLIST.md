@@ -60,7 +60,7 @@ Status: `open` · `in progress (agent)` · `built` (tested locally) · `deployed
 | 2.5 | `serve_item_wear_backfill` finishes and stops | Codex | in progress | |
 | 2.6 | Guild roster rescans (`serve_roster_step`) → change-driven | Claude | open | with 2.3 |
 | 2.7 | Collection definition reconciliation: separate consumer, indexed source-key cursors, skip timestamp/sample-only changes | Codex | deployed 2026-12-12 17:09, not accepted | PG 16.16 replay (Windows + native Linux C.UTF-8, production schema): 0 membership differences on 208 identities / 6 editions. No-op canaries (empty + populated scope): 0 `census_apply` calls. 58 scopes applied; **6 populated scopes stalled since ~18:09 UTC by the 12 GiB start guard** (§5). Legacy full collection recount not yet retired |
-| 3 | Local Go companion ingestion on the PC: R2 download, parse, validate, normalize, dedup, bounded authenticated batches, durable receipts, resume | Claude (session `pc-ingest-preprocess`, branch `claude/pc-ingest-prep` from `codex/production-integration`); Codex prior owner | in progress (Claude) | Preserve original hashes and transactional remote receipts; no raw-payload parsing on remote writer |
+| 3 | Local Go companion ingestion on the PC: R2 download, parse, validate, normalize, dedup, bounded authenticated batches, durable receipts, resume | Claude (session `pc-ingest-preprocess`, branch `claude/pc-ingest-prep` from `codex/production-integration`); Codex prior owner | in progress (Claude): **measured, awaiting decision; nothing built or deployed** | 2026-12-12 measurement (§6 note 3): companion parsing costs ~1 CPU-min/day on the server (65 saves/48 h; wc_ingest 1,778 s PG exec vs. worker 41,837 s since 12-11 23:32); normalized bucket JSON is 1.3–3× larger and 2–6× slower to decode than the Lua. Recommend not building as specified |
 | 4.1 | **Scheduler: a guard/backpressure refusal raised inside a job counted as a failure**, so the retry delay doubled up to 1 h; short guard dips became hour-long ingest gaps. Fix: `sched.ErrDeferred` (retry in 30 s, no failure count, no alert); scheduler disk-guard refusals also stop counting as failures; `ingest_submissions` wraps `ingest.ErrBackpressure` in it | Claude | built, not deployed | `TestDeferredJobsRetrySoonWithoutFailing`; `sched` and `ingest/jobs` pass on PG 16.16. Deploy needs wcingest + wcworker built from a reviewed commit with hash-guarded install; do it with the next worker release |
 | 4 | Server-wide PG budget: pools, heavy-query semaphore, temp, txn duration, locks, worker throughput | Claude | open | ARCHITECTURE §6 table is the target; production still `max_connections=100` |
 | 5.1 | Public-route audit: every uncached route indexed reads only | Codex (items), Claude (census, guild, Forever equipment) | in progress | `pg_stat_statements` top web statements |
@@ -194,7 +194,7 @@ deployed · **S** serving production traffic · **R** legacy computation retired
 | 2.1 | `serve_page_fresh` incremental | yes (branch `claude/serving-incremental`) | no | no | no | no | no | bounded bootstrap (no long RR txn / DELETE-all), committed-ingest freshness signal, PG16 replay; 0.1 |
 | 2.2 / 2.3 / 2.6 | pack pages, guild roster | no | no | no | no | no | no | after 2.1 |
 | 2.5 | item-wear backfill | yes | — | yes | yes | no | no | finish and stop |
-| 3 | PC ingestion preprocessing | partly | no | no | no | no | no | see below |
+| 3 | PC ingestion preprocessing | partly | no | no | no | no | no | measured 12-12: server parse cost negligible, normalized JSON costlier; decision pending (see below) |
 | 4.1 | Deferred-not-failed scheduling | yes | yes (PG 16.16) | no | no | — | no | next guarded worker/ingest release |
 | 4 | PG budget | no | no | no | no | no | no | |
 | 6 | Legacy removal | — | — | `census_dirty` dropped | — | partly | no | each needs its replacement accepted |
@@ -250,3 +250,16 @@ so `local_source_files` dedup and receipts stay verifiable; (3) one owner per
 upload: the server's `companion_pull` stands down for uploads the PC has
 claimed, so nothing is ingested twice; (4) disk headroom (0.1), since batch
 writes face the same guard. Its acceptance test is A7.
+
+**Measured 2026-12-12 ~19:30 UTC (Claude, read-only), before building.**
+Since 2026-12-11 23:32 UTC, `pg_stat_statements` execution time is postgres
+(worker) 41,837 s, go_replica 7,297 s, wc_ingest 1,778 s. `wcingest` used
+1.6 s of CPU in 14 min while ingesting. 48 h of receipts: 65 `wowcensus_save_v1`
+saves (181,651 rows). PC profile of three real saves (2.8–6.6 MB Lua): parse
+14–55 ms, Decode 37–47 ms, non-DB prepare 21–219 ms; their bucket JSON (the
+`ingest_prepared_plan` form) is 7.0–8.6 MB and decodes in 90–166 ms. All three
+were blank-realm Forever saves, whose placement reads production state and
+cannot move to the PC. Conclusion: moving parsing off the server saves well
+under 0.1 % CPU, and a normalized-batch endpoint would raise per-save CPU. The
+server's CPU is the worker's legacy recomputation (1.1, 2.1, 2.4). Item 3 is
+paused pending a decision; nothing was deployed.
