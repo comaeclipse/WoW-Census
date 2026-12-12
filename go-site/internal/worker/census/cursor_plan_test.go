@@ -3,7 +3,6 @@ package census
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"testing"
 	"wowcensus.io/go-site/internal/testkit"
 )
@@ -12,7 +11,7 @@ func TestCollectionCursorPlanDoesNotReadFullRemainingCollection(t *testing.T) {
 	d := testkit.New(t)
 	ctx := context.Background()
 	d.Exec(t, `INSERT INTO wc.legacy_identity(source_game,game,character_key,id)
-	 SELECT 'classic','cursor-plan',i::text,i FROM generate_series(1,200000) i;
+	 SELECT 'classic',CASE WHEN i<=1000 THEN 'cursor-plan' ELSE 'other' END,lpad(i::text,8,'0'),200001-i FROM generate_series(1,200000) i;
 	 ANALYZE wc.legacy_identity`)
 	type plan struct {
 		Plan struct {
@@ -24,22 +23,21 @@ func TestCollectionCursorPlanDoesNotReadFullRemainingCollection(t *testing.T) {
 		}
 		Execution float64 `json:"Execution Time"`
 	}
-	sequence := 0
-	explain := func(query string) plan {
+	explain := func(query string, after string) plan {
 		t.Helper()
 		conn, err := d.Pool.Acquire(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer conn.Release()
-		name := fmt.Sprintf("wc_cursor_plan_%d", sequence)
-		sequence++
-		if _, err = conn.Exec(ctx, `SET plan_cache_mode='force_generic_plan'; PREPARE `+name+`(text,text,bigint,integer) AS `+query); err != nil {
+		if _, err = conn.Exec(ctx, `SET plan_cache_mode='force_generic_plan'; PREPARE wc_scope_page(text,text,text,integer) AS `+query); err != nil {
 			t.Fatal(err)
 		}
-		defer conn.Exec(ctx, `DEALLOCATE `+name)
+		defer conn.Exec(ctx, `DEALLOCATE wc_scope_page`)
 		var raw []byte
-		if err := conn.QueryRow(ctx, `EXPLAIN(ANALYZE,BUFFERS,FORMAT JSON) EXECUTE `+name+`('classic','cursor-plan',0,200)`).Scan(&raw); err != nil {
+		// Use SQL parameters for an EXPLAIN wrapper; checkpoint strings here are
+		// fixed fixture constants, not values supplied by source data.
+		if err := conn.QueryRow(ctx, `EXPLAIN(ANALYZE,BUFFERS,FORMAT JSON) EXECUTE wc_scope_page('classic','cursor-plan','`+after+`',200)`).Scan(&raw); err != nil {
 			t.Fatal(err)
 		}
 		var result []plan
@@ -48,20 +46,18 @@ func TestCollectionCursorPlanDoesNotReadFullRemainingCollection(t *testing.T) {
 		}
 		return result[0]
 	}
-	old := explain(`SELECT id FROM (
-	 SELECT id FROM wc.legacy_identity WHERE source_game=$1 AND game=$2 AND id>$3
-	 UNION SELECT identity FROM wc.census_member WHERE edition=$1 AND game=$2 AND identity>$3
-	 UNION SELECT identity_id FROM marketlens_import.ingest_character_identity WHERE source_game=$1 AND game=$2 AND identity_id>$3
-	 ) x ORDER BY id LIMIT $4`)
-	new := explain(collectionQuery(true))
-	oldBuffers, newBuffers := old.Plan.Hits+old.Plan.Reads, new.Plan.Hits+new.Plan.Reads
-	t.Logf("fixture_identities=200000 page_identities=%d before_ms=%.3f after_ms=%.3f before_pg_buffers=%d after_pg_buffers=%d before_temp_read_blocks=%d before_temp_write_blocks=%d after_temp_read_blocks=%d after_temp_write_blocks=%d", CollectionChunk, old.Execution, new.Execution, oldBuffers, newBuffers, old.Plan.TempReads, old.Plan.TempWrites, new.Plan.TempReads, new.Plan.TempWrites)
-	if old.Plan.Rows != CollectionChunk || new.Plan.Rows != CollectionChunk {
-		t.Fatal("wrong page cardinality", old.Plan.Rows, new.Plan.Rows)
-	}
-	// Newer PostgreSQL versions can already stream the old union. Verify the
-	// work budget, not an assumed speedup on every planner/version.
-	if newBuffers > 1000 || new.Plan.TempWrites != 0 {
-		t.Fatalf("cursor exceeds page read/spill budget: buffers=%d temp=%d", newBuffers, new.Plan.TempWrites)
+	for _, after := range []string{"00000000", "00000800", "00001000"} {
+		p := explain(collectionSourceQuery("legacy", true), after)
+		t.Logf("fixture_bindings=200000 requested_collection_bindings=1000 checkpoint=%s rows=%.0f ms=%.3f pg_buffers=%d temp_write_blocks=%d", after, p.Plan.Rows, p.Execution, p.Plan.Hits+p.Plan.Reads, p.Plan.TempWrites)
+		want := float64(CollectionChunk)
+		if after == "00001000" {
+			want = 0
+		}
+		if p.Plan.Rows != want {
+			t.Fatal("wrong page cardinality", p.Plan.Rows, want)
+		}
+		if p.Plan.Hits+p.Plan.Reads > 1000 || p.Plan.TempWrites != 0 {
+			t.Fatal("sparse collection page scanned global identity range")
+		}
 	}
 }

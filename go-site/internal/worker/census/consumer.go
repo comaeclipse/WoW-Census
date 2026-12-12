@@ -12,8 +12,9 @@ import (
 )
 
 // Consumer is the census feed consumer (wc.feed_consumer 'census',
-// kinds character and collection). Schema: db/migrations/1004_census_member.sql.
+// kind character). Collection reconciliation has its own single-item consumer.
 const Consumer = "census"
+const CollectionConsumer = "census_collections"
 
 // CollectionChunk bounds the identities one collection reconcile recomputes
 // per pass; a larger collection keeps its item pending and continues.
@@ -64,59 +65,6 @@ func Apply(ctx context.Context, tx pgx.Tx, items []feed.Item) error {
 		}
 	}
 	return nil
-}
-
-// reconcileCollection recomputes every identity with rows in one raw
-// collection (its datasets membership, alias or sweep facts changed), at most
-// CollectionChunk per pass. While identities remain it re-emits its own item,
-// which keeps it pending (its version moves on) for the next pass.
-func reconcileCollection(ctx context.Context, tx pgx.Tx, edition, game string) error {
-	var after int64
-	if err := tx.QueryRow(ctx, `INSERT INTO wc.census_collection_cursor (edition, game) VALUES ($1, $2)
-		ON CONFLICT (edition, game) DO UPDATE SET after = wc.census_collection_cursor.after RETURNING after`,
-		edition, game).Scan(&after); err != nil {
-		return err
-	}
-	var hasIngest bool
-	if err := tx.QueryRow(ctx, `SELECT to_regclass('marketlens_import.ingest_character_identity') IS NOT NULL`).Scan(&hasIngest); err != nil {
-		return err
-	}
-	rows, err := tx.Query(ctx, collectionQuery(hasIngest), edition, game, after, CollectionChunk)
-	if err != nil {
-		return err
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil {
-		return err
-	}
-	if len(ids) > 0 {
-		if err := applyIDs(ctx, tx, edition, ids); err != nil {
-			return fmt.Errorf("reconcile %s: %w", game, err)
-		}
-	}
-	if len(ids) < CollectionChunk {
-		_, err := tx.Exec(ctx, `DELETE FROM wc.census_collection_cursor WHERE edition = $1 AND game = $2`, edition, game)
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE wc.census_collection_cursor SET after = $3 WHERE edition = $1 AND game = $2`,
-		edition, game, ids[len(ids)-1]); err != nil {
-		return err
-	}
-	return feed.Emit(ctx, tx, "collection", edition, []string{game})
-}
-
-func collectionQuery(hasIngest bool) string {
-	// Bound every union input, not just its final output. A global LIMIT after
-	// UNION otherwise materializes/deduplicates the entire remaining collection
-	// on every 200-identity page. Each branch's first K unique ids contains every
-	// id that could appear in the union's first K unique ids.
-	src := `(SELECT DISTINCT id FROM wc.legacy_identity WHERE source_game = $1 AND game = $2 AND id > $3 ORDER BY id LIMIT $4)
-	 UNION (SELECT DISTINCT identity FROM wc.census_member WHERE edition = $1 AND game = $2 AND identity > $3 ORDER BY identity LIMIT $4)`
-	if hasIngest {
-		src += ` UNION (SELECT DISTINCT identity_id FROM marketlens_import.ingest_character_identity
-		 WHERE source_game = $1 AND game = $2 AND identity_id > $3 ORDER BY identity_id LIMIT $4)`
-	}
-	return `SELECT id FROM (` + src + `) x ORDER BY id LIMIT $4`
 }
 
 // applyIDs recomputes the census members of ids (wc.census_apply), then the
