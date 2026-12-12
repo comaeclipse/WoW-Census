@@ -31,6 +31,9 @@ type Runner struct {
 	Guard       func(context.Context) error
 	Sleep       func(context.Context, time.Duration) error
 	Now         func() time.Time
+	// AuctionBudget bounds the house work one daily_auctions run starts
+	// (default DefaultAuctionBudget).
+	AuctionBudget time.Duration
 }
 
 func (r *Runner) now() time.Time {
@@ -44,19 +47,7 @@ func (r *Runner) wait(ctx context.Context) error {
 		return err
 	}
 	for {
-		var err error
-		if r.Guard != nil {
-			err = r.Guard(ctx)
-		} else {
-			var free uint64
-			free, err = disk.Free(r.StoragePath)
-			if err == nil && free < 12<<30 {
-				err = fmt.Errorf("job disk guard: fewer than 12 GiB free")
-			}
-			if err == nil {
-				err = ingest.Backpressure(ctx, r.Worker.Pool)
-			}
-		}
+		err := r.check(ctx)
 		if err == nil {
 			return nil
 		}
@@ -77,6 +68,21 @@ func (r *Runner) wait(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+// check evaluates the job guards once: disk headroom and ingest backpressure.
+func (r *Runner) check(ctx context.Context) error {
+	if r.Guard != nil {
+		return r.Guard(ctx)
+	}
+	free, err := disk.Free(r.StoragePath)
+	if err == nil && free < 12<<30 {
+		err = fmt.Errorf("job disk guard: fewer than 12 GiB free")
+	}
+	if err == nil {
+		err = ingest.Backpressure(ctx, r.Worker.Pool)
+	}
+	return err
 }
 func (r *Runner) get(ctx context.Context, raw string) (blizzard.Response, error) {
 	if err := r.wait(ctx); err != nil {
