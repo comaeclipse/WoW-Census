@@ -210,6 +210,39 @@ func TestJobFailuresBackOffAlertAndRecover(t *testing.T) {
 	}
 }
 
+func TestVolumeGuardIsIndependent(t *testing.T) {
+	d := testkit.New(t)
+	ctx := context.Background()
+	addJob(t, d, "heavy", "serving", "1 hour")
+	ran := false
+	frees := map[string]uint64{"/data": 20 << 30, "/vol": 1 << 30}
+	free := func(p string) (uint64, error) { return frees[p], nil }
+	s := &sched.Scheduler{Pool: rolePool(t, d, "wc_worker"), Owner: "vol-test", DiskPath: "/data", MinFree: 12 << 30,
+		Volumes: []sched.Volume{{Path: "/vol", MinFree: 5 << 30}}, Free: free,
+		Jobs: []sched.Job{{Name: "heavy", Heavy: true, Run: func(context.Context, *pgxpool.Pool) (int64, error) { ran = true; return 1, nil }}}}
+	if _, err := s.RunDue(ctx, "serving"); err != nil {
+		t.Fatal(err)
+	}
+	lastErr, _, _ := jobState(t, d, "heavy")
+	if ran || lastErr == nil || !strings.Contains(*lastErr, "on /vol") {
+		t.Fatal(ran, lastErr)
+	}
+	frees["/vol"] = 10 << 30
+	d.Exec(t, `UPDATE wc.job SET next_run=now()-interval '1 second' WHERE name='heavy'`)
+	if _, err := s.RunDue(ctx, "serving"); err != nil || !ran {
+		t.Fatal(ran, err)
+	}
+	d.Exec(t, `UPDATE wc.job SET next_run=now()-interval '1 second', enabled=true WHERE name='health_sample'`)
+	h := &sched.Scheduler{Pool: rolePool(t, d, "wc_maint"), Owner: "vol-health", Jobs: []sched.Job{sched.HealthSampleVolume("/data", "/vol", free)}}
+	if _, err := h.RunDue(ctx, "maintenance"); err != nil {
+		t.Fatal(err)
+	}
+	var root, vol int64
+	if err := d.Pool.QueryRow(ctx, `SELECT free_mb, vol_free_mb FROM wc.server_health_sample ORDER BY sampled_at DESC LIMIT 1`).Scan(&root, &vol); err != nil || root != 20<<10 || vol != 10<<10 {
+		t.Fatal(root, vol, err)
+	}
+}
+
 func TestDeferredJobsRetrySoonWithoutFailing(t *testing.T) {
 	d := testkit.New(t)
 	ctx := context.Background()

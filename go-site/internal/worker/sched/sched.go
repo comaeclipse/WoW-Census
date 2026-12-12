@@ -67,6 +67,9 @@ type Scheduler struct {
 	// DiskPath is below MinFree. Free defaults to the OS free-space call.
 	DiskPath string
 	MinFree  uint64
+	// Volumes are further filesystems (PostgreSQL tablespaces) guarded
+	// independently of DiskPath; each must keep its own MinFree.
+	Volumes []Volume
 	// PauseAlert raises a job alert once a job has been held by resource
 	// guards (no success) for this long. Default 30 minutes.
 	PauseAlert time.Duration
@@ -77,6 +80,12 @@ type Scheduler struct {
 	once  sync.Once
 	heavy chan struct{}
 	jobs  map[string]Job
+}
+
+// Volume is a guarded filesystem path and the free space it must keep.
+type Volume struct {
+	Path    string
+	MinFree uint64
 }
 
 // GuardDelay is how long a job refused by the disk guard waits before it is due again.
@@ -350,19 +359,29 @@ func (s *Scheduler) finish(ctx context.Context, name string, start time.Time, ro
 
 // guard returns a refusal message when free disk is under MinFree.
 func (s *Scheduler) guard() string {
-	if s.MinFree == 0 || s.DiskPath == "" {
-		return ""
-	}
 	free := s.Free
 	if free == nil {
 		free = diskFree
 	}
-	n, err := free(s.DiskPath)
-	if err != nil {
-		return "disk guard: " + err.Error()
+	guards := s.Volumes
+	if s.MinFree != 0 && s.DiskPath != "" {
+		guards = append([]Volume{{Path: s.DiskPath, MinFree: s.MinFree}}, guards...)
 	}
-	if n < s.MinFree {
-		return fmt.Sprintf("disk guard: %.1f GiB free, below %.1f GiB", float64(n)/(1<<30), float64(s.MinFree)/(1<<30))
+	for i, g := range guards {
+		if g.Path == "" || g.MinFree == 0 {
+			continue
+		}
+		n, err := free(g.Path)
+		if err != nil {
+			return "disk guard: " + g.Path + ": " + err.Error()
+		}
+		if n < g.MinFree {
+			where := ""
+			if i > 0 || s.DiskPath == "" || s.MinFree == 0 {
+				where = " on " + g.Path
+			}
+			return fmt.Sprintf("disk guard: %.1f GiB free%s, below %.1f GiB", float64(n)/(1<<30), where, float64(g.MinFree)/(1<<30))
+		}
 	}
 	return ""
 }

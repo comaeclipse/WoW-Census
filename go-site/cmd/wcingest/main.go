@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -469,7 +470,15 @@ func run(ctx context.Context, args []string) error {
 		if dataPath == "" {
 			dataPath = s.Root
 		}
-		scheduler := sched.Scheduler{Pool: pool, Areas: []string{"ingest", "fetch", "transport"}, Jobs: schedule.Jobs(), DiskPath: dataPath, MinFree: 12 << 30, Logf: log.Printf}
+		var volumes []sched.Volume
+		if path := config("WC_VOLUME_PATH"); path != "" {
+			gib, err := strconv.Atoi(config("WC_VOLUME_MIN_FREE_GIB"))
+			if err != nil || gib <= 0 {
+				gib = 5
+			}
+			volumes = []sched.Volume{{Path: path, MinFree: uint64(gib) << 30}}
+		}
+		scheduler := sched.Scheduler{Pool: pool, Areas: []string{"ingest", "fetch", "transport"}, Jobs: schedule.Jobs(), DiskPath: dataPath, MinFree: 12 << 30, Volumes: volumes, Logf: log.Printf}
 		return scheduler.Run(ctx)
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
