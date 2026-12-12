@@ -2,7 +2,6 @@ package serve
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -75,11 +74,17 @@ func (d *dict) id(field, val string) int32 {
 	return int32(i)
 }
 
+// Each built row carries its source key (profile key, identity, guid or
+// region:character_id) and its place in the full build's order: part, then
+// ord in byte order. The keyed fold (pack_fold.go) stores rows by key.
 type talentBuild struct {
-	refs    []int32
-	hybrid  bool
-	talents []int32
-	level   int
+	part     int16
+	key, ord string
+	armory   bool
+	refs     []int32
+	hybrid   bool
+	talents  []int32
+	level    int
 }
 
 type talentPack struct {
@@ -89,6 +94,8 @@ type talentPack struct {
 }
 
 type gearBuild struct {
+	part                   int16
+	key, ord               string
 	refs                   []int32
 	level                  int
 	slots, items, enchants []int32
@@ -100,19 +107,48 @@ type gearItem struct {
 	quality int
 }
 
+// gearPack numbers items by id at first use (the full build's dictionary), or
+// by full content when exact (the keyed fold, whose page reader picks each
+// id's first use itself).
 type gearPack struct {
 	rows            []gearBuild
 	items           []gearItem
 	values          *dict
 	inspect, armory int64
+	exact           bool
+	byID            map[int]int32
+	byItem          map[gearItem]int32
+}
+
+func newGearPack(exact bool) *gearPack {
+	return &gearPack{values: newDict(), exact: exact, byID: map[int]int32{}, byItem: map[gearItem]int32{}}
+}
+
+func (p *gearPack) item(it gearItem) int32 {
+	if p.exact {
+		if at, ok := p.byItem[it]; ok {
+			return at
+		}
+		at := int32(len(p.items))
+		p.byItem[it] = at
+		p.items = append(p.items, it)
+		return at
+	}
+	if at, ok := p.byID[it.id]; ok {
+		return at
+	}
+	at := int32(len(p.items))
+	p.byID[it.id] = at
+	p.items = append(p.items, it)
+	return at
 }
 
 func packEdition(ctx context.Context, tx pgx.Tx, edition string) (int64, error) {
-	talents, names, err := readTalentBuilds(ctx, tx, edition)
+	_, talents, names, err := readTalentBuilds(ctx, tx, edition)
 	if err != nil {
 		return 0, err
 	}
-	gear, err := readGearBuilds(ctx, tx, edition)
+	_, gear, err := readGearBuilds(ctx, tx, edition, false)
 	if err != nil {
 		return 0, err
 	}
@@ -146,73 +182,6 @@ func backfillDone(ctx context.Context, tx pgx.Tx, edition string) bool {
 	var done bool
 	err := tx.QueryRow(ctx, `SELECT done FROM wc.serve_item_backfill WHERE edition = $1`, edition).Scan(&done)
 	return err == nil && done
-}
-
-func readTalentBuilds(ctx context.Context, tx pgx.Tx, edition string) (talentPack, []string, error) {
-	if backfillDone(ctx, tx, edition) {
-		out, names, err := readProfileSeenTalents(ctx, tx, edition)
-		if err != nil || len(out.rows) > 0 {
-			return out, names, err
-		}
-		return readArmoryTalents(ctx, tx, edition)
-	}
-	out, names, err := readArmoryTalents(ctx, tx, edition)
-	if err != nil || len(out.rows) > 0 {
-		return out, names, err
-	}
-	return readProfileSeenTalents(ctx, tx, edition)
-}
-
-func readProfileSeenTalents(ctx context.Context, tx pgx.Tx, edition string) (talentPack, []string, error) {
-	rows, err := tx.Query(ctx, `SELECT class_file, race, tree, provenance, level, talent_name
-		FROM wc_serve.profile_seen WHERE edition = $1 ORDER BY key COLLATE "C"`, edition)
-	if err != nil {
-		return talentPack{}, nil, err
-	}
-	defer rows.Close()
-	d := newDict()
-	var names []string
-	nameAt := map[string]int32{}
-	out := talentPack{values: d}
-	for rows.Next() {
-		var cf, race, tree, prov string
-		var level int
-		var talentNames []string
-		if err := rows.Scan(&cf, &race, &tree, &prov, &level, &talentNames); err != nil {
-			return talentPack{}, nil, err
-		}
-		idx := make([]int32, 0, len(talentNames))
-		for _, n := range talentNames {
-			if n == "" {
-				continue
-			}
-			at, ok := nameAt[n]
-			if !ok {
-				at = int32(len(names))
-				nameAt[n] = at
-				names = append(names, n)
-			}
-			idx = append(idx, at)
-		}
-		out.rows = append(out.rows, talentBuild{
-			refs: []int32{
-				d.id("classFile", cf), d.id("race", race), -1, -1,
-				d.id("classification", tree), d.id("provenance", prov),
-			},
-			hybrid:  strings.EqualFold(tree, "hybrid"),
-			talents: idx,
-			level:   level,
-		})
-		if strings.Contains(strings.ToLower(prov), "armory") {
-			out.armory++
-		} else {
-			out.inspect++
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return talentPack{}, nil, err
-	}
-	return out, names, nil
 }
 
 func writeTalents(ctx context.Context, tx pgx.Tx, edition string, now int64, pack talentPack, names []string) error {
@@ -252,94 +221,7 @@ func writeTalents(ctx context.Context, tx pgx.Tx, edition string, now int64, pac
 	return nil
 }
 
-func readGearBuilds(ctx context.Context, tx pgx.Tx, edition string) (gearPack, error) {
-	pack := gearPack{values: newDict()}
-	itemAt := map[int]int32{}
-	if backfillDone(ctx, tx, edition) {
-		if err := readAppliedGear(ctx, tx, edition, &pack, itemAt); err != nil {
-			return gearPack{}, err
-		}
-		if pack.armory == 0 {
-			if err := readArmoryGear(ctx, tx, edition, &pack, itemAt); err != nil {
-				return gearPack{}, err
-			}
-		}
-	} else {
-		if err := readArmoryGear(ctx, tx, edition, &pack, itemAt); err != nil {
-			return gearPack{}, err
-		}
-		if pack.armory == 0 {
-			if err := readAppliedGear(ctx, tx, edition, &pack, itemAt); err != nil {
-				return gearPack{}, err
-			}
-		}
-	}
-	if err := readInspectGear(ctx, tx, edition, &pack, itemAt); err != nil {
-		return gearPack{}, err
-	}
-	return pack, nil
-}
-
-func readAppliedGear(ctx context.Context, tx pgx.Tx, edition string, pack *gearPack, itemAt map[int]int32) error {
-	rows, err := tx.Query(ctx, `SELECT identity, item_id, slot, name, quality, class_file, race, faction, level, enchanted
-		FROM wc.serve_item_applied WHERE edition = $1 ORDER BY identity, item_id`, edition)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var cur string
-	var build gearBuild
-	flush := func() {
-		if cur == "" {
-			return
-		}
-		if build.slots == nil {
-			build.slots, build.items, build.enchants = []int32{}, []int32{}, []int32{}
-		}
-		pack.rows = append(pack.rows, build)
-		pack.armory++
-	}
-	for rows.Next() {
-		var ident, slot, name, cf, race, fac string
-		var itemID, quality, level int
-		var ench bool
-		if err := rows.Scan(&ident, &itemID, &slot, &name, &quality, &cf, &race, &fac, &level, &ench); err != nil {
-			return err
-		}
-		if ident != cur {
-			flush()
-			cur = ident
-			build = gearBuild{refs: []int32{pack.values.id("classFile", cf), pack.values.id("race", race), -1, pack.values.id("faction", fac)}, level: level}
-		}
-		slotNo, ok := gearSlotNo[strings.ToUpper(slot)]
-		if !ok {
-			continue
-		}
-		at, seen := itemAt[itemID]
-		if !seen {
-			at = int32(len(pack.items))
-			itemAt[itemID] = at
-			pack.items = append(pack.items, gearItem{itemID, name, quality})
-		}
-		e := int32(0)
-		if ench {
-			e = 1
-		}
-		build.slots = append(build.slots, slotNo)
-		build.items = append(build.items, at)
-		build.enchants = append(build.enchants, e)
-		if level > build.level {
-			build.level = level
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	flush()
-	return nil
-}
-
-func writeGear(ctx context.Context, tx pgx.Tx, edition string, now int64, pack gearPack) error {
+func writeGear(ctx context.Context, tx pgx.Tx, edition string, now int64, pack *gearPack) error {
 	d := pack.values
 	if d == nil {
 		d = newDict()
