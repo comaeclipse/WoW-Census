@@ -41,6 +41,30 @@ func currentRealms(ctx context.Context, tx pgx.Tx, keys []Key) (map[Key]string, 
   SELECT l.edition,l.root,l.region,wc.realm_key(i.realm),i.captured_at,
    (CASE WHEN l.id=l.root THEN 10 ELSE 0 END)+2
   FROM lineage l JOIN marketlens_import.character_inspects i ON i.source_game=l.edition AND i.identity_id=l.id
+  UNION ALL
+  SELECT l.edition,l.root,l.region,wc.realm_key(g.realm),floor(extract(epoch FROM g.captured_at))::bigint,
+   (CASE WHEN l.id=l.root THEN 10 ELSE 0 END)+1
+  FROM lineage l JOIN marketlens_import.ingest_guild_member_observations g
+   ON g.source_game=l.edition AND g.identity_id=l.id AND g.region=l.region
+  UNION ALL
+  SELECT l.edition,l.root,l.region,wc.realm_key(s.realm_name),floor(extract(epoch FROM b.last_observed_at))::bigint,
+   (CASE WHEN l.id=l.root THEN 10 ELSE 0 END)+1
+  FROM lineage l JOIN marketlens_import.external_who_sightings w ON l.edition='forever' AND w.identity_id=l.id
+  JOIN marketlens_import.external_who_batches b USING(scope_id,batch_id)
+  JOIN marketlens_import.external_who_sources s ON s.sha256=w.source_sha256 AND s.region=l.region
+  UNION ALL
+  SELECT l.edition,l.root,l.region,wc.realm_key(s.realm_name),
+   (c.last_seen_day-date '1970-01-01')::bigint*86400,
+   (CASE WHEN l.id=l.root THEN 10 ELSE 0 END)
+  FROM lineage l JOIN marketlens_import.external_classicplus_characters c ON l.edition='forever' AND c.identity_id=l.id
+  JOIN marketlens_import.external_classicplus_sources s ON s.sha256=c.source_sha256 AND s.region=l.region
+  UNION ALL
+  SELECT l.edition,l.root,l.region,wc.realm_key(r.realm_name),floor(extract(epoch FROM v.verified_at))::bigint,
+   (CASE WHEN l.id=l.root THEN 10 ELSE 0 END)+3
+  FROM lineage l JOIN marketlens_import.external_verified_characters v
+   ON l.edition='forever' AND v.identity_id=l.id AND v.region=l.region
+  JOIN marketlens_import.census_collection_realms r
+   ON r.source_game=l.edition AND r.region=l.region AND r.realm_id=v.realm_id_observed
  ), ranked AS (
   SELECT *,dense_rank() OVER(PARTITION BY edition,root ORDER BY stamp DESC,priority DESC) rank
   FROM candidates WHERE region<>'' AND realm<>'' AND stamp>0

@@ -163,6 +163,11 @@ func reconcileCollection(ctx context.Context, tx pgx.Tx, edition, game string) e
 			if err = applyIDs(ctx, tx, edition, unique); err != nil {
 				return fmt.Errorf("reconcile %s: %w", game, err)
 			}
+			// Share the bounded definition walk. The rolling consumer may be
+			// disabled or absent, in which case feed_emit queues nothing.
+			if _, err = tx.Exec(ctx, `SELECT wc.feed_emit('rolling_identity',$1,$2::bigint[]::text[])`, edition, unique); err != nil {
+				return fmt.Errorf("queue rolling collection %s: %w", game, err)
+			}
 		}
 		if p.phase == "done" {
 			if _, err = tx.Exec(ctx, `INSERT INTO wc.census_collection_applied(edition,game,definition) VALUES($1,$2,$3)

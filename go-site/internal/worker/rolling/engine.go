@@ -365,7 +365,18 @@ func applyStates(ctx context.Context, tx pgx.Tx, old, next map[memberKey]stored,
 		invalidate = append(invalidate, "skin:home")
 	}
 	sort.Strings(invalidate)
-	return feed.Invalidate(ctx, tx, "page", invalidate)
+	return invalidatePublished(ctx, tx, invalidate)
+}
+
+func invalidatePublished(ctx context.Context, tx pgx.Tx, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	var published bool
+	if err := tx.QueryRow(ctx, `SELECT published FROM wc.rolling_bootstrap WHERE id`).Scan(&published); err != nil || !published {
+		return err
+	}
+	return feed.Invalidate(ctx, tx, "page", keys)
 }
 
 func (d deltas) flush(ctx context.Context, tx pgx.Tx) error {

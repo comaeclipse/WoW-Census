@@ -49,7 +49,9 @@ func (e *Engine) Bootstrap(ctx context.Context, pool *pgxpool.Pool, limit int) (
 			}
 			through = &end
 		}
-		rows, err := tx.Query(ctx, `SELECT edition,id FROM wc.character_identity WHERE id>$1 AND id<=$2 AND merged_into IS NULL ORDER BY id LIMIT $3`, after, *through, limit)
+		// Bound the key range even across long runs of merged identities.
+		// Apply expands those keys to their survivor and removes stale state.
+		rows, err := tx.Query(ctx, `SELECT edition,id FROM wc.character_identity WHERE id>$1 AND id<=$2 ORDER BY id LIMIT $3`, after, *through, limit)
 		if err != nil {
 			return err
 		}
@@ -73,8 +75,16 @@ func (e *Engine) Bootstrap(ctx context.Context, pool *pgxpool.Pool, limit int) (
 		}
 		done = len(items) < limit
 		_, err = tx.Exec(ctx, `UPDATE wc.rolling_bootstrap SET after_identity=$1,through_identity=$2,done=$3,completed_at=CASE WHEN $3 THEN now() END WHERE id`, after, *through, done)
-		processed = int64(len(items))
+		if err == nil && done {
+			_, err = tx.Exec(ctx, `UPDATE wc.job SET enabled=false WHERE name='rolling_bootstrap' AND enabled`)
+		}
+		if err == nil {
+			processed = int64(len(items))
+		}
 		return err
 	})
-	return processed, err
+	if err != nil {
+		return 0, err
+	}
+	return processed, nil
 }

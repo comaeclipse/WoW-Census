@@ -49,4 +49,21 @@ func TestCurrentRealmMovesAllActivityAndTracksUnknownCoverage(t *testing.T) {
 	}
 	assertCounts(t, db, "coverage", "realm_unknown", Counts{})
 	assertCounts(t, db, "realm", "us:two", want)
+	// A roster may confirm a transfer even with no login. Deleting it
+	// restores the preceding location and leaves the edition total alone.
+	db.Exec(t, `INSERT INTO marketlens_import.ingest_guild_member_observations
+	 (source_game,region,guild_scope,captured_at,member_key,identity_id,name,realm)
+	 VALUES('retail','us','guild',to_timestamp($1),'test',1,'Test','Three')`, int64(today)*86400)
+	if err := applyFixture(ctx, db, e, 1); err != nil {
+		t.Fatal(err)
+	}
+	assertCounts(t, db, "realm", "us:two", Counts{})
+	assertCounts(t, db, "realm", "us:three", want)
+	db.Exec(t, `DELETE FROM marketlens_import.ingest_guild_member_observations`)
+	if err := applyFixture(ctx, db, e, 1); err != nil {
+		t.Fatal(err)
+	}
+	assertCounts(t, db, "realm", "us:three", Counts{})
+	assertCounts(t, db, "realm", "us:two", want)
+	assertCounts(t, db, "edition", "retail", want)
 }

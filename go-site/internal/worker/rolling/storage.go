@@ -4,7 +4,6 @@ import (
 	"context"
 	"github.com/jackc/pgx/v5"
 	"sort"
-	"wowcensus.io/go-site/internal/worker/feed"
 )
 
 func transactionLimits(ctx context.Context, tx pgx.Tx) error {
@@ -83,5 +82,5 @@ func pruneDayCohorts(ctx context.Context, tx pgx.Tx, today, limit int) (int64, e
 		keys = append(keys, "skin:home")
 	}
 	sort.Strings(keys)
-	return n, feed.Invalidate(ctx, tx, "page", keys)
+	return n, invalidatePublished(ctx, tx, keys)
 }

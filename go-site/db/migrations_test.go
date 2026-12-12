@@ -24,6 +24,31 @@ func TestMigrationsAreNumberedAndOwned(t *testing.T) {
 	}
 }
 
+func TestRollingPrebuiltMergeIndex(t *testing.T) {
+	d := testkit.New(t)
+	all, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range all {
+		if m.Version != 1032 {
+			continue
+		}
+		guard, _, ok := strings.Cut(m.SQL, "CREATE TABLE wc.rolling_scope")
+		if !ok {
+			t.Fatal("missing index preflight")
+		}
+		d.Exec(t, guard)
+		d.Exec(t, `DROP INDEX wc.character_identity_merge_parent;
+		 CREATE INDEX character_identity_merge_parent ON wc.character_identity(id)`)
+		if _, err := d.Pool.Exec(context.Background(), guard); err == nil || !strings.Contains(err.Error(), "Prebuild") {
+			t.Fatal("accepted incorrect merge index", err)
+		}
+		return
+	}
+	t.Fatal("missing rolling migration")
+}
+
 // asRole connects to the test database as a login role (local trust auth).
 func asRole(t *testing.T, d *testkit.DB, role string) *pgx.Conn {
 	t.Helper()

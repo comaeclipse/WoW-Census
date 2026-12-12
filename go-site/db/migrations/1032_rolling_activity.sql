@@ -1,7 +1,9 @@
 -- Exact UTC calendar-day memberships. No source import writes these counters.
 DO $$ BEGIN
- IF pg_relation_size('wc.character_identity')>16*1024*1024 AND NOT EXISTS(
+ IF (pg_relation_size('wc.character_identity')>16*1024*1024 OR
+     to_regclass('wc.character_identity_merge_parent') IS NOT NULL) AND NOT EXISTS(
   SELECT 1 FROM pg_index WHERE indexrelid=to_regclass('wc.character_identity_merge_parent') AND indisvalid AND indisready
+   AND pg_get_indexdef(indexrelid)='CREATE INDEX character_identity_merge_parent ON wc.character_identity USING btree (merged_into, id) WHERE (merged_into IS NOT NULL)'
  ) THEN RAISE EXCEPTION 'Prebuild and verify character_identity_merge_parent CONCURRENTLY under the maintenance/disk budget before migration 1032'; END IF;
 END $$;
 CREATE TABLE wc.rolling_scope (
@@ -63,7 +65,7 @@ CREATE VIEW wc.rolling_totals AS
  coalesce(sum(c.pall),0)::bigint pall
  FROM wc.rolling_scope s LEFT JOIN wc.rolling_count c ON c.scope=s.id
  GROUP BY s.id;
-CREATE INDEX character_identity_merge_parent ON wc.character_identity(merged_into,id) WHERE merged_into IS NOT NULL;
+CREATE INDEX IF NOT EXISTS character_identity_merge_parent ON wc.character_identity(merged_into,id) WHERE merged_into IS NOT NULL;
 INSERT INTO wc.feed_consumer(name,owner,kinds,enabled)
  VALUES('rolling_activity','codex','{character,armory_profile,inspect,rolling_identity}',false);
 INSERT INTO wc.job(name,area,owner,every) VALUES

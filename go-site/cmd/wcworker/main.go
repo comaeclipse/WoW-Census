@@ -37,6 +37,7 @@ import (
 	"wowcensus.io/go-site/internal/worker/dungeon"
 	"wowcensus.io/go-site/internal/worker/legacy"
 	"wowcensus.io/go-site/internal/worker/maint"
+	"wowcensus.io/go-site/internal/worker/rolling"
 	"wowcensus.io/go-site/internal/worker/sched"
 	"wowcensus.io/go-site/internal/worker/serve"
 )
@@ -106,6 +107,23 @@ func run(ctx context.Context) error {
 		TempBudget: uint64(envInt("WC_TEMP_BUDGET_GIB", 4)) << 30,
 		Background: []string{census.CollectionConsumer},
 		Logf:       log.Printf,
+	}
+	if os.Getenv("WC_ROLLING_SHADOW") == "1" {
+		if volumePath == "" || volumeGiB < 5 || minGiB < 12 {
+			return fmt.Errorf("rolling shadow requires both disk guards")
+		}
+		var ready bool
+		if err := pool.QueryRow(ctx, `SELECT enabled AND to_regprocedure('wc.rolling_capture()') IS NOT NULL
+			FROM wc.feed_consumer WHERE name=$1`, rolling.Consumer).Scan(&ready); err != nil {
+			return err
+		}
+		if !ready {
+			return fmt.Errorf("rolling shadow requires enabled change capture")
+		}
+		shadow, changes := rolling.Shadow()
+		jobs = append(jobs, shadow...)
+		consumers = append(consumers, changes)
+		budget.Background = append(budget.Background, rolling.Consumer)
 	}
 	s := &sched.Scheduler{
 		Budget:    budget,

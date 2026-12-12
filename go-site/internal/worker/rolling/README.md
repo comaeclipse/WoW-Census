@@ -1,7 +1,11 @@
 # Exact rolling membership: implementation and publication gates
 
-This package is local, disabled, and not yet connected to production readers or
-the worker scheduler. Do not deploy it as a completed architecture replacement.
+The worker registers this private scheduler path only with `WC_ROLLING_SHADOW=1`.
+Keep it off in production. No website reader uses the shadow. Before activation,
+resolve the identity gaps documented in the recovery checklist, verify index and
+disk budgets, install capture and enable the durable consumer. The worker checks
+both guard settings and the capture function. These startup checks alone cannot
+certify source coverage. Shadow transactions suppress public cache invalidations.
 
 For UTC day D, current N-day activity includes days D-N+1 through D. The previous
 7-day comparison is D-13 through D-7; the previous 30-day comparison is D-59
@@ -15,8 +19,9 @@ Activity from all retained observations follows the canonical character to one
 current realm. Location confirmation time (profile fetch or sighting) selects
 location; it never supplies activity. Equally authoritative conflicting current
 locations produce `coverage/realm_unknown` contributions, not two realm counts.
-The indexed current-location reader currently covers census bindings, Armory
-profiles and inspects; remaining source coverage is a publication gate.
+Current-location candidates include census, Armory, inspects, guild rosters,
+reviewed /who, ClassicPlus (day precision), and verified realm IDs mapped
+within edition and region. Never treat a Forever Blizzard ID as region-unique.
 
 `rolling_member` stores one indexed row per canonical identity, with edition,
 a versioned lossless payload and its earliest expiration deadline. The payload
@@ -50,7 +55,10 @@ isolation; it never silently truncates membership. No producer supplies SQL.
 `Bootstrap` uses a durable primary-key cursor and a frozen initial high-water
 mark, processing at most 256 canonical identities per transaction. Change capture
 must be enabled first so new identities and concurrent corrections are queued.
-Completion does not publish the result. Restart resumes the committed cursor.
+Completion disables the bootstrap job without publishing. Restart resumes the
+committed cursor. The scheduler admits one heavy bootstrap via HoldBootstrap,
+defers for open collection cursors and checks Yield between 128-key pages.
+Each invocation starts at most eight pages within a two-second launch window.
 
 The authoritative reader reads census character/daily/location observations with
 native bindings taking precedence over legacy bindings. Explicit merge lineage
@@ -70,11 +78,14 @@ sets. These are component tests, not the requested end-to-end acceptance test.
 
 Before publication:
 
-- Complete source/dependency event coverage, including snapshot/history deletes,
-  seller changes, merge corrections, alias chains and true dataset membership
-  changes. Source reads alone do not ensure that a change is durably queued.
-- Replace collection metadata-driven identity rescans with bounded reconciliation
-  only for actual scope changes; remove obsolete activity counter writes safely.
+- Draft 2048 captures insert/update/delete transition rows on 19 source tables,
+  including both endpoints of merge changes, history and snapshot deletions.
+  Direct collection reconciliation emits each bounded identity batch. Still test
+  indirect alias changes, source metadata corrections, realm mapping changes,
+  truncation handling and cross-table writer races. Measure transition table
+  overhead on real imports before installing triggers, even with capture off.
+- Resolve retained unbound sources with provenance. Run tools/rolling-source-coverage.sql
+  as a diagnostic only. A clean sample cannot establish completeness.
 - Verify plans on representative histories. Identity-indexed native historical
   reads can still be costly for identities with large histories; point/range
   indexes or typed source projections may be required. Never replace one full
