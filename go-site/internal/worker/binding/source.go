@@ -34,12 +34,14 @@ var sources = map[string]source{
 		`p.region,p.full_name,NULL,p.class_name,p.race_name,extract(epoch from p.last_login_at)::bigint,NULL,NULL,v.identity_id`,
 		`LEFT JOIN marketlens_import.external_verified_characters v ON (v.region,v.name)=(p.region,p.full_name)
  AND v.blizzard_character_id=p.character_id AND p.character_id>0 AND lower(p.class_name)=lower(v.class)
- AND lower(p.race_name)=lower(v.race) AND p.last_login_at=v.last_login_at`},
+ AND lower(p.race_name)=lower(v.race) AND lower(p.faction)=lower(v.faction)
+ AND NOT EXISTS (SELECT FROM marketlens_import.armory_identity_collision z
+   WHERE z.edition='forever' AND z.region=p.region AND z.public_id=p.public_id)`},
 	"external_classicplus_characters": {"source_sha256,name",
 		`s.region,p.name,s.realm_name,p.class_raw,p.race_raw,(p.last_seen_day-date '1970-01-01')::bigint*86400,NULL,NULL,NULL::bigint`,
 		`LEFT JOIN marketlens_import.external_classicplus_sources s ON s.sha256=p.source_sha256`},
 	"external_who_sightings": {"scope_id,batch_id,name",
-		`s.region,p.name,s.realm_name,p.class,p.race,extract(epoch from b.last_observed_at)::bigint,NULL,NULL,NULL::bigint`,
+		`s.region,p.name,s.realm_name,p.class,p.race,floor(extract(epoch from b.last_observed_at))::bigint,NULL,NULL,NULL::bigint`,
 		`LEFT JOIN marketlens_import.external_who_sources s ON s.sha256=p.source_sha256 AND s.scope_id=p.scope_id
  LEFT JOIN marketlens_import.external_who_batches b ON (b.scope_id,b.batch_id)=(p.scope_id,p.batch_id) AND b.source_sha256=p.source_sha256`},
 	"external_tw_characters": {"region,slug",

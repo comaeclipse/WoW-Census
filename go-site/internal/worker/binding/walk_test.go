@@ -75,3 +75,24 @@ func TestBackfill(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifiedForeverOwner(t *testing.T) {
+	d := testkit.New(t)
+	ctx := context.Background()
+	d.Exec(t, `INSERT INTO wc.character_identity(edition,region) VALUES('forever','us');
+ INSERT INTO marketlens_import.external_verified_sources VALUES('v','source','method',1,now(),now(),now());
+ INSERT INTO marketlens_import.external_verified_characters(region,name,ruleset,faction,race,class,level,blizzard_character_id,last_login_at,realm_id_observed,forever_pulse_id,verified_at,source_sha256,identity_id)
+ VALUES('us','Test One','PvP','Horde','Orc','Mage',50,77,now()-interval '2 days',123,gen_random_uuid(),now(),'v',1);
+ INSERT INTO marketlens_import.forever_armory_profiles(region,character_id,name,full_name,slug,class_name,race_name,faction,fetched_at,run_id,profile_json,last_login_at)
+ VALUES('us',77,'Test','Test One','test-one','Warrior','Orc','Horde',now(),1,'{}',now())`)
+	if r, err := Step(ctx, d.Pool, 8, false); err != nil || r.Unresolved != 1 {
+		t.Fatal(r, err)
+	}
+	d.Exec(t, `UPDATE marketlens_import.forever_armory_profiles SET class_name='Mage'`)
+	if r, err := Step(ctx, d.Pool, 8, false); err != nil || r.Bound != 1 {
+		t.Fatal(r, err)
+	}
+	if r, err := Step(ctx, d.Pool, 8, false); err != nil || r.Examined != 0 {
+		t.Fatal(r, err)
+	}
+}
