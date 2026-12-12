@@ -60,9 +60,17 @@ func run(ctx context.Context) error {
 		return err
 	}
 	minGiB, _ := strconv.Atoi(envOr("WC_MIN_FREE_GIB", "12"))
+	// WC_VOLUME_PATH: attached tablespace volume, guarded on its own
+	// (WC_VOLUME_MIN_FREE_GIB, default 5) and sampled in health_sample.
+	volumePath := os.Getenv("WC_VOLUME_PATH")
+	volumeGiB, _ := strconv.Atoi(envOr("WC_VOLUME_MIN_FREE_GIB", "5"))
+	var volumes []sched.Volume
+	if volumePath != "" {
+		volumes = []sched.Volume{{Path: volumePath, MinFree: uint64(volumeGiB) << 30}}
+	}
 
 	consumers := []sched.Consumer{{Name: census.Consumer, Batch: 100, Apply: census.Apply},
-		{Name: census.CollectionConsumer, Batch: 1, Apply: census.Apply},
+		{Name: census.CollectionConsumer, Batch: 1, Apply: census.Apply, Background: true},
 		{Name: census.ArmoryConsumer, Batch: 1000, Apply: census.ApplyArmory}}
 	consumers = append(consumers, serve.Consumers(pool)...)
 	consumers = append(consumers, dungeon.Consumers()...)
@@ -75,7 +83,7 @@ func run(ctx context.Context) error {
 	if bridged {
 		consumers = append(consumers, sched.Consumer{Name: legacy.Consumer, Batch: 2000, Apply: legacy.Apply})
 	}
-	health := sched.HealthSample(dataPath, nil)
+	health := sched.HealthSampleVolume(dataPath, volumePath, nil)
 	health.Pool = maintPool
 	retention := sched.JobRunRetention()
 	retention.Pool = maintPool
@@ -95,6 +103,7 @@ func run(ctx context.Context) error {
 		Consumers: consumers,
 		DiskPath:  dataPath,
 		MinFree:   uint64(minGiB) << 30,
+		Volumes:   volumes,
 		Logf:      log.Printf,
 	}
 	names := make([]string, len(consumers))

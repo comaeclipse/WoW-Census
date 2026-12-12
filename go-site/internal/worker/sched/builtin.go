@@ -10,6 +10,12 @@ import (
 // wc.server_health_sample row (free disk, statement time, temp, cache, WAL,
 // feed backlog). diskPath is the PostgreSQL data volume.
 func HealthSample(diskPath string, free func(string) (uint64, error)) Job {
+	return HealthSampleVolume(diskPath, "", free)
+}
+
+// HealthSampleVolume also records free space on a tablespace volume
+// (vol_free_mb, migration 1036) when volumePath is set.
+func HealthSampleVolume(diskPath, volumePath string, free func(string) (uint64, error)) Job {
 	if free == nil {
 		free = diskFree
 	}
@@ -17,6 +23,15 @@ func HealthSample(diskPath string, free func(string) (uint64, error)) Job {
 		n, err := free(diskPath)
 		if err != nil {
 			return 0, err
+		}
+		var vol *int64
+		if volumePath != "" {
+			v, err := free(volumePath)
+			if err != nil {
+				return 0, err
+			}
+			mb := int64(v >> 20)
+			vol = &mb
 		}
 		// pg_stat_statements is optional: the extension must exist and its library be loaded.
 		var pss bool
@@ -30,14 +45,14 @@ func HealthSample(diskPath string, free func(string) (uint64, error)) Job {
 		}
 		tag, err := pool.Exec(ctx, `
 			INSERT INTO wc.server_health_sample (free_mb, exec_ms, temp_bytes, blks_read, blks_hit, wal_bytes,
-			                                     feed_pending, feed_oldest_s, stats_reset)
+			                                     feed_pending, feed_oldest_s, stats_reset, vol_free_mb)
 			SELECT $1, `+execMS+`,
 			       d.temp_bytes, d.blks_read, d.blks_hit, pg_wal_lsn_diff(pg_current_wal_lsn(), '0/0'),
 			       (SELECT count(*) FROM wc.feed_pending),
 			       (SELECT extract(epoch FROM now() - min(changed_at)) FROM wc.feed_pending),
-			       d.stats_reset
+			       d.stats_reset, $2
 			  FROM pg_stat_database d WHERE d.datname = current_database()
-			ON CONFLICT DO NOTHING`, int64(n>>20))
+			ON CONFLICT DO NOTHING`, int64(n>>20), vol)
 		return tag.RowsAffected(), err
 	}}
 }

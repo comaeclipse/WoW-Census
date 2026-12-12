@@ -3,6 +3,7 @@ package sched_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -209,6 +210,88 @@ func TestJobFailuresBackOffAlertAndRecover(t *testing.T) {
 	}
 }
 
+func TestVolumeGuardIsIndependent(t *testing.T) {
+	d := testkit.New(t)
+	ctx := context.Background()
+	addJob(t, d, "heavy", "serving", "1 hour")
+	ran := false
+	frees := map[string]uint64{"/data": 20 << 30, "/vol": 1 << 30}
+	free := func(p string) (uint64, error) { return frees[p], nil }
+	s := &sched.Scheduler{Pool: rolePool(t, d, "wc_worker"), Owner: "vol-test", DiskPath: "/data", MinFree: 12 << 30,
+		Volumes: []sched.Volume{{Path: "/vol", MinFree: 5 << 30}}, Free: free,
+		Jobs: []sched.Job{{Name: "heavy", Heavy: true, Run: func(context.Context, *pgxpool.Pool) (int64, error) { ran = true; return 1, nil }}}}
+	if _, err := s.RunDue(ctx, "serving"); err != nil {
+		t.Fatal(err)
+	}
+	lastErr, _, _ := jobState(t, d, "heavy")
+	if ran || lastErr == nil || !strings.Contains(*lastErr, "on /vol") {
+		t.Fatal(ran, lastErr)
+	}
+	frees["/vol"] = 10 << 30
+	d.Exec(t, `UPDATE wc.job SET next_run=now()-interval '1 second' WHERE name='heavy'`)
+	if _, err := s.RunDue(ctx, "serving"); err != nil || !ran {
+		t.Fatal(ran, err)
+	}
+	d.Exec(t, `UPDATE wc.job SET next_run=now()-interval '1 second', enabled=true WHERE name='health_sample'`)
+	h := &sched.Scheduler{Pool: rolePool(t, d, "wc_maint"), Owner: "vol-health", Jobs: []sched.Job{sched.HealthSampleVolume("/data", "/vol", free)}}
+	if _, err := h.RunDue(ctx, "maintenance"); err != nil {
+		t.Fatal(err)
+	}
+	var root, vol int64
+	if err := d.Pool.QueryRow(ctx, `SELECT free_mb, vol_free_mb FROM wc.server_health_sample ORDER BY sampled_at DESC LIMIT 1`).Scan(&root, &vol); err != nil || root != 20<<10 || vol != 10<<10 {
+		t.Fatal(root, vol, err)
+	}
+}
+
+func TestDeferredJobsRetrySoonWithoutFailing(t *testing.T) {
+	d := testkit.New(t)
+	ctx := context.Background()
+	addJob(t, d, "guarded", "ingest", "5 seconds")
+	held := true
+	s := &sched.Scheduler{Pool: rolePool(t, d, "wc_ingest"), Owner: "defer-test", Jobs: []sched.Job{{Name: "guarded", Run: func(context.Context, *pgxpool.Pool) (int64, error) {
+		if !held {
+			return 1, nil
+		}
+		return 0, fmt.Errorf("%w: feed backpressure", sched.ErrDeferred)
+	}}}}
+	for i := 0; i < 5; i++ {
+		d.Exec(t, `UPDATE wc.job SET next_run=now()-interval '1 second' WHERE name='guarded'`)
+		if ran, err := s.RunDue(ctx, "ingest"); err != nil || !ran {
+			t.Fatal(ran, err)
+		}
+		lastErr, next, _ := jobState(t, d, "guarded")
+		if lastErr == nil || next < sched.DeferDelay.Seconds()-3 || next > sched.DeferDelay.Seconds()+1 {
+			t.Fatalf("deferral %d: next in %.1f s, error %v", i, next, lastErr)
+		}
+	}
+	var failures, alerts int
+	if err := d.Pool.QueryRow(ctx, `SELECT consecutive_failures, (SELECT count(*) FROM wc.job_alert WHERE job='guarded') FROM wc.job WHERE name='guarded'`).Scan(&failures, &alerts); err != nil || failures != 0 || alerts != 0 {
+		t.Fatal(failures, alerts, err)
+	}
+	// A pause longer than PauseAlert raises one alert event; success clears it.
+	d.Exec(t, `UPDATE wc.job SET paused_since=now()-interval '31 minutes', next_run=now()-interval '1 second' WHERE name='guarded'`)
+	for i := 0; i < 2; i++ {
+		d.Exec(t, `UPDATE wc.job SET next_run=now()-interval '1 second' WHERE name='guarded'`)
+		if _, err := s.RunDue(ctx, "ingest"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var events int
+	if err := d.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM wc.job_alert WHERE job='guarded' AND failures=0),
+	 (SELECT count(*) FROM wc.alert_event WHERE entity='guarded' AND summary LIKE 'Job paused by resource guards: held since %')`).Scan(&alerts, &events); err != nil || alerts != 1 || events != 1 {
+		t.Fatal(alerts, events, err)
+	}
+	held = false
+	d.Exec(t, `UPDATE wc.job SET next_run=now()-interval '1 second' WHERE name='guarded'`)
+	if _, err := s.RunDue(ctx, "ingest"); err != nil {
+		t.Fatal(err)
+	}
+	var paused *time.Time
+	if err := d.Pool.QueryRow(ctx, `SELECT paused_since, (SELECT count(*) FROM wc.job_alert WHERE job='guarded') FROM wc.job WHERE name='guarded'`).Scan(&paused, &alerts); err != nil || paused != nil || alerts != 0 {
+		t.Fatal(paused, alerts, err)
+	}
+}
+
 func TestBuiltinJobsAsMaintenanceRole(t *testing.T) {
 	d := testkit.New(t)
 	ctx := context.Background()
@@ -306,5 +389,43 @@ func TestConsumerLoopsDrainTheFeed(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func TestBackgroundConsumerWaitsForHeadroomAndResumes(t *testing.T) {
+	d := testkit.New(t)
+	d.Exec(t, `INSERT INTO wc.feed_consumer(name,owner,kinds) VALUES('background_fixture','codex','{character}'); SELECT wc.feed_emit('character','classic','{one}')`)
+	var free atomic.Bool
+	var applied atomic.Int32
+	pool := rolePool(t, d, "wc_worker")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &sched.Scheduler{Pool: pool, Owner: "background-guard", DiskPath: "fixture", MinFree: 12 << 30,
+		Free: func(string) (uint64, error) {
+			if free.Load() {
+				return 13 << 30, nil
+			}
+			return 11 << 30, nil
+		},
+		Consumers: []sched.Consumer{{Name: "background_fixture", Batch: 1, Background: true, Apply: func(context.Context, pgx.Tx, []feed.Item) error { applied.Add(1); return nil }}}}
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	time.Sleep(200 * time.Millisecond)
+	if applied.Load() != 0 {
+		t.Fatal("background consumer ignored disk guard")
+	}
+	free.Store(true)
+	deadline := time.Now().Add(4 * time.Second)
+	for applied.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if applied.Load() != 1 {
+		t.Fatal("background consumer did not resume", applied.Load())
+	}
+	cancel()
+	<-done
+	var pending int
+	if err := d.Pool.QueryRow(context.Background(), `SELECT count(*) FROM wc.feed_pending WHERE consumer='background_fixture'`).Scan(&pending); err != nil || pending != 0 {
+		t.Fatal("queue not acknowledged", pending, err)
 	}
 }

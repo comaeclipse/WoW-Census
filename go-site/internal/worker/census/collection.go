@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"sort"
+	"time"
 	"wowcensus.io/go-site/internal/worker/feed"
 )
 
@@ -45,6 +46,11 @@ func collectionSourceQuery(phase string, after bool) string {
 // to find one collection's next 200 ids. Reprocessing the same identity in two
 // sources is safe because applyIDs diffs current contributions transactionally.
 func reconcileCollection(ctx context.Context, tx pgx.Tx, edition, game string) error {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout='3500ms'; SET LOCAL lock_timeout='500ms'; SET LOCAL idle_in_transaction_session_timeout='5s'`); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('census-collection:'||$1||':'||$2,0))`, edition, game); err != nil {
 		return err
 	}

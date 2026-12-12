@@ -159,6 +159,8 @@ func (s Schedule) Jobs() []sched.Job {
 			err = nil
 		} else if err == nil {
 			cursor = ""
+		} else if errors.Is(err, ingest.ErrBackpressure) {
+			err = fmt.Errorf("%w: %w", sched.ErrDeferred, err)
 		}
 		return processed, err
 	}})
