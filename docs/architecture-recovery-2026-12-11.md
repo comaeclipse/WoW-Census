@@ -18,8 +18,8 @@ and server-wide database work/temp budgets remain open.
 - Added durable permanent-error quarantine and failure alerts. Original source
   files stay retained and are not acknowledged. Transient import and scheduled
   job failures back off exponentially; repeated scheduled failures raise a
-  durable alert. Alert records and journal messages exist; external delivery
-  has not been configured.
+  durable alert. External Resend delivery is configured and actual inbox receipt
+  has been confirmed by the user (details below).
 - Fixed the recovered Forever path that looped over 100 operations inside one
   large transaction. Recovery now freezes a durable realm-assignment snapshot
   before source writes, and normal chunk receipts checkpoint the bounded
@@ -194,7 +194,7 @@ split has **not yet been restored**.
 | Health sampling / job-history retention | Observability and elapsed retention are relevant | Keep bounded, low-cost sampling/retention |
 | Web name/admin warming loops | None without a reader or changed input | Unconditional loops removed; the requested name fallback still needs a serving dictionary |
 
-Still required: full trigger replacement inventory; external alert delivery;
+Still required: full trigger replacement inventory;
 complete controlled P0 reconciliation; exact rolling membership/expiration;
 incremental realm/zone/race serving counters; committed freshness metadata;
 incremental page packs and rosters; all-route indexed-query verification;
@@ -204,12 +204,61 @@ and WAL compression tuning after waste is removed; verified obsolete storage
 cleanup; and the complete nine-part acceptance suite with matched before/after
 workloads and longer sustained-ingestion observations.
 
-## Definitions requiring clarification before the rolling replacement
+## Approved statistical definitions and implementation status
 
-The current implementation anchors 7/30-day windows to the newest observation
-day and counts distinct `(collection, stable identity)` pairs. The user has
-been asked whether the intended replacement should preserve those definitions,
-or instead use wall-clock expiration and/or one unique identity per edition.
-Those choices change statistical results and the membership key; they must be
-settled before implementing the replacement. The deployed interim guard keeps
-the existing definitions.
+The user approved current UTC calendar-day windows, automatic expiration during
+quiet periods, and canonical identity uniqueness across an edition. For UTC day
+D, the current N-day interval is [D-N+1,D], inclusive. Independent region, realm
+and collection membership must remain available; overlapping collection totals
+must never be added to produce edition totals. Alias changes, explicit identity
+merges, transfers, source corrections and deletions must retract obsolete
+contributions while preserving genuinely distinct identities.
+
+The new local rolling package stores a 60-day presence bitmap per identity and
+scope, earliest valid activity, applied contributions and indexed expiration
+deadlines. Counter shards contain disjoint identity sets, avoiding an edition
+counter row on import transactions. PostgreSQL tests pass concurrent replay,
+duplicate no-write checks, corrections/removals, scope changes, quiet expiration
+without source reads and transaction rollback. Randomized membership tests
+compare with explicit day sets. Census and native authoritative source readers
+are implemented, including historical Armory snapshot logins; source fixtures
+under `wc_worker` cover 13 adapter/evidence cases. Listings/fetches add no play.
+Bounded bootstrap has a durable cursor and frozen initial high-water mark;
+concurrent source changes survive acknowledgement and failure-before-ack tests.
+**This engine is disabled and undeployed**: complete dependency/change-event
+coverage, production-sized read plans, bootstrap execution, known/unknown-login
+metadata, serving facets/integration, parity and sustained acceptance remain
+required. The production interim guards still preserve the old statistical
+definitions. Activation gates are documented in
+`go-site/internal/worker/rolling/README.md`.
+
+## External failure delivery, December 11, 7:51 pm CST
+
+Production now uses the existing send-only Resend key and verified site sender
+`contact@wowcensus.io`, delivering to the user-approved address
+`jordan.meeter@gmail.com`. Alert-only migrations 1033 and 2038 were deployed;
+rolling migration 1032 was deliberately not deployed. The new independent
+`wcalert.timer` sends at most one digest of 50 incidents each minute. Job alerts
+and ingestion alerts capture durable notification snapshots in their original
+transactions. Resolution cannot delete an unsent snapshot. Digests retain a
+frozen body and provider idempotency key, exponential retry, malformed-message
+quarantine and bounded indexed retention. No database transaction or connection
+is held during HTTP. Authentication/sender failures back off six hours; provider
+response bodies, credentials and source payloads are not included in messages.
+
+The sender uses one connection under `wc_maint`, a 5-second statement timeout,
+1-second lock timeout, 24 MiB Go memory target, 48 MiB MemoryHigh and 96 MiB
+MemoryMax. Source ingestion and existing disk guards were unchanged. Local real
+PostgreSQL/HTTP tests passed retry payload stability, concurrent digest claims,
+50-incident bounds, quarantine and incident resolution retention.
+
+Resend accepted the labeled test at 01:51:08 UTC December 12 (provider ID
+`01a267f2-65b8-7da9-9991-5feec4a393fd`), and accepted the existing-incident digest
+one second later. Outbox check: 0 unbatched events, 2 accepted digests, 0 retrying
+or quarantined digests. The user subsequently confirmed actual inbox receipt.
+Resend idempotency keys expire after 24
+hours, so an ambiguous send left unresolved beyond that interval can duplicate
+an email. Ingestion receipts/statistical counters are unaffected by this email
+delivery limitation. Rollback is to disable/stop `wcalert.timer`/`wcalert.service`
+and retain the durable outbox; installation evidence is job
+`20261212-015108-install-production-alerts` on the Go server.

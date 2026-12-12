@@ -1,0 +1,17 @@
+{
+  "exit_code": 0,
+  "wall_seconds": 103.479,
+  "sampled_cgroup_peak_bytes": 268726272,
+  "sampled_rss_peak_bytes": 148434944,
+  "sampled_physical_read_bytes": 1126166528,
+  "sampled_physical_write_bytes": 186064896,
+  "sampled_cpu_usec": 36175537,
+  "samples": 2030,
+  "sample_interval_ms": 50,
+  "first_pass_reclaimed_bytes": 135660524,
+  "second_pass_reclaimed_bytes": 931563896,
+  "total_reclaimed_bytes": 1067224420,
+  "completed_archives": 1053,
+  "source_bytes": 1278426552,
+  "retained_compressed_bytes": 211202132
+}
