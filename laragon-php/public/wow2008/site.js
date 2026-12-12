@@ -30,3 +30,19 @@ const wowIcon = (name, fallback = '') => /^[a-z0-9_-]+$/i.test(name || '')
   ? `<img src="/assets/images/wow/icons/large/${name}.jpg" alt="" loading="lazy">`
   : fallback;
 const wowClassIcon = name => wowIcon(`classicon_${name.toLowerCase().replace(/[^a-z]/g, '')}`);
+
+// Winter decorations (festive.css + festive.js), December 1 to January 6.
+(() => {
+  const now = new Date();
+  if (!(now.getMonth() === 11 || (now.getMonth() === 0 && now.getDate() <= 6))) return;
+  const me = document.querySelector('script[src*="/wow2008/site.js"]');
+  const v = me && me.src.includes('?') ? me.src.slice(me.src.indexOf('?')) : '';
+  const css = document.createElement('link');
+  css.rel = 'stylesheet';
+  css.href = '/wow2008/festive.css' + v;
+  document.head.appendChild(css);
+  const js = document.createElement('script');
+  js.src = '/wow2008/festive.js' + v;
+  js.defer = true;
+  document.body.appendChild(js);
+})();
