@@ -11,6 +11,9 @@
 // DATABASE_URL names the database; WC_SCHEMA (default marketlens_import) its schema.
 // run also reads WC_MAINT_URL (wc_maint, optional), WC_AREAS (default census,serving,maintenance),
 // WC_DATA_PATH (PostgreSQL data volume, default /var/lib/postgresql) and WC_MIN_FREE_GIB (default 12).
+// Server budget (ARCHITECTURE.md §6): WC_POOL_MAX (default 4), WC_MAINT_POOL_MAX (default 3),
+// WC_HEAVY_SLOTS (heavy jobs server-wide, default 2), WC_TEMP_BUDGET_GIB (aggregate temp files
+// before heavy work defers, default 4).
 package main
 
 import (
@@ -38,17 +41,18 @@ import (
 	"wowcensus.io/go-site/internal/worker/serve"
 )
 
-// run is the long-running worker. Pools stay within the §6 budget: wc_worker
-// 4 connections, wc_maint 2.
+// run is the long-running worker. Pools stay within the §6 budget: worker
+// 4 connections, maintenance 3, plus up to WC_HEAVY_SLOTS+1 budget lock
+// connections on the worker role.
 func run(ctx context.Context) error {
-	pool, err := openPool(ctx, os.Getenv("DATABASE_URL"), 4)
+	pool, err := openPool(ctx, os.Getenv("DATABASE_URL"), int32(envInt("WC_POOL_MAX", 4)))
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
 	maintPool := pool
 	if u := os.Getenv("WC_MAINT_URL"); u != "" {
-		if maintPool, err = openPool(ctx, u, 2); err != nil {
+		if maintPool, err = openPool(ctx, u, int32(envInt("WC_MAINT_POOL_MAX", 3))); err != nil {
 			return err
 		}
 		defer maintPool.Close()
@@ -96,7 +100,15 @@ func run(ctx context.Context) error {
 		j.Pool = maintPool
 		jobs = append(jobs, j)
 	}
+	budget := &sched.Budget{
+		Pool:       pool,
+		Slots:      envInt("WC_HEAVY_SLOTS", 2),
+		TempBudget: uint64(envInt("WC_TEMP_BUDGET_GIB", 4)) << 30,
+		Background: []string{census.CollectionConsumer},
+		Logf:       log.Printf,
+	}
 	s := &sched.Scheduler{
+		Budget:    budget,
 		Pool:      pool,
 		Areas:     strings.Split(envOr("WC_AREAS", "census,serving,maintenance"), ","),
 		Jobs:      jobs,
@@ -110,7 +122,8 @@ func run(ctx context.Context) error {
 	for i, c := range consumers {
 		names[i] = c.Name
 	}
-	log.Printf("wcworker: areas %v, consumers %v, disk guard %d GiB on %s", s.Areas, names, minGiB, dataPath)
+	log.Printf("wcworker: areas %v, consumers %v, disk guard %d GiB on %s, budget %d heavy slots, temp %d GiB, pools %d/%d",
+		s.Areas, names, minGiB, dataPath, budget.Slots, budget.TempBudget>>30, pool.Config().MaxConns, maintPool.Config().MaxConns)
 	if tmp := os.Getenv("WC_PG_TEMP_DIR"); tmp != "" {
 		warn, _ := strconv.Atoi(envOr("WC_GUARD_WARN_GIB", "5"))
 		cancel, _ := strconv.Atoi(envOr("WC_GUARD_CANCEL_GIB", "2"))
@@ -131,6 +144,13 @@ func openPool(ctx context.Context, url string, max int32) (*pgxpool.Pool, error)
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	cfg.ConnConfig.RuntimeParams["application_name"] = "wcworker"
 	return pgxpool.NewWithConfig(ctx, cfg)
+}
+
+func envInt(k string, d int) int {
+	if n, err := strconv.Atoi(os.Getenv(k)); err == nil && n > 0 {
+		return n
+	}
+	return d
 }
 
 func envOr(k, d string) string {

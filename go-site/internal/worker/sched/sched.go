@@ -61,7 +61,11 @@ type Scheduler struct {
 	Lease      time.Duration // job lease, renewed every Lease/3 (default 2 min)
 	Tick       time.Duration // how often an idle area looks for due jobs (default 5 s)
 	FeedLease  time.Duration // consumer claim lease (default 2 min)
-	HeavySlots int           // concurrent heavy jobs (default 2)
+	HeavySlots int           // concurrent heavy jobs in this process (default 2)
+	// Budget, when set, admits heavy jobs and background consumers against the
+	// server-wide budget (budget.go). wcworker sets it; wcingest does not, so
+	// ingest never waits for background work.
+	Budget *Budget
 
 	// Disk guard: heavy and maintenance jobs do not start while free space on
 	// DiskPath is below MinFree. Free defaults to the OS free-space call.
@@ -175,6 +179,10 @@ func (s *Scheduler) drain(ctx context.Context, c Consumer) {
 				sleep(ctx, time.Second)
 				continue
 			}
+			if s.Budget != nil && s.Budget.Pressure(ctx) != "" {
+				sleep(ctx, 5*time.Second)
+				continue
+			}
 		}
 		started := time.Now()
 		progress, err := fc.ProcessBatch(ctx, batch, c.Apply)
@@ -259,6 +267,20 @@ func (s *Scheduler) run(ctx context.Context, area string, j Job) error {
 	// Renew the lease while the job runs.
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if s.Budget != nil {
+		runCtx = WithBudget(runCtx, s.Budget)
+		if j.Heavy {
+			lease, err := s.Budget.AcquireHeavy(ctx)
+			if err != nil {
+				if !errors.Is(err, ErrDeferred) {
+					err = fmt.Errorf("%w: %v", ErrBudget, err)
+				}
+				return s.finish(ctx, j.Name, start, 0, nil, nil, err, DeferDelay)
+			}
+			defer lease.Release()
+			runCtx = context.WithValue(runCtx, leaseKey{}, lease)
+		}
+	}
 	go func() {
 		t := time.NewTicker(s.Lease / 3)
 		defer t.Stop()

@@ -306,7 +306,9 @@ func run(ctx context.Context, args []string) error {
 		cfg.MaxConns = 4
 		cfg.MinConns = 0
 		cfg.ConnConfig.RuntimeParams["statement_timeout"] = "30s"
-		cfg.ConnConfig.RuntimeParams["lock_timeout"] = "2s"
+		// Ingest waits longer for locks than any background role (worker 2 s,
+		// maintenance 5 s): background work gives up first (checklist rule 5).
+		cfg.ConnConfig.RuntimeParams["lock_timeout"] = "5s"
 		cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "30s"
 		pool, err := pgxpool.NewWithConfig(ctx, cfg)
 		if err != nil {
