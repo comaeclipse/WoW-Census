@@ -376,13 +376,16 @@ func (s *Store) ClassicGuildArmorySpecs(ctx context.Context, source string, ids 
 		WHERE p.source_game=$1 AND p.public_id=ANY($2::text[]) AND spec.name IS NOT NULL
 		GROUP BY p.class_id,spec.name ORDER BY n DESC,p.class_id,spec.name`
 	case "mop-classic":
+		// public_id is char(12). Compare as bpchar to use the compound
+		// index, then retain the exact text check for malformed IDs.
 		q = `SELECT p.class_id::text, spec.name, COUNT(*)::int AS n
 		FROM marketlens_import.character_armory_profiles p
 		CROSS JOIN LATERAL (SELECT s.specializations_json->'active_specialization'->>'name' AS name
 			FROM marketlens_import.character_armory_snapshots s
 			WHERE (s.source_game,s.region,s.character_id)=(p.source_game,p.region,p.character_id)
 				AND s.specializations_json IS NOT NULL ORDER BY s.snapshot_at DESC LIMIT 1) spec
-		WHERE p.source_game=$1 AND p.public_id=ANY($2::text[]) AND spec.name IS NOT NULL
+		WHERE p.source_game=$1 AND p.public_id=ANY($2::text[]::bpchar[])
+			AND p.public_id::text=ANY($2::text[]) AND spec.name IS NOT NULL
 		GROUP BY p.class_id,spec.name ORDER BY n DESC,p.class_id,spec.name`
 	default:
 		q = `SELECT p.class_id::text, tree.name, COUNT(*)::int AS n
