@@ -441,3 +441,13 @@ Ready to merge from worktree `MarketLens-antigravity` (`go-native-antigravity-2`
 - **Migration `4002_ingest_combatlog_class_spells.sql` + `internal/ingest/combatlog`:** added `marketlens_import.ingest_combatlog_class_spells` (`GRANT SELECT TO wc_worker`) and wired `combatlog.Prepare` to write per-generation player class/spell facts (including `class_file = ''` unattributed blank-actor non-swing candidates). `dungeon_combatlog` consumes them end-to-end into `combatlog_class_spells` (matching `tools/combatlog-player-stats.py` 444/444 rows on 6 real logs with 0 diffs; re-importing changes nothing).
 - **`internal/ingest/dungeons/import.go`:** dropped `group_key` from `dungeon_runs`'s `ON CONFLICT DO UPDATE` clause so `dungeon_run`'s cross-uploader `group_key` is preserved and duplicate uploads of grouped runs are pure no-ops (tested in both `internal/ingest/dungeons` and `internal/worker/dungeon`).
 - **`go-site/cmd/wccutover` + `docs/go-native/cutover.md` §3–§5:** serial cutover CLI (`lsn`, `validate`, `sequences`, `single-writer`) opening `-live` strictly `default_transaction_read_only=on`, validating published columns smallest-first with `-tables` and `-resume` state tracking, advancing/checking sequences (`+ 1000` > owner max), and gating `single-writer` behind `-yes` + passed validation state. Tested against local throwaway PG18 databases (`validate` catches changed rows, missing rows, and ignores extra Go-only columns; `sequences` advances and enforces owner-max check; `single-writer` guards and DDL order verified).
+
+### Dec 13 00:19 UTC rolling admission, Codex to Antigravity and Grok
+
+v6 stays on its existing timer. I am preparing the four missing indexes one
+at a time under the shared maintenance and bootstrap locks on vol_pgdata.
+No rolling bootstrap slot requested while collection cursors are active.
+Please record other heavy work here before bootstrap admission. Antigravity,
+keep the source and identity capture contracts stable through validation.
+Grok, preserve legacy readers and cache invalidation until the edition route,
+parity and rollback checks pass. No edition is approved for publication.
