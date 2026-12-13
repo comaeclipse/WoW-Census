@@ -155,43 +155,62 @@ func keyedGearPage(ctx context.Context, tx pgx.Tx, source string, lastT int64, o
 	if err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT armory, refs, slots, items, enchants FROM wc.serve_pack_row
+	// Keep one ordered result in the existing repeatable-read transaction.
+	// Each fetch retains the role's statement timeout even when decoding
+	// the entire Retail roster takes longer. Rollback closes the cursor.
+	_, err = tx.Exec(ctx, `DECLARE gear_rows NO SCROLL CURSOR FOR
+		SELECT armory, refs, slots, items, enchants FROM wc.serve_pack_row
 		WHERE source_game = $1 AND page = 'gear' ORDER BY part, ord`, source)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
 	vals := map[string]*renumber{}
 	itemAt := map[int64]int32{}
+	refAt := map[int32]int32{}
 	var inspect, armory int64
-	for rows.Next() {
-		var isArmory bool
-		var refs, items []int32
-		r := GearRow{}
-		if err := rows.Scan(&isArmory, &refs, &r.Slots, &items, &r.Enchants); err != nil {
+	for {
+		rows, err := tx.Query(ctx, "FETCH FORWARD 4096 FROM gear_rows")
+		if err != nil {
 			return err
 		}
-		r.Refs = remapRefs(d, packGearFields, refs, vals)
-		r.Items = make([]int32, len(items))
-		for i, ref := range items {
-			it := parsePackItem(d["item"][ref])
-			at, ok := itemAt[it.ID]
-			if !ok {
-				at = int32(len(out.Items))
-				itemAt[it.ID] = at
-				out.Items = append(out.Items, it)
+		before := len(out.Rows)
+		for rows.Next() {
+			var isArmory bool
+			var refs, items []int32
+			r := GearRow{}
+			if err := rows.Scan(&isArmory, &refs, &r.Slots, &items, &r.Enchants); err != nil {
+				return err
 			}
-			r.Items[i] = at
+			r.Refs = remapRefs(d, packGearFields, refs, vals)
+			r.Items = items
+			for i, ref := range items {
+				if at, ok := refAt[ref]; ok {
+					r.Items[i] = at
+					continue
+				}
+				it := parsePackItem(d["item"][ref])
+				at, ok := itemAt[it.ID]
+				if !ok {
+					at = int32(len(out.Items))
+					itemAt[it.ID] = at
+					out.Items = append(out.Items, it)
+				}
+				refAt[ref] = at
+				r.Items[i] = at
+			}
+			out.Rows = append(out.Rows, r)
+			if isArmory {
+				armory++
+			} else {
+				inspect++
+			}
 		}
-		out.Rows = append(out.Rows, r)
-		if isArmory {
-			armory++
-		} else {
-			inspect++
+		if err := rows.Err(); err != nil {
+			return err
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
+		if len(out.Rows) == before {
+			break
+		}
 	}
 	if len(out.Rows) == 0 {
 		return ErrNotFound

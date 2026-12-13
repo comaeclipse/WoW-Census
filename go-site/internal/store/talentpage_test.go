@@ -7,6 +7,33 @@ import (
 	"wowcensus.io/go-site/internal/testkit"
 )
 
+func TestGearFetchBoundaries(t *testing.T) {
+	d := testkit.New(t)
+	d.Exec(t, `
+INSERT INTO wc.serve_pack_state VALUES ('retail','gear','applied',123,true);
+INSERT INTO wc.serve_pack_dict VALUES
+ ('retail','gear','item',7,E'99\t4\tFirst'),
+ ('retail','gear','item',8,E'99\t4\tDuplicate'),
+ ('retail','gear','item',9,E'100\t3\tSecond');
+INSERT INTO wc.serve_pack_row(source_game,page,part,src_key,ord,armory,refs,slots,items,enchants)
+ SELECT 'retail','gear',0,i::text,lpad(i::text,5,'0'),i>4096,'{}','{1,2}',
+ CASE WHEN i<=4096 THEN ARRAY[7,7] ELSE ARRAY[9,8] END,ARRAY[i]
+ FROM generate_series(8193,1,-1) i;`)
+	s := &Store{db: d.Pool, site: d.Pool}
+	page, err := s.GearPage(context.Background(), "retail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Rows) != 8193 || len(page.Items) != 2 || page.Items[0].Name != "First" || page.Items[1].ID != 100 {
+		t.Fatalf("rows=%d items=%+v", len(page.Rows), page.Items)
+	}
+	for i, row := range page.Rows {
+		if row.Enchants[0] != int32(i+1) || row.Items[1] != 0 || (row.Items[0] == 1) != (i >= 4096) {
+			t.Fatalf("row %d: %+v", i, row)
+		}
+	}
+}
+
 func TestTalentAndGearPages(t *testing.T) {
 	d := testkit.New(t)
 	d.Exec(t, `
