@@ -11,11 +11,16 @@ import (
 
 // Shadow schedules only private counters. No web reader or legacy job changes.
 func Shadow() ([]sched.Job, sched.Consumer) {
-	e := &Engine{Read: AuthoritativeEvidence, Expand: ExpandCanonical}
+	e := &Engine{facets: true, Read: AuthoritativeEvidence, Expand: ExpandCanonical}
 	return []sched.Job{
 		{Name: "rolling_bootstrap", Heavy: true, Run: e.runBootstrap},
 		{Name: "rolling_expire", Heavy: true, Run: func(ctx context.Context, p *pgxpool.Pool) (int64, error) {
-			return e.Expire(ctx, p, 256)
+			n, err := e.Expire(ctx, p, 256)
+			if err != nil {
+				return n, err
+			}
+			m, err := expireFacets(ctx, p)
+			return n + m, err
 		}},
 	}, sched.Consumer{Name: Consumer, Batch: 128, Background: true, Apply: e.Apply}
 }

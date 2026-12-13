@@ -129,7 +129,7 @@ func (s *Store) HomeUpdateTimes(ctx context.Context, sources []string) (map[stri
 			return merge(`SELECT edition, armory_at FROM wc.serve_source_fresh WHERE armory_at IS NOT NULL`)
 		},
 		func() error {
-			return merge(`SELECT edition, last_observed FROM wc.home_activity_stats`)
+			return merge(`SELECT edition, last_observed FROM wc.read_home()`)
 		},
 	}
 	for _, f := range steps {
@@ -157,7 +157,7 @@ type HomeObservation struct {
 
 func (s *Store) HomeObservations(ctx context.Context) (map[string]HomeObservation, error) {
 	rows, err := s.db.Query(ctx, `SELECT edition, tracked, seen_7d, prior_7d, daily, last_observed
-		FROM wc.home_activity_stats`)
+		FROM wc.read_home()`)
 	if err != nil {
 		if missingTable(err) {
 			return map[string]HomeObservation{}, nil

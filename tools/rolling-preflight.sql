@@ -23,6 +23,8 @@ SELECT after_identity,through_identity,done,published,
  (SELECT enabled FROM wc.feed_consumer WHERE name='rolling_activity') change_consumer,
  (SELECT count(*) FROM pg_trigger WHERE tgfoid=to_regprocedure('wc.rolling_capture()')
  AND tgenabled IN ('O','A') AND tgname IN ('rolling_ins','rolling_upd','rolling_del')) capture_triggers_of_57,
+ (SELECT count(*) FROM pg_trigger WHERE tgfoid=to_regprocedure('wc.facet_capture()')
+ AND tgenabled IN ('O','A')) facet_triggers_of_8,
  EXISTS(SELECT FROM wc.feed_pending WHERE consumer='rolling_activity') changes_pending,
  EXISTS(SELECT FROM wc.rolling_member WHERE next_day<=(now() AT TIME ZONE 'UTC')::date-date '1970-01-01') expiry_due
 FROM wc.rolling_bootstrap;

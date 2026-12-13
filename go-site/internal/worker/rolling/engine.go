@@ -22,7 +22,8 @@ type Key struct {
 // facts and queues its canonical survivor, preserving the original source IDs.
 type Reader func(context.Context, pgx.Tx, []Key, int) (map[Key][]Evidence, error)
 type Engine struct {
-	Read Reader
+	facets bool
+	Read   Reader
 	// Expand includes canonical survivors for merged-away deliveries. It runs
 	// before identity locks; readers return no contribution for the old key.
 	Expand func(context.Context, pgx.Tx, []Key) ([]Key, error)
@@ -158,6 +159,11 @@ func (e *Engine) Apply(ctx context.Context, tx pgx.Tx, items []feed.Item) error 
 			}
 			mk := memberKey{ids[f.Scope], k.Identity}
 			next[mk] = stored{mk, f.Scope, state}
+		}
+	}
+	if e.facets {
+		if err := foldFacets(ctx, tx, keys); err != nil {
+			return err
 		}
 	}
 	return applyStates(ctx, tx, old, next, today)

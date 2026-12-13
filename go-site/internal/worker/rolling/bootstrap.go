@@ -19,7 +19,8 @@ func CaptureReady(ctx context.Context, q interface {
 	err := q.QueryRow(ctx, `SELECT enabled
 	 AND (SELECT count(*) FROM pg_trigger WHERE tgfoid=to_regprocedure('wc.rolling_capture()') AND tgenabled IN ('O','A'))=57
 	 AND (SELECT count(*) FROM pg_trigger WHERE tgfoid=to_regprocedure('wc.rolling_indirect()') AND tgenabled IN ('O','A'))=39
-	 FROM wc.feed_consumer WHERE name=$1`, Consumer).Scan(&ready)
+	 AND (SELECT count(*) FROM pg_trigger WHERE tgfoid=to_regprocedure('wc.facet_capture()') AND tgenabled IN ('O','A'))=8
+ FROM wc.feed_consumer WHERE name=$1`, Consumer).Scan(&ready)
 	return ready, err
 }
 

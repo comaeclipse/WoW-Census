@@ -217,7 +217,7 @@ func (s *Store) RealmRows(ctx context.Context, source string) ([]RealmRow, error
 		return key{game, realm, deref(region), deref(race), deref(cf), region == nil, race == nil, cf == nil}
 	}
 	rows, err := s.db.Query(ctx, `SELECT game, realm, region, race, cf, week_count, day_count
-		FROM wc.census_realm_recent WHERE edition = $1`, source)
+		FROM wc.read_realm($1)`, source)
 	if err != nil {
 		return nil, err
 	}
