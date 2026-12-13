@@ -373,7 +373,9 @@ func invalidatePublished(ctx context.Context, tx pgx.Tx, keys []string) error {
 		return nil
 	}
 	var published bool
-	if err := tx.QueryRow(ctx, `SELECT published FROM wc.rolling_bootstrap WHERE id`).Scan(&published); err != nil || !published {
+	if err := tx.QueryRow(ctx, `SELECT published OR EXISTS(
+	  SELECT FROM wc.rolling_release r WHERE r.published AND ('censusjson:'||r.edition)=ANY($1::text[])
+	) FROM wc.rolling_bootstrap WHERE id`, keys).Scan(&published); err != nil || !published {
 		return err
 	}
 	return feed.Invalidate(ctx, tx, "page", keys)

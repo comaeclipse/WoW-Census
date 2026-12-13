@@ -10,6 +10,19 @@ import (
 	"wowcensus.io/go-site/internal/worker/feed"
 )
 
+// CaptureReady prevents an enabled consumer with staged or partially disabled
+// triggers from freezing or advancing a bootstrap range.
+func CaptureReady(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) (bool, error) {
+	var ready bool
+	err := q.QueryRow(ctx, `SELECT enabled
+	 AND (SELECT count(*) FROM pg_trigger WHERE tgfoid=to_regprocedure('wc.rolling_capture()') AND tgenabled IN ('O','A'))=57
+	 AND (SELECT count(*) FROM pg_trigger WHERE tgfoid=to_regprocedure('wc.rolling_indirect()') AND tgenabled IN ('O','A'))=39
+	 FROM wc.feed_consumer WHERE name=$1`, Consumer).Scan(&ready)
+	return ready, err
+}
+
 // Bootstrap reconciles a frozen initial identity range by primary-key cursor.
 // The consumer must already be enabled so concurrent source commits are queued.
 // New identities beyond the high-water mark are processed by the durable feed;
@@ -26,8 +39,8 @@ func (e *Engine) Bootstrap(ctx context.Context, pool *pgxpool.Pool, limit int) (
 		if err := transactionLimits(ctx, tx); err != nil {
 			return err
 		}
-		var enabled bool
-		if err := tx.QueryRow(ctx, `SELECT enabled FROM wc.feed_consumer WHERE name=$1`, Consumer).Scan(&enabled); err != nil {
+		enabled, err := CaptureReady(ctx, tx)
+		if err != nil {
 			return err
 		}
 		if !enabled {

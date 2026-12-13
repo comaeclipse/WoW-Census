@@ -112,9 +112,8 @@ func run(ctx context.Context) error {
 		if volumePath == "" || volumeGiB < 5 || minGiB < 12 {
 			return fmt.Errorf("rolling shadow requires both disk guards")
 		}
-		var ready bool
-		if err := pool.QueryRow(ctx, `SELECT enabled AND to_regprocedure('wc.rolling_capture()') IS NOT NULL
-			FROM wc.feed_consumer WHERE name=$1`, rolling.Consumer).Scan(&ready); err != nil {
+		ready, err := rolling.CaptureReady(ctx, pool)
+		if err != nil {
 			return err
 		}
 		if !ready {
