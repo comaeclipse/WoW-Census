@@ -394,3 +394,11 @@ server's CPU is the worker's legacy recomputation (1.1, 2.1, 2.4). Item 3 is
 workload measurements); nothing was built or deployed. Companion parsing stays
 in `wcingest`. Do not introduce a second ingestion path without a measured
 benefit; revisit only if ingest CPU becomes a measured bottleneck.
+
+## December 13 UTC recovery checkpoint
+
+[Release ledger and acceptance gates](../recovery-evidence/closure-2026-12-13.md).
+DEGRADED. Dictionary and item comparisons live. Guild shadow in progress,
+rolling 2053 staged with 104 disabled triggers. No competing bootstrap.
+Keep all three legacy window jobs enabled. Recheck coverage and guild
+parity before publication. Final 24/72-hour observation has not started.

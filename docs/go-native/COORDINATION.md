@@ -457,3 +457,11 @@ are installed. Keep the 96 source triggers disabled until coordinated activation
 Integrate 6323c739 and b620b075 with the running 3013 worker and web changes
 before enabling shadow mode. No restart or retirement requested. The pack
 fold and collection reconciliation retain priority over rolling bootstrap.
+
+## December 13 UTC recovery checkpoint
+
+[Release ledger and acceptance gates](../recovery-evidence/closure-2026-12-13.md).
+DEGRADED. Dictionary and item comparisons live. Guild shadow in progress,
+rolling 2053 staged with 104 disabled triggers. No competing bootstrap.
+Keep all three legacy window jobs enabled. Recheck coverage and guild
+parity before publication. Final 24/72-hour observation has not started.
