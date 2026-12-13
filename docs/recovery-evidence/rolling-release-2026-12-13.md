@@ -71,6 +71,22 @@ checks the fallback only. The new Go reader and worker are not live.
 
 ## Per-edition release
 
+Migration 2056 and the matching worker add optional independent range
+processing. Apply together before enabling the job. Under the same admission
+lock, once capture is verified and expiry healthy, run
+`tools/rolling-admit-edition.sql` with a reviewed edition. It refuses open
+bindings, gaps, collection work, feed backlog and a started global walk.
+It authorizes a private bootstrap only. The worker seeks the next occupied
+primary key, probes at most 4,096 consecutive IDs, applies at most 128
+matching members and commits that edition's cursor with its changes.
+An empty page can advance the cursor. Completion disables the job and
+leaves publication off. Use the same frozen through_identity in certificates
+for every scoped range. A lower cutoff cannot authorize a scoped route.
+Never reset the singleton or scope rows. A later expressly enabled global
+walk skips completed editions at the same high water. Disabling the job
+leaves capture and expiry active. Do not roll back to a global-only worker
+with scoped work admitted and the job enabled.
+
 Only the UTC census seen summary and cohorts have a route. Legacy census
 counts collection-identity pairs at its last observed day. The replacement
 counts canonical identities on UTC calendar days. Independently reconstruct

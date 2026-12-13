@@ -53,6 +53,15 @@ func (e *Engine) runBootstrap(ctx context.Context, p *pgxpool.Pool) (int64, erro
 		if n < 128 {
 			break
 		}
+		// A scoped range can finish on an exactly full page. Honor its
+		// stop before another iteration can start the global walk.
+		var enabled bool
+		if err = p.QueryRow(ctx, `SELECT enabled FROM wc.job WHERE name='rolling_bootstrap'`).Scan(&enabled); err != nil {
+			return total, err
+		}
+		if !enabled {
+			break
+		}
 	}
 	return total, nil
 }

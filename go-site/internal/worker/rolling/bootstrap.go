@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"slices"
 	"strconv"
 	"time"
 	"wowcensus.io/go-site/internal/worker/feed"
@@ -63,6 +64,22 @@ func (e *Engine) Bootstrap(ctx context.Context, pool *pgxpool.Pool, limit int) (
 			}
 			through = &end
 		}
+		// Scoped pages share this row lock and the original high water. Once
+		// the global walk begins, new scoped admissions are prohibited.
+		var edition string
+		var cursor int64
+		err = tx.QueryRow(ctx, `SELECT edition,after_identity FROM wc.rolling_edition_bootstrap
+			WHERE NOT done ORDER BY admitted_at,edition LIMIT 1 FOR UPDATE`).Scan(&edition, &cursor)
+		if err == nil {
+			if after != 0 || cursor > *through {
+				return fmt.Errorf("rolling: invalid scoped bootstrap cursor")
+			}
+			processed, err = e.bootstrapEdition(ctx, tx, edition, cursor, *through, limit)
+			return err
+		}
+		if err != pgx.ErrNoRows {
+			return err
+		}
 		// Bound the key range even across long runs of merged identities.
 		// Apply expands those keys to their survivor and removes stale state.
 		rows, err := tx.Query(ctx, `SELECT edition,id FROM wc.character_identity WHERE id>$1 AND id<=$2 ORDER BY id LIMIT $3`, after, *through, limit)
@@ -79,12 +96,25 @@ func (e *Engine) Bootstrap(ctx context.Context, pool *pgxpool.Pool, limit int) (
 			return err
 		}
 		if len(items) > 0 {
-			if err = e.Apply(ctx, tx, items); err != nil {
-				return err
-			}
 			after, err = strconv.ParseInt(items[len(items)-1].Key, 10, 64)
 			if err != nil {
 				return err
+			}
+			var completed []string
+			if err = tx.QueryRow(ctx, `SELECT ARRAY(SELECT edition FROM wc.rolling_edition_bootstrap
+				WHERE done AND after_identity=$1)`, *through).Scan(&completed); err != nil {
+				return err
+			}
+			pending := items[:0]
+			for _, item := range items {
+				if !slices.Contains(completed, item.Edition) {
+					pending = append(pending, item)
+				}
+			}
+			if len(pending) > 0 {
+				if err = e.Apply(ctx, tx, pending); err != nil {
+					return err
+				}
 			}
 		}
 		done = len(items) < limit
@@ -101,4 +131,47 @@ func (e *Engine) Bootstrap(ctx context.Context, pool *pgxpool.Pool, limit int) (
 		return 0, err
 	}
 	return processed, nil
+}
+
+// Bound sparse probes by primary key even if an edition has very few members.
+// The next occupied ID skips gaps. A partial page certifies the probed interval
+// only. Empty pages are progress and the scheduler can yield after each one.
+func (e *Engine) bootstrapEdition(ctx context.Context, tx pgx.Tx, edition string, after, through int64, limit int) (int64, error) {
+	var end int64
+	if err := tx.QueryRow(ctx, `SELECT least($2::bigint, (SELECT id FROM wc.character_identity
+		WHERE id>$1 AND id<=$2 ORDER BY id LIMIT 1)+4095)`, after, through).Scan(&end); err != nil {
+		return 0, err
+	}
+	rows, err := tx.Query(ctx, `SELECT id FROM wc.character_identity
+		WHERE id>$1 AND id<=$2 AND edition=$3 ORDER BY id LIMIT $4`, after, end, edition, limit)
+	if err != nil {
+		return 0, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return 0, err
+	}
+	if len(ids) == limit {
+		end = ids[len(ids)-1]
+	}
+	items := make([]feed.Item, 0, len(ids))
+	for _, id := range ids {
+		items = append(items, feed.Item{Kind: "rolling_identity", Edition: edition, Key: strconv.FormatInt(id, 10)})
+	}
+	if len(items) > 0 {
+		if err = e.Apply(ctx, tx, items); err != nil {
+			return 0, err
+		}
+	}
+	if _, err = tx.Exec(ctx, `UPDATE wc.rolling_bootstrap SET through_identity=$1 WHERE id AND through_identity IS NULL`, through); err != nil {
+		return 0, err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE wc.rolling_edition_bootstrap SET after_identity=$2,done=($2::bigint=$3) WHERE edition=$1`, edition, end, through); err != nil {
+		return 0, err
+	}
+	if end == through {
+		_, err = tx.Exec(ctx, `UPDATE wc.job SET enabled=false WHERE name='rolling_bootstrap'
+			AND NOT EXISTS (SELECT FROM wc.rolling_edition_bootstrap WHERE NOT done)`)
+	}
+	return int64(len(items)), err
 }
