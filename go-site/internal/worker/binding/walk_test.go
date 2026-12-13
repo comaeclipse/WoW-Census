@@ -84,6 +84,25 @@ func TestBackfill(t *testing.T) {
 	}
 }
 
+func TestForeverChangePage(t *testing.T) {
+	d := testkit.New(t)
+	ctx := context.Background()
+	d.Exec(t, `INSERT INTO marketlens_import.forever_armory_profiles(region,character_id,name,full_name,slug,class_name,race_name,faction,fetched_at,run_id,profile_json,last_login_at)
+ SELECT 'us',i,'Test'||i,'Test '||i,'test-'||i,'Warrior','Orc','Horde',now(),1,'{}',now() FROM generate_series(1,130) i;
+ INSERT INTO marketlens_import.local_source_files(sha256,relative_path,source_modified_utc,bytes) VALUES('s','fixture','1970',1);
+ INSERT INTO marketlens_import.external_tw_characters(slug,name,source_sha256) VALUES('test','Test','s');`)
+	for _, want := range []int{128, 2, 1, 0} {
+		r, err := Step(ctx, d.Pool, 128, false)
+		if err != nil || r.Unresolved != want || r.Examined != want || r.Bound != 0 {
+			t.Fatal(want, r, err)
+		}
+	}
+	d.Exec(t, `UPDATE marketlens_import.forever_armory_profiles SET class_name='Mage' WHERE character_id=7`)
+	if r, err := Step(ctx, d.Pool, 32, false); err != nil || r.Unresolved != 1 {
+		t.Fatal(r, err)
+	}
+}
+
 func TestVerifiedForeverOwner(t *testing.T) {
 	d := testkit.New(t)
 	ctx := context.Background()

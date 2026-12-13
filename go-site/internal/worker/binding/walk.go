@@ -41,7 +41,6 @@ func Step(ctx context.Context, p *pgxpool.Pool, limit int, history bool) (Result
 			return err
 		}
 		if live {
-			limit = 1
 			res.Lane = "change"
 		} else {
 			if !history {
@@ -55,7 +54,33 @@ func Step(ctx context.Context, p *pgxpool.Pool, limit int, history bool) (Result
 		if !ok {
 			return fmt.Errorf("unregistered source %q", src)
 		}
-		rows, err := tx.Query(ctx, s.page(src, false, true), high, limit)
+		query := s.page(src, false, true)
+		var key any = high
+		if src == "forever_armory_profiles" {
+			key = src
+			// A bulk profile refresh can change hundreds of thousands of
+			// unbound rows. Only consider the bounded global queue head.
+			// Lock source rows before review rows, just as the writer does.
+			var lag bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM wc.feed_pending
+			 WHERE consumer NOT IN ('census_collections','rolling_activity') LIMIT 1 OFFSET 511)`).Scan(&lag); err != nil {
+				return err
+			}
+			if lag {
+				return fmt.Errorf("%w: foreground queue at least 512", sched.ErrDeferred)
+			}
+			query = `WITH head AS MATERIALIZED (
+			 SELECT src,k,queued_at FROM wc.binding_review WHERE reason='pending' ORDER BY queued_at,src LIMIT $2
+			), page AS MATERIALIZED (
+			 SELECT h.k AS pk,h.queued_at AS review_time,x.* FROM (SELECT * FROM head WHERE src=$1 OFFSET 0) h CROSS JOIN LATERAL (
+			  SELECT * FROM marketlens_import.forever_armory_profiles
+			  WHERE (region,character_id)=(h.k[1],h.k[2]::bigint) AND identity_id IS NULL
+			  LIMIT 1 FOR UPDATE) x
+			) SELECT p.pk,p.identity_id,` + s.projection + ` FROM page p ` + s.joins + " ORDER BY p.review_time"
+		} else {
+			limit = 1
+		}
+		rows, err := tx.Query(ctx, query, key, limit)
 		if err != nil {
 			return err
 		}
@@ -73,7 +98,17 @@ func Step(ctx context.Context, p *pgxpool.Pool, limit int, history bool) (Result
 			return nil
 		}
 		stats := map[string]*Result{}
+		var regions, ids []string
+		strongChecks := 0
 		for _, r := range rr {
+			// Strong evidence still goes through the scalar survivor and
+			// event checks. Cap downstream writes and leave the rest queued.
+			if r.strong != nil {
+				if strongChecks == 8 {
+					break
+				}
+				strongChecks++
+			}
 			pos = r.key
 			ed := edition(src, pos)
 			if stats[ed] == nil {
@@ -90,6 +125,12 @@ func Step(ctx context.Context, p *pgxpool.Pool, limit int, history bool) (Result
 				return err
 			}
 			if id == 0 {
+				if src == "forever_armory_profiles" && reason == "missing_evidence" {
+					regions = append(regions, pos[0])
+					ids = append(ids, pos[1])
+					a.Unresolved++
+					continue
+				}
 				if reason == "ambiguous" {
 					a.Ambiguous++
 				} else {
@@ -118,6 +159,17 @@ func Step(ctx context.Context, p *pgxpool.Pool, limit int, history bool) (Result
 				return err
 			}
 			a.Bound++
+		}
+		if len(ids) > 0 {
+			tag, err := tx.Exec(ctx, `UPDATE wc.binding_review q SET reason='missing_evidence'
+			 FROM unnest($1::text[],$2::text[]) AS m(region,id)
+			 WHERE q.src='forever_armory_profiles' AND q.k=ARRAY[m.region,m.id] AND q.reason='pending'`, regions, ids)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != int64(len(ids)) {
+				return fmt.Errorf("profile review changed during binding")
+			}
 		}
 		for ed, a := range stats {
 			res.Examined += a.Examined

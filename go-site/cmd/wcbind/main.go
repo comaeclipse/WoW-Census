@@ -93,7 +93,7 @@ func run() error {
 		}
 		log.Printf("page=%d size=%d db_ms=%d elapsed_ms=%d %+v", i+1, batch, elapsed.Milliseconds(), time.Since(started).Milliseconds(), r)
 		delay := 100 * time.Millisecond
-		if r.Lane != "change" {
+		if r.Lane != "change" || r.Source == "forever_armory_profiles" {
 			batch, delay = pace(batch, elapsed)
 		}
 		time.Sleep(delay)
