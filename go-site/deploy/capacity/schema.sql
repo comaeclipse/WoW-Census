@@ -2,6 +2,11 @@ BEGIN;
 SET LOCAL lock_timeout='250ms';
 CREATE SCHEMA IF NOT EXISTS wc_capacity;
 REVOKE ALL ON SCHEMA wc_capacity FROM PUBLIC;
+CREATE TABLE IF NOT EXISTS wc_capacity.backup_status (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+ enrolled timestamptz NOT NULL DEFAULT clock_timestamp(),
+ generation text, captured timestamptz, verified timestamptz, digest text
+);
 CREATE TABLE IF NOT EXISTS wc_capacity.sample (
  ts timestamptz PRIMARY KEY, root_free bigint, volume_free bigint,
  root_used bigint, volume_used bigint, spool bigint, logs bigint, recovery bigint,

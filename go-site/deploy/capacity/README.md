@@ -24,6 +24,16 @@ Warnings enter the existing wc.alert_event outbox at 20 GiB root or 15 GiB volum
 
 ## Backup and restore
 
+The installed [PC procedure](../../../tools/go-recovery/README.md) captures
+the Go cluster with the PostgreSQL 17 Windows client, streamed WAL and
+server-side zstd. Restoration, manifest checking and WAL parsing use
+PostgreSQL 16 on isolated Linux. Enroll the PC once by inserting the
+singleton default row in wc_capacity.backup_status. The capacity timer
+alerts if no verified capture within 36 hours is recorded. This is distinct
+from backup task exit status. A missed or failed run cannot advance the
+server receipt. An error after successful restoration, including rotation,
+can still cause a failed PC task with a valid server receipt.
+
 The older tools/stream-live-backup.py targets the former host and a single stdout archive. It cannot verify this Go cluster. Do not count an image of root alone, an old seed manifest, or a schema-only export as a current backup. Current mapping is vol_pgdata, OID 5867957, /mnt/pgdata/pg16_tblspc. Resolve OIDs afresh on every backup.
 
 For a physical backup use a PostgreSQL 16 pg_basebackup client on the existing authorized backup destination with enough space. Stream through the approved connection. Use a new empty protected directory, tar directory output, included streamed WAL, SHA-256 manifest and the normal spread checkpoint. Never stage the full cluster on either production disk. Example options for an already configured backup-side libpq connection to the Go primary follow.

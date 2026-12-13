@@ -89,6 +89,12 @@ def run():
         last,now=c.fetchone()
         stale=last is not None and (now-last).total_seconds()>5400
         alarm(c,'collector',int(stale),'Hourly storage samples more than 90 minutes stale. Check wc-capacity.timer.')
+        c.execute("""SELECT coalesce(captured,enrolled) < now()-interval '36 hours'
+                     FROM wc_capacity.backup_status WHERE singleton""")
+        row=c.fetchone()
+        if row:
+            alarm(c,'backup',2 if row[0] else 0,
+                  'No restored Go PG16 recovery point captured within 36 hours. Check PC backup task and private logs.')
     if not mounted:
         raise RuntimeError('volume unavailable')
     if last and now.replace(minute=0,second=0,microsecond=0)<=last and '--baseline' not in sys.argv:

@@ -463,3 +463,33 @@ for peer rechecks. Preserve the foreground queue guard.
   audit before checking off recovery. A synthetic drill alone cannot pass.
 - [ ] Rolling capture, publication, legacy job retirement and post-cutover
   observation remain open. All three legacy windows were healthy at 15:20.
+
+### December 13 UTC, change lane and recovery checkpoint
+
+- [x] Preserve the [discovery comparison and cost estimate](../recovery-evidence/discovery-2026-12-13.md).
+  The eight dated PHP totals are separate from live Go and from census
+  survivors. No roster replay or homepage count change.
+- [x] Go-only bundle pacing in cd100f94. The older uploaded bulk code
+  produced a feed spike above 100,000, then the five-minute age guard.
+  Submission checks recovered at 15:34:20 and 15:40:41 respectively.
+  Verify future uploads use the paced version. Keep both safeguards.
+- [x] Staged 2056 at 15:52 UTC. Scoped admission is still off. Worker
+  a3a777ad is a candidate only. The running 4d6c47eb worker remains
+  unchanged. No edition passed all source coverage gates at inspection.
+- [x] 2057 alone retained the name type's C collation. 2058 (eb1738ff)
+  explicitly uses the index collation. First 544 production trigger calls
+  averaged 0.494 ms and five shared hits versus 87.896 ms and 8,263.
+  wcbind-v8 (1924a6ad) entered on the existing timer at 15:54 UTC.
+  SHA-256 9cdb0c972956253eb18c56bad27554cc29183e6f1365903f914cae94c92b781a.
+  Limit eight normal profile changes per transaction, same survivor,
+  event and quarantine checks. For rollback disable only the
+  80-profile-page.conf override and reload systemd for the next timer
+  run. Keep checkpoints, audit and review rows. Function rollback requires
+  a reviewed forward migration using the 2049 definition. Expect slower
+  ticket clearance. Nine PG16 binding tests, 26 rolling, 16 scheduler
+  and all feed tests passed locally.
+- [x] [PC backup schedule and alerts](../../tools/go-recovery/README.md)
+  registered. First native capture ended at 23E/5650D670 on timeline 2.
+  Temporary slot and login gone. The copy predates 2056–2058. Check the
+  migration ledger and capacity schema before restoring service.
+  Do not count a completed transfer as a restore.
