@@ -28,8 +28,16 @@ const (
 	packBudget    = 40 * time.Second // no new round after this
 )
 
+// Bootstrap batch sizes (variables so tests can shrink them to exercise
+// multi-transaction cursor resumption).
+var (
+	packBootstrapBatch = 500
+	packInspectBatch   = 1000
+)
+
 // errPackRebuild signals that foldPackEdition rolled back so the edition can
-// be rebuilt cleanly from a snapshot (no state yet, or a mode transition).
+// be rebuilt cleanly via the bounded bootstrap cursor (no state yet, or a mode
+// transition).
 var errPackRebuild = errors.New("pack edition needs bootstrap")
 
 var talentFields = []string{"classFile", "race", "", "faction", "classification", "provenance"}
@@ -37,16 +45,34 @@ var gearFields = []string{"classFile", "race", "", "faction"}
 
 func foldPack(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 	var n int64
-	var bootDone bool
-	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wc.serve_pack_bootstrap WHERE name = 'initial')`).Scan(&bootDone); err != nil {
+	deadline := time.Now().Add(packBudget)
+
+	// Resume any in-progress per-edition bootstrap cursor first.
+	var curEd string
+	err := pool.QueryRow(ctx, `SELECT edition FROM wc.serve_pack_bootstrap_cursor ORDER BY edition LIMIT 1`).Scan(&curEd)
+	if err == nil {
+		k, berr := bootstrapPackEdition(ctx, pool, curEd, deadline)
+		n += k
+		if berr != nil {
+			return n, berr
+		}
+		if !time.Now().Before(deadline) {
+			return n, nil
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return 0, err
 	}
-	if !bootDone {
-		return bootstrapPackAll(ctx, pool)
+
+	var bootDone bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wc.serve_pack_bootstrap WHERE name = 'initial')`).Scan(&bootDone); err != nil {
+		return n, err
 	}
-	deadline := time.Now().Add(packBudget)
+	if !bootDone {
+		k, berr := bootstrapPackAll(ctx, pool, deadline)
+		return n + k, berr
+	}
 	for time.Now().Before(deadline) {
-		k, more, err := foldPackRound(ctx, pool)
+		k, more, err := foldPackRound(ctx, pool, deadline)
 		n += k
 		if err != nil || !more {
 			return n, err
@@ -59,9 +85,9 @@ func foldPack(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 }
 
 // bootstrapPackAll bootstraps every edition not yet in wc.serve_pack_state,
-// yielding between editions on pressure or time budget so partial progress is
-// durable and resumable across runs.
-func bootstrapPackAll(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+// yielding between editions and batches on pressure or time budget so partial
+// progress is durable and resumable across runs.
+func bootstrapPackAll(ctx context.Context, pool *pgxpool.Pool, deadline time.Time) (int64, error) {
 	eds, err := packEditions(ctx, pool)
 	if err != nil {
 		return 0, err
@@ -79,7 +105,6 @@ func bootstrapPackAll(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 		done[ed] = true
 	}
 	var n int64
-	deadline := time.Now().Add(packBudget)
 	for _, ed := range eds {
 		if done[ed] {
 			continue
@@ -92,10 +117,18 @@ func bootstrapPackAll(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 				return n, nil
 			}
 		}
-		k, err := bootstrapPackEdition(ctx, pool, ed)
+		k, err := bootstrapPackEdition(ctx, pool, ed, deadline)
 		n += k
 		if err != nil {
 			return n, err
+		}
+		// Check whether this edition finished or paused at deadline.
+		var stillActive bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wc.serve_pack_bootstrap_cursor WHERE edition = $1)`, ed).Scan(&stillActive); err != nil {
+			return n, err
+		}
+		if stillActive {
+			return n, nil
 		}
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO wc.serve_pack_bootstrap (name) VALUES ('initial') ON CONFLICT DO NOTHING`); err != nil {
@@ -124,7 +157,7 @@ type packChange struct {
 	src, key string
 }
 
-func foldPackRound(ctx context.Context, pool *pgxpool.Pool) (int64, bool, error) {
+func foldPackRound(ctx context.Context, pool *pgxpool.Pool, deadline time.Time) (int64, bool, error) {
 	rows, err := pool.Query(ctx, `SELECT id, src, edition, key FROM wc.serve_pack_change ORDER BY id LIMIT $1`, packReadLimit)
 	if err != nil {
 		return 0, false, err
@@ -159,7 +192,7 @@ func foldPackRound(ctx context.Context, pool *pgxpool.Pool) (int64, bool, error)
 			return err
 		})
 		if errors.Is(err, errPackRebuild) {
-			k, err = bootstrapPackEdition(ctx, pool, ed)
+			k, err = bootstrapPackEdition(ctx, pool, ed, deadline)
 			n += k
 			if err != nil {
 				return n, false, err
@@ -176,19 +209,22 @@ func foldPackRound(ctx context.Context, pool *pgxpool.Pool) (int64, bool, error)
 
 type packState struct {
 	talents, gear string
+	published     bool
 	ok            bool
 }
 
 func loadPackState(ctx context.Context, tx pgx.Tx, edition string) (packState, error) {
 	var st packState
-	rows, err := tx.Query(ctx, `SELECT page, mode FROM wc.serve_pack_state WHERE source_game = $1`, edition)
+	rows, err := tx.Query(ctx, `SELECT page, mode, published FROM wc.serve_pack_state WHERE source_game = $1`, edition)
 	if err != nil {
 		return st, err
 	}
 	defer rows.Close()
+	pubCount := 0
 	for rows.Next() {
 		var page, mode string
-		if err := rows.Scan(&page, &mode); err != nil {
+		var pub bool
+		if err := rows.Scan(&page, &mode, &pub); err != nil {
 			return st, err
 		}
 		if page == "talents" {
@@ -196,8 +232,12 @@ func loadPackState(ctx context.Context, tx pgx.Tx, edition string) (packState, e
 		} else {
 			st.gear = mode
 		}
+		if pub {
+			pubCount++
+		}
 	}
 	st.ok = st.talents != "" && st.gear != ""
+	st.published = st.ok && pubCount == 2
 	return st, rows.Err()
 }
 
@@ -330,7 +370,9 @@ func foldPackEdition(ctx context.Context, tx pgx.Tx, edition string, changes []p
 			edition, page, time.Now().Unix()); err != nil {
 			return n, err
 		}
-		inval = append(inval, "skin:"+page+":"+edition)
+		if st.published {
+			inval = append(inval, "skin:"+page+":"+edition)
+		}
 	}
 	return n, feed.Invalidate(ctx, tx, "page", inval)
 }
@@ -919,129 +961,414 @@ func recomputeGear(ctx context.Context, tx pgx.Tx, edition string, part int16, k
 	return writeKeyed(ctx, tx, edition, "gear", part, keys, gearRows(pack))
 }
 
-// bootstrapPackEdition rebuilds one edition's pages, windows and dictionaries
-// from one snapshot. Log rows that snapshot sees are covered and deleted;
-// later ones stay for the fold. The edition is watched for Armory changes
-// before the snapshot, so none is missed.
-func bootstrapPackEdition(ctx context.Context, pool *pgxpool.Pool, edition string) (int64, error) {
+type bootstrapCursor struct {
+	phase, cursorKey, tmode, gmode string
+}
+
+// bootstrapPackEdition builds or rebuilds one edition's pages, windows and
+// dictionaries in bounded transactions under the shared bootstrap slot, using
+// a durable cursor in wc.serve_pack_bootstrap_cursor. Any concurrent writes
+// that commit after the init step remain in wc.serve_pack_change and are
+// folded immediately after finalize, so no concurrent update is ever missed.
+func bootstrapPackEdition(ctx context.Context, pool *pgxpool.Pool, edition string, deadline time.Time) (int64, error) {
 	release, err := sched.HoldBootstrap(ctx)
 	if err != nil {
 		return 0, err
 	}
 	defer release()
-	if _, err := pool.Exec(ctx, `INSERT INTO wc.serve_pack_watch (edition) VALUES ($1) ON CONFLICT DO NOTHING`, edition); err != nil {
-		return 0, err
+
+	var total int64
+	for {
+		var wrote int64
+		var done bool
+		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			var serr error
+			wrote, done, serr = bootstrapPackStep(ctx, tx, edition)
+			return serr
+		})
+		total += wrote
+		if err != nil {
+			return total, fmt.Errorf("serve_pack_fold bootstrap %s: %w", edition, err)
+		}
+		if done {
+			return total, nil
+		}
+		if err := sched.Yield(ctx); err != nil {
+			return total, err
+		}
+		if !deadline.IsZero() && !time.Now().Before(deadline) {
+			return total, nil
+		}
 	}
-	var n int64
-	err = pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '10min'`); err != nil {
-			return err
-		}
-		for _, table := range []string{"wc.serve_pack_change", "wc.serve_pack_member", "wc.serve_pack_inspect"} {
-			if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE edition = $1`, edition); err != nil {
-				return err
-			}
-		}
-		for _, table := range []string{"wc.serve_pack_row", "wc.serve_pack_dict", "wc.serve_pack_state"} {
-			if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE source_game = $1`, edition); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO wc.serve_pack_inspect (edition, guid, rank_all, rank_gear)
-			SELECT $1, guid, max(wc.serve_pack_rank(inspected_at, true)),
-			       CASE WHEN bool_or(`+inspectHasGear+`) THEN max(wc.serve_pack_rank(inspected_at, false)) FILTER (WHERE `+inspectHasGear+`) END
-			  FROM marketlens_import.character_inspects WHERE source_game = $1 GROUP BY guid`, edition); err != nil && !missingRelation(err) {
-			return err
-		}
-		tmode, talents, names, err := readTalentBuilds(ctx, tx, edition)
-		if err != nil {
-			return err
-		}
-		gmode, gear, err := readGearBuilds(ctx, tx, edition, true)
-		if err != nil {
-			return err
-		}
-		segs := []string{"inspect_gear"}
-		if tmode == modeRaw {
-			segs = append(segs, "inspect_all")
-		}
-		if tmode == modeRaw || gmode == modeArmory {
-			segs = append(segs, "armory")
-		}
-		for _, seg := range segs {
-			lim := inspectPackLimit
-			if seg == "armory" {
-				lim = armoryPackLimit
-			}
-			if _, _, err := rebuildWindow(ctx, tx, edition, seg, lim); err != nil {
-				return err
-			}
-		}
-		now := time.Now().Unix()
-		for _, p := range []struct {
-			page, mode string
-			fields     []string
-			rows       []packRow
-		}{
-			{"talents", tmode, talentFields, talentRows(talents, names)},
-			{"gear", gmode, gearFields, gearRows(gear)},
-		} {
-			if err := checkOrder(p.page, p.rows); err != nil {
-				return err
-			}
-			k, err := copyPackRows(ctx, tx, edition, p.page, p.fields, p.rows)
-			if err != nil {
-				return err
-			}
-			n += k
-			if _, err := tx.Exec(ctx, `INSERT INTO wc.serve_pack_state (source_game, page, mode, last_t) VALUES ($1,$2,$3,$4)`,
-				edition, p.page, p.mode, now); err != nil {
-				return err
-			}
-		}
-		done := backfillDone(ctx, tx, edition)
-		if done && tmode != modeRaw && gmode != modeArmory {
-			if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_pack_watch WHERE edition = $1`, edition); err != nil {
-				return err
-			}
-		}
-		return feed.Invalidate(ctx, tx, "page", []string{"skin:talents:" + edition, "skin:gear:" + edition})
-	})
+}
+
+func choosePackModes(ctx context.Context, tx pgx.Tx, edition string) (tmode, gmode string, err error) {
+	var done, seenAny, appliedAny bool
+	err = tx.QueryRow(ctx, `SELECT
+		coalesce((SELECT done FROM wc.serve_item_backfill WHERE edition = $1), false),
+		EXISTS (SELECT 1 FROM wc_serve.profile_seen WHERE edition = $1),
+		EXISTS (SELECT 1 FROM wc.serve_item_applied WHERE edition = $1)`, edition).Scan(&done, &seenAny, &appliedAny)
 	if err != nil {
-		return n, fmt.Errorf("serve_pack_fold bootstrap %s: %w", edition, err)
+		return "", "", err
 	}
-	return n, nil
+	if done {
+		if seenAny {
+			tmode = modeSeen
+		} else {
+			tmode = modeRaw
+		}
+		if appliedAny {
+			gmode = modeApplied
+		} else {
+			gmode = modeArmory
+		}
+		return tmode, gmode, nil
+	}
+	return modeRaw, modeArmory, nil
 }
 
-// checkOrder verifies that the full build's row order is (part, ord) order
-// and that each part has one row per key, which the keyed rows rely on.
-func checkOrder(page string, rows []packRow) error {
-	seen := map[string]bool{}
-	for i, r := range rows {
-		id := strconv.Itoa(int(r.part)) + "\x00" + r.key
-		if seen[id] {
-			return fmt.Errorf("%s: key %q twice in part %d", page, r.key, r.part)
+func bootstrapPackStep(ctx context.Context, tx pgx.Tx, edition string) (int64, bool, error) {
+	var cur bootstrapCursor
+	err := tx.QueryRow(ctx, `SELECT phase, cursor_key, tmode, gmode FROM wc.serve_pack_bootstrap_cursor WHERE edition = $1`, edition).
+		Scan(&cur.phase, &cur.cursorKey, &cur.tmode, &cur.gmode)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return bootstrapInitStep(ctx, tx, edition)
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	switch cur.phase {
+	case "inspect_ranks":
+		return bootstrapInspectRanksStep(ctx, tx, edition, cur)
+	case "armory_window":
+		return bootstrapArmoryWindowStep(ctx, tx, edition, cur)
+	case "talents_p0":
+		return bootstrapTalentsP0Step(ctx, tx, edition, cur)
+	case "talents_p1":
+		return bootstrapTalentsP1Step(ctx, tx, edition, cur)
+	case "gear_p0":
+		return bootstrapGearP0Step(ctx, tx, edition, cur)
+	case "gear_p1":
+		return bootstrapGearP1Step(ctx, tx, edition, cur)
+	case "finalize":
+		return bootstrapFinalizeStep(ctx, tx, edition, cur)
+	default:
+		return 0, false, fmt.Errorf("unknown bootstrap phase %q", cur.phase)
+	}
+}
+
+func advanceCursor(ctx context.Context, tx pgx.Tx, edition, phase, cursorKey string) error {
+	_, err := tx.Exec(ctx, `UPDATE wc.serve_pack_bootstrap_cursor
+		SET phase = $2, cursor_key = $3, updated_at = now()
+		WHERE edition = $1`, edition, phase, cursorKey)
+	return err
+}
+
+func bootstrapInitStep(ctx context.Context, tx pgx.Tx, edition string) (int64, bool, error) {
+	if _, err := tx.Exec(ctx, `INSERT INTO wc.serve_pack_watch (edition) VALUES ($1) ON CONFLICT DO NOTHING`, edition); err != nil {
+		return 0, false, err
+	}
+	// Delete only already-committed change rows; any concurrent write that
+	// commits after this transaction stays in wc.serve_pack_change and is
+	// folded immediately after finalize.
+	if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_pack_change WHERE edition = $1`, edition); err != nil {
+		return 0, false, err
+	}
+	for _, table := range []string{"wc.serve_pack_member", "wc.serve_pack_inspect"} {
+		if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE edition = $1`, edition); err != nil {
+			return 0, false, err
 		}
-		seen[id] = true
-		if i > 0 {
-			p := rows[i-1]
-			if p.part > r.part || (p.part == r.part && p.ord >= r.ord) {
-				return fmt.Errorf("%s: row %d (%d %q) not after (%d %q)", page, i, r.part, r.ord, p.part, p.ord)
+	}
+	var wasPublished bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wc.serve_pack_state WHERE source_game = $1 AND published = true)`, edition).Scan(&wasPublished); err != nil {
+		return 0, false, err
+	}
+	if !wasPublished {
+		for _, table := range []string{"wc.serve_pack_row", "wc.serve_pack_dict"} {
+			if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE source_game = $1`, edition); err != nil {
+				return 0, false, err
 			}
 		}
 	}
-	return nil
+	tmode, gmode, err := choosePackModes(ctx, tx, edition)
+	if err != nil {
+		return 0, false, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO wc.serve_pack_bootstrap_cursor (edition, phase, cursor_key, tmode, gmode)
+		VALUES ($1, 'inspect_ranks', '', $2, $3)
+		ON CONFLICT (edition) DO UPDATE SET phase = 'inspect_ranks', cursor_key = '', tmode = excluded.tmode, gmode = excluded.gmode, updated_at = now()`,
+		edition, tmode, gmode); err != nil {
+		return 0, false, err
+	}
+	return 0, false, nil
 }
 
-func copyPackRows(ctx context.Context, tx pgx.Tx, edition, page string, fields []string, rows []packRow) (int64, error) {
-	if err := resolveDict(ctx, tx, edition, page, fields, rows); err != nil {
-		return 0, err
+func bootstrapInspectRanksStep(ctx context.Context, tx pgx.Tx, edition string, cur bootstrapCursor) (int64, bool, error) {
+	var guids []string
+	rows, err := tx.Query(ctx, `SELECT DISTINCT guid COLLATE "C" AS guid FROM marketlens_import.character_inspects
+		WHERE source_game = $1 AND guid <> '' AND guid COLLATE "C" > $2
+		ORDER BY guid COLLATE "C" LIMIT $3`, edition, cur.cursorKey, packInspectBatch)
+	if err != nil {
+		if !missingRelation(err) {
+			return 0, false, err
+		}
+	} else {
+		guids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return 0, false, err
+		}
 	}
-	src := make([][]any, len(rows))
-	for i, r := range rows {
-		src[i] = []any{edition, page, r.part, r.key, r.ord, r.armory, r.refs32, r.hybrid, r.talents32, r.slots, r.items32, r.enchants}
+	if len(guids) > 0 {
+		if err := refreshInspectRanks(ctx, tx, edition, guids); err != nil {
+			return 0, false, err
+		}
 	}
-	return tx.CopyFrom(ctx, pgx.Identifier{"wc", "serve_pack_row"},
-		[]string{"source_game", "page", "part", "src_key", "ord", "armory", "refs", "hybrid", "talents", "slots", "items", "enchants"},
-		pgx.CopyFromRows(src))
+	if len(guids) == packInspectBatch {
+		return int64(len(guids)), false, advanceCursor(ctx, tx, edition, "inspect_ranks", guids[len(guids)-1])
+	}
+	if _, _, err := rebuildWindow(ctx, tx, edition, "inspect_gear", inspectPackLimit); err != nil {
+		return int64(len(guids)), false, err
+	}
+	if cur.tmode == modeRaw {
+		if _, _, err := rebuildWindow(ctx, tx, edition, "inspect_all", inspectPackLimit); err != nil {
+			return int64(len(guids)), false, err
+		}
+	}
+	return int64(len(guids)), false, advanceCursor(ctx, tx, edition, "armory_window", "")
+}
+
+func bootstrapArmoryWindowStep(ctx context.Context, tx pgx.Tx, edition string, cur bootstrapCursor) (int64, bool, error) {
+	if cur.tmode == modeRaw || cur.gmode == modeArmory {
+		if _, _, err := rebuildWindow(ctx, tx, edition, "armory", armoryPackLimit); err != nil {
+			return 0, false, err
+		}
+	}
+	return 0, false, advanceCursor(ctx, tx, edition, "talents_p0", "")
+}
+
+func bootstrapTalentsP0Step(ctx context.Context, tx pgx.Tx, edition string, cur bootstrapCursor) (int64, bool, error) {
+	var rows pgx.Rows
+	var err error
+	seg := ""
+	if cur.tmode == modeSeen {
+		rows, err = tx.Query(ctx, `SELECT key FROM wc_serve.profile_seen
+			WHERE edition = $1 AND key COLLATE "C" > $2 ORDER BY key COLLATE "C" LIMIT $3`,
+			edition, cur.cursorKey, packBootstrapBatch)
+	} else {
+		seg = "armory"
+		rows, err = tx.Query(ctx, `SELECT key FROM wc.serve_pack_member
+			WHERE edition = $1 AND seg = 'armory' AND key COLLATE "C" > $2 ORDER BY key COLLATE "C" LIMIT $3`,
+			edition, cur.cursorKey, packBootstrapBatch)
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	batch, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, false, err
+	}
+	var wrote int64
+	if len(batch) > 0 {
+		if wrote, err = recomputeTalents(ctx, tx, edition, 0, batch, seg); err != nil {
+			return wrote, false, err
+		}
+	}
+	if len(batch) == packBootstrapBatch {
+		return wrote, false, advanceCursor(ctx, tx, edition, "talents_p0", batch[len(batch)-1])
+	}
+	nextPhase := "gear_p0"
+	if cur.tmode == modeRaw {
+		nextPhase = "talents_p1"
+	}
+	return wrote, false, advanceCursor(ctx, tx, edition, nextPhase, "")
+}
+
+func bootstrapTalentsP1Step(ctx context.Context, tx pgx.Tx, edition string, cur bootstrapCursor) (int64, bool, error) {
+	rows, err := tx.Query(ctx, `SELECT key FROM wc.serve_pack_member
+		WHERE edition = $1 AND seg = 'inspect_all' AND key COLLATE "C" > $2 ORDER BY key COLLATE "C" LIMIT $3`,
+		edition, cur.cursorKey, packBootstrapBatch)
+	if err != nil {
+		return 0, false, err
+	}
+	batch, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, false, err
+	}
+	var wrote int64
+	if len(batch) > 0 {
+		if wrote, err = recomputeTalents(ctx, tx, edition, 1, batch, "inspect_all"); err != nil {
+			return wrote, false, err
+		}
+	}
+	if len(batch) == packBootstrapBatch {
+		return wrote, false, advanceCursor(ctx, tx, edition, "talents_p1", batch[len(batch)-1])
+	}
+	return wrote, false, advanceCursor(ctx, tx, edition, "gear_p0", "")
+}
+
+func bootstrapGearP0Step(ctx context.Context, tx pgx.Tx, edition string, cur bootstrapCursor) (int64, bool, error) {
+	var rows pgx.Rows
+	var err error
+	seg := ""
+	if cur.gmode == modeApplied {
+		rows, err = tx.Query(ctx, `SELECT DISTINCT identity COLLATE "C" AS identity FROM wc.serve_item_applied
+			WHERE edition = $1 AND identity COLLATE "C" > $2 ORDER BY identity COLLATE "C" LIMIT $3`,
+			edition, cur.cursorKey, packBootstrapBatch)
+	} else {
+		seg = "armory"
+		rows, err = tx.Query(ctx, `SELECT key FROM wc.serve_pack_member
+			WHERE edition = $1 AND seg = 'armory' AND key COLLATE "C" > $2 ORDER BY key COLLATE "C" LIMIT $3`,
+			edition, cur.cursorKey, packBootstrapBatch)
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	batch, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, false, err
+	}
+	var wrote int64
+	if len(batch) > 0 {
+		if wrote, err = recomputeGear(ctx, tx, edition, 0, batch, seg); err != nil {
+			return wrote, false, err
+		}
+	}
+	if len(batch) == packBootstrapBatch {
+		return wrote, false, advanceCursor(ctx, tx, edition, "gear_p0", batch[len(batch)-1])
+	}
+	return wrote, false, advanceCursor(ctx, tx, edition, "gear_p1", "")
+}
+
+func bootstrapGearP1Step(ctx context.Context, tx pgx.Tx, edition string, cur bootstrapCursor) (int64, bool, error) {
+	rows, err := tx.Query(ctx, `SELECT key FROM wc.serve_pack_member
+		WHERE edition = $1 AND seg = 'inspect_gear' AND key COLLATE "C" > $2 ORDER BY key COLLATE "C" LIMIT $3`,
+		edition, cur.cursorKey, packBootstrapBatch)
+	if err != nil {
+		return 0, false, err
+	}
+	batch, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, false, err
+	}
+	var wrote int64
+	if len(batch) > 0 {
+		if wrote, err = recomputeGear(ctx, tx, edition, 1, batch, "inspect_gear"); err != nil {
+			return wrote, false, err
+		}
+	}
+	if len(batch) == packBootstrapBatch {
+		return wrote, false, advanceCursor(ctx, tx, edition, "gear_p1", batch[len(batch)-1])
+	}
+	return wrote, false, advanceCursor(ctx, tx, edition, "finalize", "")
+}
+
+func bootstrapFinalizeStep(ctx context.Context, tx pgx.Tx, edition string, cur bootstrapCursor) (int64, bool, error) {
+	done := backfillDone(ctx, tx, edition)
+	if !done {
+		if cur.tmode == modeRaw {
+			var rawAny, seenAny bool
+			if err := tx.QueryRow(ctx, `SELECT
+				EXISTS (SELECT 1 FROM wc.serve_pack_row WHERE source_game = $1 AND page = 'talents'),
+				EXISTS (SELECT 1 FROM wc_serve.profile_seen WHERE edition = $1)`, edition).Scan(&rawAny, &seenAny); err != nil {
+				return 0, false, err
+			}
+			if !rawAny && seenAny {
+				_, err := tx.Exec(ctx, `UPDATE wc.serve_pack_bootstrap_cursor
+					SET tmode = $2, phase = 'talents_p0', cursor_key = '', updated_at = now() WHERE edition = $1`, edition, modeSeen)
+				return 0, false, err
+			}
+		}
+		if cur.gmode == modeArmory {
+			var armoryAny, appliedAny bool
+			if err := tx.QueryRow(ctx, `SELECT
+				EXISTS (SELECT 1 FROM wc.serve_pack_row WHERE source_game = $1 AND page = 'gear' AND part = 0),
+				EXISTS (SELECT 1 FROM wc.serve_item_applied WHERE edition = $1)`, edition).Scan(&armoryAny, &appliedAny); err != nil {
+				return 0, false, err
+			}
+			if !armoryAny && appliedAny {
+				_, err := tx.Exec(ctx, `UPDATE wc.serve_pack_bootstrap_cursor
+					SET gmode = $2, phase = 'gear_p0', cursor_key = '', updated_at = now() WHERE edition = $1`, edition, modeApplied)
+				return 0, false, err
+			}
+		}
+	}
+	// Prune obsolete rows only when rebuilding an already-published edition
+	// across a mode transition (unpublished initial bootstraps already cleared
+	// serve_pack_row in init). Use EXCEPT so PG plans a linear hash/merge diff
+	// even before autovacuum ANALYZE runs.
+	var wasPublished bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wc.serve_pack_state WHERE source_game = $1 AND published = true)`, edition).Scan(&wasPublished); err != nil {
+		return 0, false, err
+	}
+	if wasPublished {
+		prune := func(page string, part int16, keepSQL string) error {
+			_, err := tx.Exec(ctx, `WITH dead AS (
+				SELECT src_key FROM wc.serve_pack_row WHERE source_game = $1 AND page = $2 AND part = $3
+				EXCEPT `+keepSQL+`
+			) DELETE FROM wc.serve_pack_row r USING dead d
+			WHERE r.source_game = $1 AND r.page = $2 AND r.part = $3 AND r.src_key = d.src_key`, edition, page, part)
+			return err
+		}
+		if cur.tmode == modeSeen {
+			if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_pack_row WHERE source_game = $1 AND page = 'talents' AND part = 1`, edition); err != nil {
+				return 0, false, err
+			}
+			if err := prune("talents", 0, `SELECT key FROM wc_serve.profile_seen WHERE edition = $1`); err != nil {
+				return 0, false, err
+			}
+		} else {
+			if err := prune("talents", 0, `SELECT key FROM wc.serve_pack_member WHERE edition = $1 AND seg = 'armory'`); err != nil {
+				return 0, false, err
+			}
+			if err := prune("talents", 1, `SELECT key FROM wc.serve_pack_member WHERE edition = $1 AND seg = 'inspect_all'`); err != nil {
+				return 0, false, err
+			}
+		}
+		if cur.gmode == modeApplied {
+			if err := prune("gear", 0, `SELECT identity FROM wc.serve_item_applied WHERE edition = $1`); err != nil {
+				return 0, false, err
+			}
+		} else {
+			if err := prune("gear", 0, `SELECT key FROM wc.serve_pack_member WHERE edition = $1 AND seg = 'armory'`); err != nil {
+				return 0, false, err
+			}
+		}
+		if err := prune("gear", 1, `SELECT key FROM wc.serve_pack_member WHERE edition = $1 AND seg = 'inspect_gear'`); err != nil {
+			return 0, false, err
+		}
+	}
+
+	now := time.Now().Unix()
+	var sitePublished bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wc.serve_pack_bootstrap WHERE name = 'published')`).Scan(&sitePublished); err != nil {
+		return 0, false, err
+	}
+	var published bool
+	for _, p := range []struct{ page, mode string }{{"talents", cur.tmode}, {"gear", cur.gmode}} {
+		var pub bool
+		if err := tx.QueryRow(ctx, `INSERT INTO wc.serve_pack_state (source_game, page, mode, last_t, published)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (source_game, page) DO UPDATE SET mode = excluded.mode, last_t = excluded.last_t,
+				published = wc.serve_pack_state.published OR excluded.published
+			RETURNING published`, edition, p.page, p.mode, now, sitePublished).Scan(&pub); err != nil {
+			return 0, false, err
+		}
+		if pub {
+			published = true
+		}
+	}
+	if done && cur.tmode != modeRaw && cur.gmode != modeArmory {
+		if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_pack_watch WHERE edition = $1`, edition); err != nil {
+			return 0, false, err
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_pack_bootstrap_cursor WHERE edition = $1`, edition); err != nil {
+		return 0, false, err
+	}
+	if published {
+		if err := feed.Invalidate(ctx, tx, "page", []string{"skin:talents:" + edition, "skin:gear:" + edition}); err != nil {
+			return 0, false, err
+		}
+	}
+	return 0, true, nil
 }

@@ -34,10 +34,20 @@ CREATE TABLE wc.serve_pack_change (
     key     text NOT NULL
 );
 
--- One-time bootstrap completion markers.
+-- One-time bootstrap completion markers and durable per-edition cursor.
 CREATE TABLE wc.serve_pack_bootstrap (
     name    text PRIMARY KEY,
     done_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE wc.serve_pack_bootstrap_cursor (
+    edition    text PRIMARY KEY,
+    phase      text NOT NULL CHECK (phase IN ('init', 'inspect_ranks', 'armory_window', 'talents_p0', 'talents_p1', 'gear_p0', 'gear_p1', 'finalize')),
+    cursor_key text COLLATE "C" NOT NULL DEFAULT '',
+    tmode      text NOT NULL DEFAULT '',
+    gmode      text NOT NULL DEFAULT '',
+    started_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
 );
 
 -- Editions whose Armory windows are read; other editions log no Armory changes.
@@ -53,6 +63,7 @@ CREATE TABLE wc.serve_pack_state (
     page        text NOT NULL CHECK (page IN ('talents', 'gear')),
     mode        text NOT NULL,
     last_t      bigint NOT NULL,
+    published   boolean NOT NULL DEFAULT false,
     PRIMARY KEY (source_game, page)
 );
 
@@ -112,7 +123,8 @@ CREATE INDEX serve_pack_inspect_gear ON wc.serve_pack_inspect (edition, rank_gea
 
 GRANT SELECT ON wc.serve_pack_state, wc.serve_pack_row, wc.serve_pack_dict TO wc_web;
 GRANT SELECT, INSERT, UPDATE, DELETE ON wc.serve_pack_state, wc.serve_pack_row, wc.serve_pack_dict,
-    wc.serve_pack_member, wc.serve_pack_inspect, wc.serve_pack_watch, wc.serve_pack_bootstrap TO wc_worker, wc_maint;
+    wc.serve_pack_member, wc.serve_pack_inspect, wc.serve_pack_watch, wc.serve_pack_bootstrap,
+    wc.serve_pack_bootstrap_cursor TO wc_worker, wc_maint;
 GRANT SELECT, DELETE ON wc.serve_pack_change TO wc_worker, wc_maint;
 GRANT EXECUTE ON FUNCTION wc.serve_pack_rank(timestamptz, boolean) TO wc_web, wc_worker, wc_maint;
 
@@ -276,25 +288,11 @@ BEGIN
         SELECT 'forever' WHERE EXISTS (SELECT 1 FROM marketlens_import.forever_armory_profiles)
         ON CONFLICT DO NOTHING;
     END IF;
-
-    -- Retire the 3011 input-event triggers on pack-only tables (leave
-    -- character_inspects.job_input_* intact while 3012 rollback SQL stays active).
-    FOR r IN SELECT * FROM (VALUES
-        ('wc_serve.profile_seen'),
-        ('wc.serve_item_applied'),
-        ('marketlens_import.character_armory_builds'),
-        ('marketlens_import.forever_armory_talents')
-    ) x(tbl) LOOP
-        CONTINUE WHEN to_regclass(r.tbl) IS NULL;
-        EXECUTE format('DROP TRIGGER IF EXISTS job_input_ins ON %s', r.tbl);
-        EXECUTE format('DROP TRIGGER IF EXISTS job_input_del ON %s', r.tbl);
-        EXECUTE format('DROP TRIGGER IF EXISTS job_input_upd ON %s', r.tbl);
-        EXECUTE format('DROP TRIGGER IF EXISTS job_input_trunc ON %s', r.tbl);
-    END LOOP;
 END $$;
 
--- Retire the full-rebuild timer and enable the incremental fold.
-UPDATE wc.job SET enabled = false WHERE name = 'serve_pack_pages';
+-- serve_pack_pages stays enabled and serves traffic until bootstrap finishes,
+-- parity is verified, publish-serve-pack.sql sets published = true, and
+-- retire-serve-pack-pages.sql disables serve_pack_pages.
 INSERT INTO wc.job (name, area, owner, every, enabled) VALUES
     ('serve_pack_fold', 'serving', 'claude', '1 minute', true)
 ON CONFLICT (name) DO UPDATE SET enabled = true, every = '1 minute';

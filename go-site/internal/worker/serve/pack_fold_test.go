@@ -24,7 +24,11 @@ import (
 // same indexes, same counts. Windows are shrunk so members enter and leave.
 func TestPackFoldParity(t *testing.T) {
 	armoryPackLimit, inspectPackLimit = 6, 5
-	t.Cleanup(func() { armoryPackLimit, inspectPackLimit = 20000, 10000 })
+	packBootstrapBatch, packInspectBatch = 3, 3
+	t.Cleanup(func() {
+		armoryPackLimit, inspectPackLimit = 20000, 10000
+		packBootstrapBatch, packInspectBatch = 500, 1000
+	})
 	seeds := []int64{20261212, 3, 7}
 	if v, err := strconv.ParseInt(os.Getenv("WC_PACK_SEED"), 10, 64); err == nil {
 		seeds = []int64{v}
@@ -47,9 +51,19 @@ func packFoldParity(t *testing.T, seed int64) {
 		f.step()
 	}
 	editions := []string{"classic", "classic-beta", "forever", "retail"}
-	if _, err := foldPack(ctx, d.Pool); err != nil { // bootstrap
+	if _, err := foldPack(ctx, d.Pool); err != nil { // bounded bootstrap
 		t.Fatal(err)
 	}
+	// Before publication, store must NOT serve keyed rows (falls back to legacy / ErrNotFound).
+	if _, err := st.TalentPage(ctx, "retail"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unpublished TalentPage returned err=%v, want ErrNotFound", err)
+	}
+	// Publish via deploy/publish-serve-pack.sql.
+	pubSQL, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "publish-serve-pack.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(string(pubSQL))
 	f.compare(st, editions, "bootstrap")
 	for step := 0; step < 40; step++ {
 		n := 1 + f.r.Intn(6)
@@ -411,6 +425,7 @@ func TestPackFoldIdleNoWritesAndTargetedInvalidation(t *testing.T) {
 	if _, err := foldPack(ctx, d.Pool); err != nil {
 		t.Fatal(err)
 	}
+	f.exec(`UPDATE wc.serve_pack_state SET published = true`)
 	f.exec(`DELETE FROM wc.page_invalidation`)
 
 	// 1. Idle run: 0 writes, 0 invalidations.
@@ -514,6 +529,7 @@ func TestPackFoldBackfillTriggerAlone(t *testing.T) {
 	if _, err := foldPack(ctx, d.Pool); err != nil {
 		t.Fatal(err)
 	}
+	f.exec(`UPDATE wc.serve_pack_state SET published = true`)
 	f.compare(st, []string{"retail"}, "before backfill done")
 
 	// Flip ONLY wc.serve_item_backfill.done = true with no other writes.
@@ -528,9 +544,13 @@ func TestPackFoldBackfillTriggerAlone(t *testing.T) {
 	f.compare(st, []string{"retail"}, "after backfill done")
 }
 
-func TestPackFoldPartialBootstrapResume(t *testing.T) {
+func TestPackFoldPartialBootstrapResumeAndConcurrentArmory(t *testing.T) {
 	armoryPackLimit, inspectPackLimit = 5, 5
-	t.Cleanup(func() { armoryPackLimit, inspectPackLimit = 20000, 10000 })
+	packBootstrapBatch, packInspectBatch = 2, 2
+	t.Cleanup(func() {
+		armoryPackLimit, inspectPackLimit = 20000, 10000
+		packBootstrapBatch, packInspectBatch = 500, 1000
+	})
 	d := testkit.New(t)
 	ctx := context.Background()
 	st, err := store.Open(ctx, d.URL, "")
@@ -540,29 +560,95 @@ func TestPackFoldPartialBootstrapResume(t *testing.T) {
 	f := &packFixture{t: t, d: d, r: rand.New(rand.NewSource(77)), base: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
 	f.setup()
 
-	// Simulate an interrupted bootstrap where only 'forever' finished before a deferral/crash.
-	if _, err := bootstrapPackEdition(ctx, d.Pool, "forever"); err != nil {
-		t.Fatal(err)
+	// Advance 'retail' bootstrap by only 3 bounded steps (simulating crash/deferral mid-edition).
+	for i := 0; i < 3; i++ {
+		if err := pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
+			_, _, err := bootstrapPackStep(ctx, tx, "retail")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	var bootDone bool
-	if err := d.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wc.serve_pack_bootstrap WHERE name = 'initial')`).Scan(&bootDone); err != nil || bootDone {
-		t.Fatalf("initial bootstrap unexpectedly marked done (%v)", err)
+	var phase string
+	if err := d.Pool.QueryRow(ctx, `SELECT phase FROM wc.serve_pack_bootstrap_cursor WHERE edition = 'retail'`).Scan(&phase); err != nil {
+		t.Fatalf("expected active cursor for retail mid-bootstrap: %v", err)
 	}
 
-	// Next foldPack run must finish 'retail' and mark initial bootstrap done.
+	// Concurrent Armory write arrives while retail bootstrap is mid-flight:
+	// a brand-new character with the newest login must enter the top-5 window.
+	f.exec(`INSERT INTO marketlens_import.character_armory_profiles
+		(source_game, public_id, region, character_id, realm_name, realm_slug, name, name_slug,
+		 fetched_at, profile_json, class_id, race_name, faction, level, last_login_at)
+		VALUES ('retail', 'pub888888888', 'us', 888888, 'Area 52', 'area-52', 'ConcurrentHero', 'concurrenthero',
+		 now(), '{}', 2, 'Human', 'Alliance', 80, '2026-12-31T00:00:00Z')`)
+	f.exec(`INSERT INTO marketlens_import.character_armory_builds
+		(source_game, region, character_id, snapshot_at, active_spec_id, has_spec, has_loadout,
+		 trees, entries, refs, ranks, default_points, descriptions)
+		VALUES ('retail', 'us', 888888, '2026-12-31T00:00:00Z', 65, true, false, '{}', '{}', '{}', '{}', '{}', '{}')`)
+	f.exec(`INSERT INTO marketlens_import.character_armory_gear (source_game, region, character_id, ord, slot_type, item_id, variant_id, ilvl, enchants)
+		SELECT 'retail', 'us', 888888, 0, 'MAIN_HAND', item_id, variant_id, 80, '{}' FROM marketlens_import.armory_item_variants WHERE variant_key = 'v0'`)
+
+	// Resume bootstrap + drain concurrent changes.
+	for i := 0; i < 10; i++ {
+		if _, err := foldPack(ctx, d.Pool); err != nil {
+			t.Fatal(err)
+		}
+		var bootDone bool
+		var left int
+		if err := d.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wc.serve_pack_bootstrap WHERE name = 'initial'), (SELECT count(*) FROM wc.serve_pack_change)`).Scan(&bootDone, &left); err != nil {
+			t.Fatal(err)
+		}
+		if bootDone && left == 0 {
+			break
+		}
+	}
+	f.exec(`UPDATE wc.serve_pack_state SET published = true`)
+	f.compare(st, []string{"forever", "retail"}, "after mid-bootstrap resume and concurrent armory write")
+}
+
+func TestPackFoldLifecyclePublishRetireRollbackAndIndexPlan(t *testing.T) {
+	d := testkit.New(t)
+	ctx := context.Background()
+	f := &packFixture{t: t, d: d, r: rand.New(rand.NewSource(11)), base: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
+	f.setup()
+
+	// 1. After 3013 alone, serve_pack_pages MUST still be enabled.
+	var packPagesEnabled bool
+	if err := d.Pool.QueryRow(ctx, `SELECT enabled FROM wc.job WHERE name = 'serve_pack_pages'`).Scan(&packPagesEnabled); err != nil || !packPagesEnabled {
+		t.Fatalf("serve_pack_pages enabled after 3013 = %v (%v), want true (must not disable before bootstrap+publish)", packPagesEnabled, err)
+	}
+
+	// 2. publish-serve-pack.sql MUST refuse before bootstrap finishes.
+	publishSQL, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "publish-serve-pack.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Pool.Exec(ctx, string(publishSQL)); err == nil {
+		t.Fatal("publish-serve-pack.sql succeeded before bootstrap completed")
+	}
+
+	// 3. Complete bootstrap, publish, and retire serve_pack_pages.
 	if _, err := foldPack(ctx, d.Pool); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wc.serve_pack_bootstrap WHERE name = 'initial')`).Scan(&bootDone); err != nil || !bootDone {
-		t.Fatalf("initial bootstrap not marked done after resume (%v)", err)
+	retireSQL, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "retire-serve-pack-pages.sql"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	f.compare(st, []string{"forever", "retail"}, "after partial bootstrap resume")
-}
+	if _, err := d.Pool.Exec(ctx, string(retireSQL)); err == nil {
+		t.Fatal("retire-serve-pack-pages.sql succeeded before publication")
+	}
+	if _, err := d.Pool.Exec(ctx, string(publishSQL)); err != nil {
+		t.Fatalf("publish-serve-pack.sql failed: %v", err)
+	}
+	if _, err := d.Pool.Exec(ctx, string(retireSQL)); err != nil {
+		t.Fatalf("retire-serve-pack-pages.sql failed: %v", err)
+	}
+	if err := d.Pool.QueryRow(ctx, `SELECT enabled FROM wc.job WHERE name = 'serve_pack_pages'`).Scan(&packPagesEnabled); err != nil || packPagesEnabled {
+		t.Fatalf("serve_pack_pages enabled after retire = %v (%v), want false", packPagesEnabled, err)
+	}
 
-func TestPackFoldRollbackRoundTripAndIndexPlan(t *testing.T) {
-	d := testkit.New(t)
-	ctx := context.Background()
-
+	// 4. Rollback restores serve_pack_pages + triggers and 3013 reapplies cleanly.
 	rollbackSQL, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "rollback-serve-pack.sql"))
 	if err != nil {
 		t.Fatal(err)
@@ -574,7 +660,6 @@ func TestPackFoldRollbackRoundTripAndIndexPlan(t *testing.T) {
 	if _, err := d.Pool.Exec(ctx, string(rollbackSQL)); err != nil {
 		t.Fatalf("rollback-serve-pack.sql failed: %v", err)
 	}
-	var packPagesEnabled bool
 	if err := d.Pool.QueryRow(ctx, `SELECT enabled FROM wc.job WHERE name = 'serve_pack_pages'`).Scan(&packPagesEnabled); err != nil || !packPagesEnabled {
 		t.Fatalf("serve_pack_pages enabled after rollback = %v (%v), want true", packPagesEnabled, err)
 	}
@@ -585,10 +670,11 @@ func TestPackFoldRollbackRoundTripAndIndexPlan(t *testing.T) {
 	if _, err := d.Pool.Exec(ctx, string(migSQL)); err != nil {
 		t.Fatalf("re-applying 3013 failed: %v", err)
 	}
-	if err := d.Pool.QueryRow(ctx, `SELECT enabled FROM wc.job WHERE name = 'serve_pack_pages'`).Scan(&packPagesEnabled); err != nil || packPagesEnabled {
-		t.Fatalf("serve_pack_pages enabled after 3013 = %v (%v), want false", packPagesEnabled, err)
+	if err := d.Pool.QueryRow(ctx, `SELECT enabled FROM wc.job WHERE name = 'serve_pack_pages'`).Scan(&packPagesEnabled); err != nil || !packPagesEnabled {
+		t.Fatalf("serve_pack_pages enabled after re-applying 3013 = %v (%v), want true", packPagesEnabled, err)
 	}
 
+	// 5. Verify wc.serve_pack_row read query uses serve_pack_row_order with no Sort node.
 	var planLines []string
 	err = pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SET LOCAL enable_seqscan = off`); err != nil {

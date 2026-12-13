@@ -30,6 +30,8 @@ UNITS = ['wcstaging-worker', 'wcingest']
 START_FLOOR = 12 * 2**30
 RESERVE = 512 * 2**20
 MIGRATION = '3013_serve_pack_incremental.sql'
+PUBLISH_SQL = 'publish-serve-pack.sql'
+RETIRE_SQL = 'retire-serve-pack-pages.sql'
 ROLLBACK_SQL = 'rollback-serve-pack.sql'
 WORKER_BACKUP = ROOT / 'wcworker.before'
 WEB_BACKUP = ROOT / 'wowcensus.before'
@@ -88,12 +90,24 @@ def ready(url='http://127.0.0.1:8094/metrics'):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--rollback', action='store_true')
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument('--publish', action='store_true', help='Publish bootstrapped keyed pages after parity verification')
+    mode.add_argument('--retire', action='store_true', help='Retire legacy serve_pack_pages after publication is verified')
+    mode.add_argument('--rollback', action='store_true', help='Roll back 3013 and restore previous binaries')
     args = ap.parse_args()
     m = json.loads((ROOT / 'manifest.json').read_text())
     for name, digest in m['files'].items():
         if sha(ROOT / name) != digest:
             raise SystemExit('artifact checksum mismatch: ' + name)
+
+    if args.publish:
+        locked_sql((ROOT / PUBLISH_SQL).read_text())
+        print(json.dumps({'action': 'publish', 'published': sql('SELECT count(*) FROM wc.serve_pack_state WHERE published')}))
+        return
+    if args.retire:
+        locked_sql((ROOT / RETIRE_SQL).read_text())
+        print(json.dumps({'action': 'retire', 'serve_pack_pages_enabled': sql("SELECT enabled FROM wc.job WHERE name='serve_pack_pages'")}))
+        return
 
     has_web = 'wowcensus' in m['files']
     web_target = m.get('web_target', WEB_TARGET)

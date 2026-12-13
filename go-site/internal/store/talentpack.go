@@ -24,7 +24,7 @@ func keyedPage(ctx context.Context, tx pgx.Tx, source, page string) (bool, int64
 		return false, 0, err
 	}
 	var lastT int64
-	err := tx.QueryRow(ctx, `SELECT last_t FROM wc.serve_pack_state WHERE source_game = $1 AND page = $2`, source, page).Scan(&lastT)
+	err := tx.QueryRow(ctx, `SELECT last_t FROM wc.serve_pack_state WHERE source_game = $1 AND page = $2 AND published = true`, source, page).Scan(&lastT)
 	if err == pgx.ErrNoRows {
 		return false, 0, nil
 	}

@@ -48,7 +48,7 @@ DROP FUNCTION IF EXISTS wc.serve_pack_log_ins(), wc.serve_pack_log_del(),
     wc.serve_pack_log_upd(), wc.serve_pack_log_profile(),
     wc.serve_pack_rank(timestamptz, boolean);
 DROP TABLE IF EXISTS wc.serve_pack_change, wc.serve_pack_watch, wc.serve_pack_bootstrap,
-    wc.serve_pack_state, wc.serve_pack_row, wc.serve_pack_dict,
+    wc.serve_pack_bootstrap_cursor, wc.serve_pack_state, wc.serve_pack_row, wc.serve_pack_dict,
     wc.serve_pack_member, wc.serve_pack_inspect;
 
 DELETE FROM wc.job WHERE name = 'serve_pack_fold';
