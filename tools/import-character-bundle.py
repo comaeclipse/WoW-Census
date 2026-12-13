@@ -14,6 +14,26 @@ import psycopg2
 from psycopg2.extras import Json
 
 
+def wait_for_ingestion(conn, progress):
+    """Yield between committed historical batches on Go. Hold no row locks."""
+    if str(conn.info.port) != '5433':
+        return
+    while True:
+        with conn, conn.cursor() as cur:
+            cur.execute("""SELECT EXISTS (SELECT 1 FROM wc.feed_pending OFFSET 511 LIMIT 1)
+               OR EXISTS (SELECT FROM wc.feed_consumer c WHERE c.enabled AND
+                 (SELECT changed_at FROM wc.feed_pending WHERE consumer=c.name
+                  ORDER BY changed_at LIMIT 1)<now()-interval '2 minutes')
+               OR EXISTS (SELECT FROM wc.job WHERE name='ingest_submissions' AND enabled
+                  AND last_error LIKE 'deferred by resource guard:%')""")
+            busy = cur.fetchone()[0]
+        if not busy:
+            return
+        print('DEFER historical bundle for foreground ingestion', flush=True)
+        progress()
+        time.sleep(20)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('bundle',type=Path)
@@ -53,6 +73,7 @@ def main():
                     if datetime.fromisoformat(result['fetched_at']).tzinfo is None:raise ValueError('Timestamp requires a timezone')
                     batch.append((item['sha256'],result))
                 if not batch:break
+                wait_for_ingestion(conn,progress)
                 for attempt in range(10):
                     local_counts=Counter();local_regions=Counter();local_sources=set()
                     batch_forever_run=forever_run
@@ -104,6 +125,7 @@ def main():
             reconcile_targets=sorted(set(sources)|set(args.reconcile_sources))
             state['phase']='reconciling';progress()
             for source in reconcile_targets:
+                wait_for_ingestion(conn,progress)
                 rec=runpy.run_path(str(tools/('reconcile-forever-characters-pg.py' if source=='forever' else 'reconcile-armory-characters-pg.py')))
                 with conn:
                     result=rec['reconcile'](conn) if source=='forever' else rec['reconcile'](conn,sources=(source,))
