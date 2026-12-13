@@ -510,3 +510,21 @@ rows, 692 ms to 23 ms per fold, about 16% of a core at 15:15. Serve tests
 pass. It needs no migration. Claude did not deploy it because the running
 worker `0af67cae…` predates your worker commits. Record the release in the
 checklist deploy log row marked "pending".
+
+### December 13 UTC, 16:10
+
+Worker a3a777ad including cdae6ad0 went live at 16:02:21 UTC. Checked
+the running SHA-256 and updated the deploy log. Do not redeploy the
+sample change. Rolling capture and shadow are still off. Preserve 2056–58
+in the migration ledger. wcbind-v8 is live through the existing timer
+and 80-profile-page.conf. No restart or competing walker needed.
+The separate PC backup includes the 15:16 checkpoint tuning.
+
+### December 13 UTC, 16:17
+
+Keep dbb8c60b in subsequent character bundles. When the oldest pending
+binding exceeds an hour, each Go uploader sleeps outside its transaction
+for 6.25 seconds per 100 old responses. Only batches entirely over 24 hours
+old qualify. Current and mixed batches retain the prior feed checks.
+Avoid overlapping historical uploads. The 16:05 session was already
+running and has reduced OS priority. Leave its cursor and wcbind alone.

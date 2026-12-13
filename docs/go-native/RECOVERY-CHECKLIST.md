@@ -149,7 +149,7 @@ provenance; unknown or conflicting current location is incomplete coverage.
 | 2026-12-13 14:56 | Claude | Migration **3023** (`e2a3f9d2…a65a97`): the two `character_cleanup_evidence` trigger functions write only when the merged evidence changes (census trigger also skips Forever rows whose level/last_seen did not change); `tools/character-cleanup.py remote_record` skips unchanged rows. Replay before: 3 of 19,389 profiles and 46 of 15,432 census rows changed evidence, while the writes cost ≈930 MB WAL and ≈270 s since 12-11. After: 21,300 trigger calls wrote 21 kB WAL. Triggers kept (legacy bundle tools still read and write the evidence; no Go reader); all 1,117,021 rows preserved | n/a (functions only) | `…/architecture-recovery/cleanup-evidence-3023/rollback.sql` |
 | 2026-12-13 15:09 | Claude | wcingest ack release + migration **3024** (`84faec04…72340c`): remote acknowledgements are queued only for `companion` uploads (receipts and dedup unchanged for every source); delivery index is now partial on `source='companion' AND sent_at IS NULL`. 12,733 never-sent internal ack rows (hourly-armory, professions, daily-auctions, discovery) deleted in 2,000-row batches after a CSV copy (`internal-acks-removed.csv.gz`) | `12f81482…756e` | `…/architecture-recovery/ingest-ack-20261213/ROLLBACK.txt` |
 | 2026-12-13 15:16 | Claude | PG16 `max_wal_size` 1 GB → 4 GB, `checkpoint_timeout` 5 → 10 min (ALTER SYSTEM + reload). Before: 43 WAL-forced checkpoints in the 14:00 hour, each ≈540 MB apart, with lz4 FPIs still 67% of WAL bytes. pg_wal can grow to ≈4–5 GB on the root disk (24 GB free at change; worker guard 12 GiB) | n/a | `…/architecture-recovery/checkpoint-tuning-20261213/ROLLBACK.txt` |
-| pending | Claude | wcworker `rebalance` counts at most `lim` (20,000) `sample_seen` rows via `sample_seen_order` instead of the whole edition (Retail 1.58M rows: 692 ms → 23 ms; ≈16% of a core in the 15:15 window). Committed, not deployed: ship with the next coordinated wcworker release (running worker `0af67cae` predates Codex's undeployed worker commits) | — | — |
+| 2026-12-13 16:02 | Claude / Codex | Deployed cdae6ad0 in wcworker a3a777ad. Armory rebalance reads up to 20,000 indexed rows. First 398 production calls averaged 35 ms. Shadow off. | `5caa12ca…4b5fa` | `/srv/wcstaging/wcworker.before-a3a777ad` |
 | 2026-12-13 14:25 | Claude | Guild page 500s (5 today: uncached `/mop/guilds/…`, `/retail/guilds/…`): `ClassicGuildArmorySpecs` Retail and default branches compared `char(12)` `public_id` with `text[]`, so a full table scan of `character_armory_profiles` (~1 GB, 6.2 s cold) on every roster miss. Now bpchar plus exact text check, as the Mists branch already did. Production old vs new on 300 IDs each: 0 diff; Retail 6.6 s → 0.25 s, default 1.5 s → 0.05 s. Blue/green via standby :8095. Artifacts `…/architecture-recovery/guildspec-20261213/` | web `9f06d259…73d41` | `cat …/guildspec-20261213/ROLLBACK.txt` (restores `092377f4…`) |
 | 2026-12-13 13:59 | Claude | Migration **3022** `feed_ack` (`834995ca…f4b72`): locks its own leased rows in key order with SKIP LOCKED, then deletes rows still at the claimed version and releases changed ones; never waits on `feed_pending`. Today's 6 deadlocks were all `feed_ack` vs ingest statement triggers re-emitting `legacy_character` in no global order; one test run made ingest the victim. Scratch-DB test reproduced the old deadlock; new function: none, worker did not wait, held row stayed leased (re-claimed after the 2 min lease). | n/a | `sudo -u postgres psql -p 5433 -d marketlens -v ON_ERROR_STOP=1 -1 -f …/architecture-recovery/feed-ack-3022/rollback-feed_ack.sql` |
 | 2026-12-13 14:20 | Claude | Maintenance restarts bounded: a held deploy/data-refresh lock defers only the first two windows; from the third, waits up to 3 h for the locks, then fails the unit (pending since `/var/lib/wowcensus-maintenance/restart-pending-since`). Timer `Persistent=true`, unit timeout 3 h 30 min. Stubbed test of all four paths on the server | script `7dbb4ec3…8f78` | previous script in git `c19f08db` |
@@ -287,7 +287,7 @@ from `wc.job_run`). These are what the remaining replacements must retire:
 
 Retired so far: the collection recount inside the `census` consumer (2.7); the `serve_page_fresh` full refresh (2.1, 12-12 21:16). First 16 min after 2.1: 14 runs, 24 s total incl. the one-time 15 s bootstrap, 0 temp files, ~35 MB reads (old: ~23 s and ~320 MB temp per run, 57 GB temp / 280 GB reads / 4.8 GB WAL per 20 h top-level).
 
-**Rolling bootstrap disk budget (1.2).** Production counts: 8.72 M identities,
+**Rolling bootstrap disk budget (1.2), superseded estimate.** Production counts: 8.72 M identities,
 11.35 M legacy identities. Rolling state at the measured 128.57 B/identity:
 ~1.05 GB. Source indexes from 2039/2040/1032 (`rolling_location_identity_day`
 on 4.5 M location rows ~0.45 GB; verified 3.9 M, Forever profiles 1.2 M, /who
@@ -296,8 +296,9 @@ built CONCURRENTLY one at a time (peak +~0.5 GB sort temp each). Bootstrap
 WAL ~1.5–2 GB total, recycled at `max_wal_size=1GB`. Rollback needs nothing
 extra while the legacy tables stay (they stay until A11/A12). Peak on `/`
 ~2.7 GB, persistent ~1.7 GB: from 16.8 GB free that leaves ~14 GB, ~1.2 GB
-above the 12 GiB guard. Before starting, move `history` (2.2 GB) to
-`vol_pgdata` for margin (seconds-long lock, as with the auction table).
+above the 12 GiB guard. Redistribution is complete. No further move
+is planned. Use current capacity samples and the 4 GB max_wal_size setting
+for admission. Measure actual canary growth and WAL before expanding.
 
 **Build source.** Since 2.1 shipped (3012 applied 12-12 21:16), production
 workers build from `go-native` at or after the live commit. The compact rolling
@@ -457,10 +458,9 @@ for peer rechecks. Preserve the foreground queue guard.
   No binding cursor reset. At 15:19:45 UTC the change queue still had
   233,015 pending tickets, separate from 645,838 historical examinations
   and 615,757 bindings. Keep incoming changes ahead of historical work.
-- [ ] Physical backup 20261213T145717Z started against the writable Go
-  PG16 cluster. Include tablespace 5867957, streamed WAL and external
-  config. Require manifest verification and an isolated restored query
-  audit before checking off recovery. A synthetic drill alone cannot pass.
+- [x] Physical backup 20261213T145717Z of writable Go PG16 restored
+  and verified at 16:25:20 UTC. See evidence below and the
+  [recovery procedure](../../tools/go-recovery/README.md).
 - [ ] Rolling capture, publication, legacy job retirement and post-cutover
   observation remain open. All three legacy windows were healthy at 15:20.
 
@@ -473,9 +473,8 @@ for peer rechecks. Preserve the foreground queue guard.
   produced a feed spike above 100,000, then the five-minute age guard.
   Submission checks recovered at 15:34:20 and 15:40:41 respectively.
   Verify future uploads use the paced version. Keep both safeguards.
-- [x] Staged 2056 at 15:52 UTC. Scoped admission is still off. Worker
-  a3a777ad is a candidate only. The running 4d6c47eb worker remains
-  unchanged. No edition passed all source coverage gates at inspection.
+- [x] Staged 2056 at 15:52 UTC. Scoped admission is still off. No
+  edition passed all source coverage gates at inspection.
 - [x] 2057 alone retained the name type's C collation. 2058 (eb1738ff)
   explicitly uses the index collation. First 544 production trigger calls
   averaged 0.494 ms and five shared hits versus 87.896 ms and 8,263.
@@ -493,3 +492,69 @@ for peer rechecks. Preserve the foreground queue guard.
   Temporary slot and login gone. The copy predates 2056–2058. Check the
   migration ledger and capacity schema before restoring service.
   Do not count a completed transfer as a restore.
+
+### December 13 UTC, 16:02 worker handoff and storage
+
+- [x] [First full catalog interval and fastest 20 objects](../recovery-evidence/storage-hour-2026-12-13.md).
+  Keep the five-minute alerts and hourly snapshots. No steady baseline yet.
+- [x] At 15:57 UTC, repeatable-read EXCEPT ALL as wc_web matched eight
+  home, 3,493 seen/cohort and 78,027 realm fallback rows both ways.
+  This does not certify the shadow.
+- [x] At 16:02:21 UTC wcstaging-worker moved to a3a777ad, SHA-256
+  5caa12caf9656135aadd63c344a8cb575628896e137a8df65c2ac97d88e4b5fa.
+  Prior 4d6c47eb retained as /srv/wcstaging/wcworker.before-a3a777ad.
+  No live feed lease or census, serving or maintenance job lease at
+  admission. The prior Armory sample count consumed 37.15 query seconds
+  across 45 calls in 43.6 seconds. First 160 bounded calls averaged
+  45.2 ms. Preserved disk probes, heavy slots, temp budget and all
+  previous consumers. Worker run mode only. Do not use its embedded
+  migration set for later migrations. No change to wcbind or ingestion
+  units at handoff. No rolling capture or legacy skips. For rollback,
+  confirm no later release or shadow activation, check leases, atomically
+  install the previous binary and restart only wcstaging-worker.
+
+### December 13 UTC, first verified production recovery
+
+- [x] PC generation 20261213T145717Z contains the base, vol_pgdata
+  5867957, streamed WAL, source inventory, configuration and manifest.
+  Six files total 22,010,192,938 bytes. SHA-256 of SHA256SUMS matched
+  the independent wc_capacity.backup_status receipt at 16:25:20 UTC,
+  396beec5e55d61fcd3fea9707cd80da239d376cef29aee61a006ea9ffd68fac6.
+  Physical recovery covers timeline 2 through the backup end only.
+  Reapply later migrations and replay later inputs under the recovery
+  procedure before resuming service. No ongoing WAL archive.
+- [x] First attempt interrupted by PC memory pressure before startup.
+  Failure alert reached the outbox with a delivery ID. Retried the same
+  capture under a 1.5 GiB cgroup with direct loop I/O. All archive hashes,
+  PG16 manifest checks and WAL parsing passed. Private socket PG16.16
+  replayed 23C/66BBC778 to 23E/5650D670 in 468.31 seconds. Consistent at
+  16:25:08. All 13 marketlens visibility maps implicated in 39 replay
+  warnings had zero invalid visible or frozen tuples after recovery.
+- [x] Valid and ready indexes. 128 primary key matches each on auction
+  snapshots and hourly Armory queue on the remapped volume, observations
+  and canonical identities on default storage. 128 of 128 audited source
+  owners matched 128 survivor roots. Eight home editions tracked 8,787,217
+  at the restored snapshot. Historical checkpoints matched 645,838 examined
+  and 615,757 bound. Private role removed on the copy, server stopped
+  cleanly, scratch released and reopened empty for a mount test, then
+  closed. LATEST and VERIFIED present. No former backup relocation.
+- [ ] Check first scheduled run December 14 at 02:15 Chicago. Requires
+  signed-in operator and authenticated forward. Preserve this verified copy
+  until the next passes. Daily task, local freshness check and independent
+  36-hour server alert enabled. See 931ee282 and ed34a52b.
+
+### December 13 UTC, pre-publication observation
+
+- At 16:14 loopback homepage returned 15/15 HTTP 200, median 76 ms,
+  maximum 176 ms. Both worker and web had zero restarts since launch.
+  At 16:25 UTC 103/103 companion imports acknowledged in 24 hours,
+  zero unsent. These samples cannot substitute for A1–A12.
+- dbb8c60b observed on a new upload. Five old batches spanned 27.64 s
+  from first to last receipt. The indexed age probe averaged 0.245 ms
+  on the first 12 calls. The pending queue fell from 212,060 at 16:20:46
+  to 207,052 at 16:25:50 as bulk writes eased. Five minutes through
+  16:25:42 yielded 4,984 decisions, 4,976 bound, eight unresolved and
+  five deferrals. No historical cursor reset. Enabled unvisited estimate
+  7,333,915 plus 3,558 held Taiwan. All eight editions still have open
+  required slices. No release rows. Preserve all three legacy jobs until
+  coverage, concurrent change, expiry, parity and fallback gates pass.
