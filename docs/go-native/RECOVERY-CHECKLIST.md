@@ -404,3 +404,6 @@ Keep all three legacy window jobs enabled. Recheck coverage and guild
 parity before publication. Final 24/72-hour observation has not started.
 See [stabilization measurements](../recovery-evidence/closure-2026-12-13.md#stabilization-evidence-december-12-cst)
 for overlapping resource counters, R2 retry evidence and remaining gates.
+The [five queued R2 census saves](../recovery-evidence/closure-2026-12-13.md#r2-census-follow-up-december-13-utc)
+were committed, acknowledged and verified on public pages. Retain the
+older realm coverage exceptions separately. No change to cutover gates.
