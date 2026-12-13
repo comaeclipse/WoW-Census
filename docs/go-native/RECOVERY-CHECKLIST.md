@@ -443,3 +443,23 @@ See [batch evidence and rollback](../recovery-evidence/closure-2026-12-13.md#for
 No restart or migration. The bulk profile changes take precedence over
 historical slices. Missing verified owners remain visible and eligible
 for peer rechecks. Preserve the foreground queue guard.
+
+### December 13 UTC, Go database protection and foreground lag
+
+- [x] Installed [catalog and filesystem monitoring](../../go-site/deploy/capacity/README.md).
+  At 15:20 UTC the root had 24,643,780,608 bytes available and vol_pgdata
+  29,650,624,512. Keep the existing admission thresholds. The 9 GiB/day
+  projection spans migration. Wait for three complete settled days.
+- [x] Applied 2055 (71c225ee) after a PG16 randomized comparison. The
+  Armory contribution lookup uses the existing identity and profile keys.
+  Pending armory_spec fell from 5,068 to one by 15:13:04 UTC. For regression
+  review compare the prior function in 1009 with the guarded migration.
+  No binding cursor reset. At 15:19:45 UTC the change queue still had
+  233,015 pending tickets, separate from 645,838 historical examinations
+  and 615,757 bindings. Keep incoming changes ahead of historical work.
+- [ ] Physical backup 20261213T145717Z started against the writable Go
+  PG16 cluster. Include tablespace 5867957, streamed WAL and external
+  config. Require manifest verification and an isolated restored query
+  audit before checking off recovery. A synthetic drill alone cannot pass.
+- [ ] Rolling capture, publication, legacy job retirement and post-cutover
+  observation remain open. All three legacy windows were healthy at 15:20.

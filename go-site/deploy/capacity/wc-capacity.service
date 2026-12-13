@@ -1,0 +1,16 @@
+[Unit]
+Description=WoWCensus disk alerts and hourly catalog sampling
+After=postgresql@16-replica.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/local/lib/wc-capacity/run.sh
+TimeoutStartSec=55
+Nice=15
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=96M
