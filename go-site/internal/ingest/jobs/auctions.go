@@ -567,34 +567,40 @@ func (r *Runner) stageAuctionCapture(ctx context.Context, cap *auctions.Capture)
 			}
 		}
 	}
-	// Resolve names by incoming ids only; never rebuild a whole-database name
-	// dictionary as the Python job did. Unknown names stay explicit item:<id>.
+	// Names come from the canonical dictionary (marketlens_import.auction_item_names,
+	// kept current by a trigger on every snapshot insert). Until an edition's
+	// backfill has finished, ids the dictionary lacks fall back to the newest
+	// snapshot name. Unknown names stay explicit item:<id>.
 	itemIDs := make([]int64, 0, len(ids))
 	for id := range ids {
 		itemIDs = append(itemIDs, id)
 	}
+	var complete bool
+	if err := r.Worker.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM marketlens_import.auction_item_names_backfill WHERE source_game=$1 AND done)`, src).Scan(&complete); err != nil {
+		return "", err
+	}
 	for start := 0; start < len(itemIDs); start += 500 {
 		end := min(start+500, len(itemIDs))
-		rows, err := r.Worker.Pool.Query(ctx, `SELECT i.item_id,n.name
-		 FROM unnest($2::bigint[]) i(item_id) CROSS JOIN LATERAL (
-		  SELECT name FROM marketlens_import.local_auction_snapshots
-		  WHERE source_game=$1 AND item_id=i.item_id AND name NOT LIKE 'item:%'
-		  ORDER BY captured_at DESC LIMIT 1) n`, src, itemIDs[start:end])
-		if err != nil {
+		if err := r.scanNames(ctx, cap.Names, `SELECT item_id,name FROM marketlens_import.auction_item_names WHERE source_game=$1 AND locale='en_US' AND item_id=ANY($2)`, src, itemIDs[start:end]); err != nil {
 			return "", err
 		}
-		for rows.Next() {
-			var id int64
-			var name string
-			if err = rows.Scan(&id, &name); err != nil {
-				rows.Close()
-				return "", err
-			}
-			cap.Names[id] = name
+		if complete {
+			continue
 		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
+		var missing []int64
+		for _, id := range itemIDs[start:end] {
+			if cap.Names[id] == "" {
+				missing = append(missing, id)
+			}
+		}
+		if len(missing) == 0 {
+			continue
+		}
+		if err := r.scanNames(ctx, cap.Names, `SELECT i.item_id,n.name
+		 FROM unnest($2::bigint[]) i(item_id) CROSS JOIN LATERAL (
+		  SELECT name FROM marketlens_import.local_auction_snapshots
+		  WHERE source_game=$1 AND item_id=i.item_id AND name<>'' AND name !~ '^item:[0-9]+$'
+		  ORDER BY captured_at DESC LIMIT 1) n`, src, missing); err != nil {
 			return "", err
 		}
 	}
@@ -655,4 +661,21 @@ func (r *Runner) stageAuctionCapture(ctx context.Context, cap *auctions.Capture)
 	}
 	in := staging.Submission{Source: "daily-auctions", ID: cap.Source + ":" + cap.Region + ":" + strconv.FormatInt(cap.House, 10) + ":" + r.now().Format("20060102T150405.000000000Z"), Edition: cap.Source, Kind: auctions.Kind, Payload: b}
 	return r.Worker.Spool.Put(in)
+}
+
+func (r *Runner) scanNames(ctx context.Context, into map[int64]string, sql, src string, ids []int64) error {
+	rows, err := r.Worker.Pool.Query(ctx, sql, src, ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var name string
+		if err = rows.Scan(&id, &name); err != nil {
+			return err
+		}
+		into[id] = name
+	}
+	return rows.Err()
 }

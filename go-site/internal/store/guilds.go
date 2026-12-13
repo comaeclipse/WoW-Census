@@ -500,13 +500,13 @@ type ActiveCount struct {
 // RosterActiveCounts is guild_roster_active_counts() (ok=false when not counted for the cutoff).
 func (s *Store) RosterActiveCounts(ctx context.Context, source string, cutoff int64) ([]ActiveCount, bool, error) {
 	var at time.Time
-	err := s.db.QueryRow(ctx, `SELECT cutoff FROM wc.serve_guild_roster_meta WHERE edition=$1`, source).Scan(&at)
+	err := s.db.QueryRow(ctx, `SELECT cutoff FROM wc.serve_meta_read WHERE edition=$1`, source).Scan(&at)
 	if err == pgx.ErrNoRows || (err != nil && missingTable(err)) || (err == nil && at.Unix() != cutoff) {
 		return nil, false, nil
 	} else if err != nil {
 		return nil, false, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT region, realm_key, name_key, faction, fetched_at, members FROM wc.serve_guild_roster_active WHERE edition=$1`, source)
+	rows, err := s.db.Query(ctx, `SELECT region, realm_key, name_key, faction, fetched_at, members FROM wc.serve_roster_read WHERE edition=$1`, source)
 	list, err := collect(rows, err, scanActiveCount)
 	return list, err == nil, err
 }
@@ -519,13 +519,13 @@ func scanActiveCount(r pgx.Rows) (ActiveCount, error) {
 // ProfileActiveCounts is guild_profile_active_counts() (ok=false when not counted for the cutoff).
 func (s *Store) ProfileActiveCounts(ctx context.Context, source string, cutoff int64) ([]ActiveCount, bool, error) {
 	var at time.Time
-	err := s.db.QueryRow(ctx, `SELECT cutoff FROM wc.serve_guild_roster_meta WHERE edition=$1`, source).Scan(&at)
+	err := s.db.QueryRow(ctx, `SELECT cutoff FROM wc.serve_meta_read WHERE edition=$1`, source).Scan(&at)
 	if err == pgx.ErrNoRows || (err != nil && missingTable(err)) || (err == nil && at.Unix() != cutoff) {
 		return nil, false, nil
 	} else if err != nil {
 		return nil, false, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT region, realm_key, name_key, faction, NULL::timestamptz, members FROM wc.serve_guild_profile_active WHERE edition=$1`, source)
+	rows, err := s.db.Query(ctx, `SELECT region, realm_key, name_key, faction, NULL::timestamptz, members FROM wc.serve_profile_read WHERE edition=$1`, source)
 	list, err := collect(rows, err, scanActiveCount)
 	return list, err == nil, err
 }

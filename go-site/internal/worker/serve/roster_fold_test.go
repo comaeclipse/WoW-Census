@@ -70,10 +70,10 @@ func TestRosterFoldParityAndLifecycle(t *testing.T) {
 
 	compareWithRef := func(when string) {
 		t.Helper()
-		// Compare wc.serve_guild_profile_active against direct GROUP BY.
+		// Compare wc.serve_profile_next against direct GROUP BY.
 		var gotP, refP string
-		if err := d.Pool.QueryRow(ctx, `SELECT coalesce(string_agg(edition||'|'||region||'|'||realm_key||'|'||name_key||'|'||faction||'='||members, E'\n' ORDER BY 1,2,3,4,5), '')
-			FROM wc.serve_guild_profile_active`).Scan(&gotP); err != nil {
+		if err := d.Pool.QueryRow(ctx, `SELECT coalesce(string_agg(edition||'|'||region||'|'||realm_key||'|'||name_key||'|'||faction||'='||members, E'\n' ORDER BY edition,region,realm_key,name_key,faction), '')
+			FROM wc.serve_profile_next`).Scan(&gotP); err != nil {
 			t.Fatal(err)
 		}
 		if err := d.Pool.QueryRow(ctx, `SELECT coalesce(string_agg(e||'|'||r||'|'||rk||'|'||nk||'|'||f||'='||n, E'\n' ORDER BY e,r,rk,nk,f), '') FROM (
@@ -90,10 +90,10 @@ func TestRosterFoldParityAndLifecycle(t *testing.T) {
 			t.Fatalf("%s: profile_active mismatch\ngot:\n%s\nref:\n%s", when, gotP, refP)
 		}
 
-		// Compare wc.serve_guild_roster_active against direct roster count.
+		// Compare wc.serve_roster_next against direct roster count.
 		var gotR, refR string
 		if err := d.Pool.QueryRow(ctx, `SELECT coalesce(string_agg(edition||'|'||region||'|'||realm_key||'|'||name_key||'|'||faction||'='||members, E'\n' ORDER BY edition,region,realm_key,name_key,faction), '')
-			FROM wc.serve_guild_roster_active`).Scan(&gotR); err != nil {
+			FROM wc.serve_roster_next`).Scan(&gotR); err != nil {
 			t.Fatal(err)
 		}
 		if err := d.Pool.QueryRow(ctx, `SELECT coalesce(string_agg(e||'|'||reg||'|'||rk||'|'||nk||'|'||fac||'='||n, E'\n' ORDER BY e,reg,rk,nk,fac), '') FROM (
@@ -186,7 +186,13 @@ func TestRosterFoldParityAndLifecycle(t *testing.T) {
 		compareWithRef(fmt.Sprintf("step %d", step))
 	}
 
-	// 5. Roster deletion removes its row from wc.serve_guild_roster_active.
+	// Profile guild metadata can disagree with an authoritative roster.
+	d.Exec(t, `UPDATE marketlens_import.character_armory_profiles SET guild_name=NULL WHERE character_id=1`)
+	drain()
+	d.Exec(t, `UPDATE marketlens_import.character_armory_profiles SET last_login_at=$1 WHERE character_id=1`, staleTime)
+	drain()
+	compareWithRef("no guild on profile")
+	// 5. Roster deletion removes its row from wc.serve_roster_next.
 	d.Exec(t, `DELETE FROM marketlens_import.blizzard_guild_rosters WHERE source_game = 'retail' AND name_key = 'beta guild'`)
 	drain()
 	compareWithRef("after roster delete")

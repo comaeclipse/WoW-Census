@@ -17,9 +17,9 @@ import (
 // serve_roster_fold replaces the continuous 400-roster full-table walk and
 // DELETE-all profile rebuild (checklist 2.3 & 2.6, migration 3014).
 //
-// - wc.serve_guild_profile_active is maintained by exact per-character state
+// - wc.serve_profile_next is maintained by exact per-character state
 //   deltas via wc.serve_roster_profile_applied (zero full GROUP BY scans).
-// - wc.serve_guild_roster_active is recomputed only for affected guilds logged
+// - wc.serve_roster_next is recomputed only for affected guilds logged
 //   to wc.serve_roster_change, with IS DISTINCT FROM guards and exact removal
 //   of deleted rosters.
 // - Initial bootstrap runs in bounded cursor transactions under
@@ -77,7 +77,7 @@ func bootstrapRosterAll(ctx context.Context, pool *pgxpool.Pool, deadline time.T
 	defer release()
 
 	var total int64
-	// Phase 1: profiles -> wc.serve_roster_profile_applied + wc.serve_guild_profile_active.
+	// Phase 1: profiles -> wc.serve_roster_profile_applied + wc.serve_profile_next.
 	var profDone bool
 	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wc.serve_roster_bootstrap WHERE name = 'profiles')`).Scan(&profDone); err != nil {
 		return 0, err
@@ -104,7 +104,7 @@ func bootstrapRosterAll(ctx context.Context, pool *pgxpool.Pool, deadline time.T
 		}
 	}
 
-	// Phase 2: rosters -> wc.serve_guild_roster_active.
+	// Phase 2: rosters -> wc.serve_roster_next.
 	var rostDone bool
 	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wc.serve_roster_bootstrap WHERE name = 'rosters')`).Scan(&rostDone); err != nil {
 		return total, err
@@ -145,24 +145,18 @@ type profileKey struct {
 func bootstrapRosterProfilesStep(ctx context.Context, pool *pgxpool.Pool) (int64, bool, error) {
 	var wrote int64
 	var done bool
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='3500ms'; SET LOCAL work_mem='4MB'; SET LOCAL max_parallel_workers_per_gather=0`); err != nil {
+			return err
+		}
 		var ed, reg string
 		var cid int64
 		err := tx.QueryRow(ctx, `SELECT edition, region, char_id FROM wc.serve_roster_bootstrap_cursor WHERE name = 'profiles'`).
 			Scan(&ed, &reg, &cid)
 		if errors.Is(err, pgx.ErrNoRows) {
-			// Init: clear pre-existing committed profile changes and applied state;
-			// any concurrent profile write committing after this tx stays in
-			// wc.serve_roster_profile_change and is folded right after bootstrap.
-			if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_roster_profile_change`); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_roster_profile_applied`); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_guild_profile_active`); err != nil {
-				return err
-			}
+			// Fresh shadow tables start empty. Keep changes committed during the walk.
 			if _, err := tx.Exec(ctx, `INSERT INTO wc.serve_roster_bootstrap_cursor (name) VALUES ('profiles')`); err != nil {
 				return err
 			}
@@ -235,14 +229,16 @@ type rosterKey struct {
 func bootstrapRostersStep(ctx context.Context, pool *pgxpool.Pool) (int64, bool, error) {
 	var wrote int64
 	var done bool
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='3500ms'; SET LOCAL work_mem='4MB'; SET LOCAL max_parallel_workers_per_gather=0`); err != nil {
+			return err
+		}
 		var cur rosterKey
 		err := tx.QueryRow(ctx, `SELECT edition, region, realm_key, name_key, faction FROM wc.serve_roster_bootstrap_cursor WHERE name = 'rosters'`).
 			Scan(&cur.edition, &cur.region, &cur.realmKey, &cur.nameKey, &cur.faction)
 		if errors.Is(err, pgx.ErrNoRows) {
-			if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_roster_change`); err != nil {
-				return err
-			}
 			if _, err := tx.Exec(ctx, `INSERT INTO wc.serve_roster_bootstrap_cursor (name) VALUES ('rosters')`); err != nil {
 				return err
 			}
@@ -296,16 +292,6 @@ func bootstrapRostersStep(ctx context.Context, pool *pgxpool.Pool) (int64, bool,
 				WHERE name = 'rosters'`, last.edition, last.region, last.realmKey, last.nameKey, last.faction)
 			return err
 		}
-		// Remove any stale serve_guild_roster_active rows whose source roster no longer exists.
-		if _, err := tx.Exec(ctx, `WITH dead AS (
-			SELECT edition, region, realm_key, name_key, faction FROM wc.serve_guild_roster_active
-			EXCEPT
-			SELECT source_game, region, realm_key, name_key, faction FROM marketlens_import.blizzard_guild_rosters
-		) DELETE FROM wc.serve_guild_roster_active a USING dead d
-		WHERE a.edition = d.edition AND a.region = d.region AND a.realm_key = d.realm_key
-		  AND a.name_key = d.name_key AND a.faction = d.faction`); err != nil {
-			return err
-		}
 		if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_roster_bootstrap_cursor WHERE name = 'rosters'`); err != nil {
 			return err
 		}
@@ -321,7 +307,12 @@ func bootstrapRostersStep(ctx context.Context, pool *pgxpool.Pool) (int64, bool,
 func foldRosterProfilesRound(ctx context.Context, pool *pgxpool.Pool) (int64, bool, error) {
 	var wrote int64
 	var read int
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='3500ms'; SET LOCAL work_mem='4MB'; SET LOCAL max_parallel_workers_per_gather=0`); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT id, edition, region, character_id
 			FROM wc.serve_roster_profile_change ORDER BY id LIMIT $1`, rosterProfileBatch)
 		if err != nil {
@@ -365,6 +356,15 @@ func foldRosterProfilesRound(ctx context.Context, pool *pgxpool.Pool) (int64, bo
 			return err
 		}
 		wrote = n
+		// Profile guild names are not membership evidence. Probe the reverse
+		// index for actual roster members, including characters who moved.
+		if _, err := tx.Exec(ctx, `INSERT INTO wc.serve_roster_change(edition,region,realm_key,name_key,faction)
+          SELECT r.edition,r.region,r.realm_key,r.name_key,r.faction
+          FROM (SELECT edition,region,array_agg(character_id) ids FROM wc.serve_roster_profile_change
+                WHERE id=ANY($1) GROUP BY edition,region) q
+          JOIN wc.serve_roster_next r ON r.edition=q.edition AND r.region=q.region AND r.member_ids && q.ids`, ids); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_roster_profile_change WHERE id = ANY($1)`, ids); err != nil {
 			return err
 		}
@@ -383,7 +383,7 @@ func foldRosterProfilesRound(ctx context.Context, pool *pgxpool.Pool) (int64, bo
 }
 
 // applyProfileDeltas computes exact state-based deltas for keys into
-// wc.serve_roster_profile_applied and wc.serve_guild_profile_active.
+// wc.serve_roster_profile_applied and wc.serve_profile_next.
 func applyProfileDeltas(ctx context.Context, tx pgx.Tx, keys []profileKey) (int64, []string, error) {
 	eds := make([]string, len(keys))
 	regs := make([]string, len(keys))
@@ -517,39 +517,52 @@ func applyProfileDeltas(ctx context.Context, tx pgx.Tx, keys []profileKey) (int6
 	})
 	var wrote int64
 	edSet := map[string]bool{}
+	var editions, regions, realms, names, factions []string
+	var counts []int32
 	for _, b := range bList {
-		d := deltas[b]
-		if d > 0 {
-			tag, err := tx.Exec(ctx, `INSERT INTO wc.serve_guild_profile_active (edition, region, realm_key, name_key, faction, members)
-				VALUES ($1, $2, $3, $4, $5, $6)
-				ON CONFLICT (edition, region, realm_key, name_key, faction)
-				DO UPDATE SET members = wc.serve_guild_profile_active.members + $6`,
-				b.edition, b.region, b.realmKey, b.nameKey, b.faction, d)
-			if err != nil {
-				return wrote, nil, err
-			}
-			wrote += tag.RowsAffected()
-		} else {
-			var left int
-			err := tx.QueryRow(ctx, `UPDATE wc.serve_guild_profile_active
-				SET members = members + $6
-				WHERE edition = $1 AND region = $2 AND realm_key = $3 AND name_key = $4 AND faction = $5
-				RETURNING members`, b.edition, b.region, b.realmKey, b.nameKey, b.faction, d).Scan(&left)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return wrote, nil, err
-			}
-			if err == nil {
-				wrote++
-				if left <= 0 {
-					if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_guild_profile_active
-						WHERE edition = $1 AND region = $2 AND realm_key = $3 AND name_key = $4 AND faction = $5 AND members <= 0`,
-						b.edition, b.region, b.realmKey, b.nameKey, b.faction); err != nil {
-						return wrote, nil, err
-					}
-				}
-			}
-		}
+		editions = append(editions, b.edition)
+		regions = append(regions, b.region)
+		realms = append(realms, b.realmKey)
+		names = append(names, b.nameKey)
+		factions = append(factions, b.faction)
+		counts = append(counts, int32(deltas[b]))
 		edSet[b.edition] = true
+	}
+	// One transaction owns the ordered page. Apply net changes in one query
+	// and reject missing decrements rather than silently losing a contribution.
+	rows, err = tx.Query(ctx, `INSERT INTO wc.serve_profile_next AS a(edition,region,realm_key,name_key,faction,members)
+ SELECT * FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::text[],$6::integer[])
+ ORDER BY 1,2,3,4,5
+ ON CONFLICT(edition,region,realm_key,name_key,faction)
+ DO UPDATE SET members=a.members+excluded.members RETURNING members`, editions, regions, realms, names, factions, counts)
+	if err != nil {
+		return 0, nil, err
+	}
+	clean := false
+	for rows.Next() {
+		var n int
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return 0, nil, err
+		}
+		if n < 0 {
+			rows.Close()
+			return 0, nil, fmt.Errorf("roster profile contribution underflow")
+		}
+		if n == 0 {
+			clean = true
+		}
+		wrote++
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, nil, err
+	}
+	if clean {
+		if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_profile_next a USING unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::text[]) k(e,r,rk,n,f)
+ WHERE (a.edition,a.region,a.realm_key,a.name_key,a.faction)=(k.e,k.r,k.rk,k.n,k.f) AND a.members=0`, editions, regions, realms, names, factions); err != nil {
+			return 0, nil, err
+		}
 	}
 	touchedEds := make([]string, 0, len(edSet))
 	for ed := range edSet {
@@ -557,7 +570,7 @@ func applyProfileDeltas(ctx context.Context, tx pgx.Tx, keys []profileKey) (int6
 	}
 	sort.Strings(touchedEds)
 	if len(touchedEds) > 0 {
-		if _, err := tx.Exec(ctx, `INSERT INTO wc.serve_guild_roster_meta (edition, cutoff, calculated_at)
+		if _, err := tx.Exec(ctx, `INSERT INTO wc.serve_meta_next (edition, cutoff, calculated_at)
 			SELECT e, $2, now() FROM unnest($1::text[]) u(e)
 			ON CONFLICT (edition) DO UPDATE SET cutoff = excluded.cutoff, calculated_at = excluded.calculated_at`,
 			touchedEds, rosterCutoff); err != nil {
@@ -570,7 +583,12 @@ func applyProfileDeltas(ctx context.Context, tx pgx.Tx, keys []profileKey) (int6
 func foldRostersRound(ctx context.Context, pool *pgxpool.Pool) (int64, bool, error) {
 	var wrote int64
 	var read int
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='3500ms'; SET LOCAL work_mem='4MB'; SET LOCAL max_parallel_workers_per_gather=0`); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT id, edition, region, realm_key, name_key, faction
 			FROM wc.serve_roster_change ORDER BY id LIMIT $1`, rosterFoldBatch)
 		if err != nil {
@@ -654,7 +672,7 @@ func recomputeRosters(ctx context.Context, tx pgx.Tx, keys []rosterKey) (int64, 
 	var wrote int64
 	edSet := map[string]bool{}
 
-	// Upsert existing rosters only where (fetched_at, members) changed.
+	// Upsert existing rosters only where (fetched_at, members, member_ids) changed.
 	rows, err := tx.Query(ctx, `WITH target AS (
 		SELECT r.source_game, r.region, r.realm_key, r.name_key, r.faction, r.fetched_at,
 		       (SELECT count(DISTINCT (m->'character'->>'id')::bigint)::int
@@ -668,16 +686,19 @@ func recomputeRosters(ctx context.Context, tx pgx.Tx, keys []rosterKey) (int64, 
 		           AND fp.character_id = (m->'character'->>'id')::bigint
 		         WHERE (m->'character'->>'id') ~ '^[0-9]{1,18}$'
 		           AND (m->'character'->>'id')::bigint <> 0
-		           AND coalesce(p.last_login_at, fp.last_login_at) >= $6) AS members
-		  FROM marketlens_import.blizzard_guild_rosters r
+		           AND coalesce(p.last_login_at, fp.last_login_at) >= $6) AS members,
+         ARRAY(SELECT DISTINCT (m->'character'->>'id')::bigint
+               FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.members)='array' THEN r.members ELSE '[]'::jsonb END) m
+               WHERE (m->'character'->>'id') ~ '^[0-9]{1,18}$' ORDER BY 1) AS member_ids
+          FROM marketlens_import.blizzard_guild_rosters r
 		  JOIN unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[]) u(e, reg, rk, nk, fac)
 		    ON r.source_game = u.e AND r.region = u.reg AND r.realm_key = u.rk AND r.name_key = u.nk AND r.faction = u.fac
 	)
-	INSERT INTO wc.serve_guild_roster_active AS a (edition, region, realm_key, name_key, faction, fetched_at, members)
-	SELECT source_game, region, realm_key, name_key, faction, fetched_at, members FROM target
+	INSERT INTO wc.serve_roster_next AS a (edition, region, realm_key, name_key, faction, fetched_at, members, member_ids)
+	SELECT source_game, region, realm_key, name_key, faction, fetched_at, members, member_ids FROM target
 	ON CONFLICT (edition, region, realm_key, name_key, faction) DO UPDATE
-	   SET fetched_at = excluded.fetched_at, members = excluded.members
-	 WHERE (a.fetched_at, a.members) IS DISTINCT FROM (excluded.fetched_at, excluded.members)
+	   SET fetched_at = excluded.fetched_at, members = excluded.members, member_ids = excluded.member_ids
+	 WHERE (a.fetched_at, a.members,a.member_ids) IS DISTINCT FROM (excluded.fetched_at, excluded.members,excluded.member_ids)
 	RETURNING a.edition`, eds, regs, realms, names, facs, rosterCutoff)
 	if err != nil {
 		return 0, nil, fmt.Errorf("recomputeRosters upsert: %w", err)
@@ -697,7 +718,7 @@ func recomputeRosters(ctx context.Context, tx pgx.Tx, keys []rosterKey) (int64, 
 	}
 
 	// Delete any targeted keys that no longer exist in blizzard_guild_rosters.
-	rows, err = tx.Query(ctx, `DELETE FROM wc.serve_guild_roster_active a
+	rows, err = tx.Query(ctx, `DELETE FROM wc.serve_roster_next a
 		USING unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[]) u(e, reg, rk, nk, fac)
 		WHERE a.edition = u.e AND a.region = u.reg AND a.realm_key = u.rk AND a.name_key = u.nk AND a.faction = u.fac
 		  AND NOT EXISTS (
@@ -728,7 +749,7 @@ func recomputeRosters(ctx context.Context, tx pgx.Tx, keys []rosterKey) (int64, 
 	}
 	sort.Strings(touchedEds)
 	if len(touchedEds) > 0 {
-		if _, err := tx.Exec(ctx, `INSERT INTO wc.serve_guild_roster_meta (edition, cutoff, calculated_at)
+		if _, err := tx.Exec(ctx, `INSERT INTO wc.serve_meta_next (edition, cutoff, calculated_at)
 			SELECT e, $2, now() FROM unnest($1::text[]) u(e)
 			ON CONFLICT (edition) DO UPDATE SET cutoff = excluded.cutoff, calculated_at = excluded.calculated_at`,
 			touchedEds, rosterCutoff); err != nil {

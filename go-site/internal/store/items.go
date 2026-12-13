@@ -41,12 +41,25 @@ func (s *Store) ItemAuctionScans(ctx context.Context, source string, id int64) (
 	return out, err
 }
 
-// RecipeTaught is the newest scan row named name: what a recipe teaches.
+// namesReady reports whether the auction item-name dictionary covers source
+// (its backfill has finished). Until then readers use the snapshot scans.
+func (s *Store) namesReady(ctx context.Context, source string) bool {
+	var ok bool
+	err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM marketlens_import.auction_item_names_backfill WHERE source_game=$1 AND done)`, source).Scan(&ok)
+	return err == nil && ok
+}
+
+// RecipeTaught is the item currently named name: what a recipe teaches.
 func (s *Store) RecipeTaught(ctx context.Context, source, name string) (int64, string, bool, error) {
 	var id int64
 	var crafter *string
-	err := s.db.QueryRow(ctx, `SELECT item_id, crafter FROM local_auction_snapshots WHERE source_game=$1 AND name=$2
-		ORDER BY captured_at DESC LIMIT 1`, source, name).Scan(&id, &crafter)
+	query := `SELECT item_id, crafter FROM local_auction_snapshots WHERE source_game=$1 AND name=$2
+		ORDER BY captured_at DESC LIMIT 1`
+	if s.namesReady(ctx, source) {
+		query = `SELECT item_id, crafter FROM marketlens_import.auction_item_names WHERE source_game=$1 AND locale='en_US' AND name=$2
+		ORDER BY observed_at DESC LIMIT 1`
+	}
+	err := s.db.QueryRow(ctx, query, source, name).Scan(&id, &crafter)
 	if err == pgx.ErrNoRows || missingTable(err) {
 		return 0, "", false, nil
 	}
@@ -57,11 +70,16 @@ func (s *Store) RecipeTaught(ctx context.Context, source, name string) (int64, s
 	return id, c, err == nil, err
 }
 
-// LatestScanName is bestiary_loot_item_name()'s first lookup.
+// LatestScanName is bestiary_loot_item_name()'s first lookup: the item's
+// newest real auction name.
 func (s *Store) LatestScanName(ctx context.Context, source string, id int64) (string, error) {
 	var n string
-	err := s.db.QueryRow(ctx, `SELECT name FROM local_auction_snapshots WHERE source_game=$1 AND item_id=$2 AND name <> '' AND name !~ '^item:[0-9]+$'
-		ORDER BY captured_at DESC LIMIT 1`, source, id).Scan(&n)
+	query := `SELECT name FROM local_auction_snapshots WHERE source_game=$1 AND item_id=$2 AND name <> '' AND name !~ '^item:[0-9]+$'
+		ORDER BY captured_at DESC LIMIT 1`
+	if s.namesReady(ctx, source) {
+		query = `SELECT name FROM marketlens_import.auction_item_names WHERE source_game=$1 AND locale='en_US' AND item_id=$2`
+	}
+	err := s.db.QueryRow(ctx, query, source, id).Scan(&n)
 	if err == pgx.ErrNoRows || missingTable(err) {
 		return "", nil
 	}

@@ -62,29 +62,40 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON wc.serve_roster_profile_applied,
     wc.serve_roster_bootstrap, wc.serve_roster_bootstrap_cursor TO wc_worker, wc_maint;
 GRANT SELECT, DELETE ON wc.serve_roster_change, wc.serve_roster_profile_change TO wc_worker, wc_maint;
 
+-- Never expose a partial bootstrap or let legacy refreshes overwrite deltas.
+CREATE TABLE wc.serve_profile_next (LIKE wc.serve_guild_profile_active INCLUDING ALL);
+CREATE TABLE wc.serve_roster_next (LIKE wc.serve_guild_roster_active INCLUDING ALL, member_ids bigint[] NOT NULL);
+CREATE INDEX serve_roster_by_member ON wc.serve_roster_next USING gin(member_ids);
+CREATE TABLE wc.serve_meta_next (LIKE wc.serve_guild_roster_meta INCLUDING ALL);
+GRANT SELECT, INSERT, UPDATE, DELETE ON wc.serve_profile_next,wc.serve_roster_next,wc.serve_meta_next TO wc_worker,wc_maint;
+GRANT INSERT ON wc.serve_roster_change TO wc_worker,wc_maint;
+GRANT USAGE ON SEQUENCE wc.serve_roster_change_id_seq TO wc_worker,wc_maint;
+
+CREATE VIEW wc.serve_profile_read AS
+ SELECT edition,region,realm_key,name_key,faction,members FROM wc.serve_profile_next WHERE EXISTS (SELECT FROM wc.serve_roster_bootstrap WHERE name='published')
+ UNION ALL SELECT edition,region,realm_key,name_key,faction,members FROM wc.serve_guild_profile_active WHERE NOT EXISTS (SELECT FROM wc.serve_roster_bootstrap WHERE name='published');
+GRANT SELECT ON wc.serve_profile_read TO wc_web,wc_ingest,wc_worker,wc_maint;
+CREATE VIEW wc.serve_roster_read AS
+ SELECT edition,region,realm_key,name_key,faction,members,fetched_at FROM wc.serve_roster_next WHERE EXISTS (SELECT FROM wc.serve_roster_bootstrap WHERE name='published')
+ UNION ALL SELECT edition,region,realm_key,name_key,faction,members,fetched_at FROM wc.serve_guild_roster_active WHERE NOT EXISTS (SELECT FROM wc.serve_roster_bootstrap WHERE name='published');
+GRANT SELECT ON wc.serve_roster_read TO wc_web,wc_ingest,wc_worker,wc_maint;
+CREATE VIEW wc.serve_meta_read AS
+ SELECT edition,cutoff,calculated_at FROM wc.serve_meta_next WHERE EXISTS (SELECT FROM wc.serve_roster_bootstrap WHERE name='published')
+ UNION ALL SELECT edition,cutoff,calculated_at FROM wc.serve_guild_roster_meta WHERE NOT EXISTS (SELECT FROM wc.serve_roster_bootstrap WHERE name='published');
+GRANT SELECT ON wc.serve_meta_read TO wc_web,wc_ingest,wc_worker,wc_maint;
+
 CREATE FUNCTION wc.serve_roster_log_ins() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, wc AS $$
 BEGIN
-    IF TG_ARGV[0] = 'roster' THEN
-        INSERT INTO wc.serve_roster_change (edition, region, realm_key, name_key, faction)
-        SELECT DISTINCT source_game, region, realm_key, name_key, faction FROM new_rows;
-    ELSIF TG_ARGV[0] = 'profile' THEN
-        INSERT INTO wc.serve_roster_profile_change (edition, region, character_id)
-        SELECT DISTINCT source_game, region, character_id FROM new_rows
-         WHERE coalesce(guild_name, '') <> '';
-        INSERT INTO wc.serve_roster_change (edition, region, realm_key, name_key, faction)
-        SELECT DISTINCT source_game, coalesce(region, ''),
-               regexp_replace(lower(coalesce(realm_slug, '')), '[^[:alnum:]]', '', 'g'),
-               lower(guild_name), coalesce(faction, '')
-          FROM new_rows
-         WHERE coalesce(guild_name, '') <> '' AND last_login_at IS NOT NULL;
-    ELSIF TG_ARGV[0] = 'forever' THEN
-        INSERT INTO wc.serve_roster_change (edition, region, realm_key, name_key, faction)
-        SELECT DISTINCT 'forever', coalesce(region, ''),
-               regexp_replace(lower(coalesce(ruleset_name, '')), '[^[:alnum:]]', '', 'g'),
-               lower(guild_name), coalesce(faction, '')
-          FROM new_rows
-         WHERE coalesce(guild_name, '') <> '' AND last_login_at IS NOT NULL;
+    IF TG_ARGV[0]='roster' THEN
+        INSERT INTO wc.serve_roster_change(edition,region,realm_key,name_key,faction)
+        SELECT source_game,region,realm_key,name_key,faction FROM new_rows;
+    ELSIF TG_ARGV[0]='profile' THEN
+        INSERT INTO wc.serve_roster_profile_change(edition,region,character_id)
+        SELECT source_game,region,character_id FROM new_rows;
+    ELSIF TG_ARGV[0]='forever' THEN
+        INSERT INTO wc.serve_roster_profile_change(edition,region,character_id)
+        SELECT 'forever',region,character_id FROM new_rows;
     END IF;
     RETURN NULL;
 END $$;
@@ -92,26 +103,15 @@ END $$;
 CREATE FUNCTION wc.serve_roster_log_del() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, wc AS $$
 BEGIN
-    IF TG_ARGV[0] = 'roster' THEN
-        INSERT INTO wc.serve_roster_change (edition, region, realm_key, name_key, faction)
-        SELECT DISTINCT source_game, region, realm_key, name_key, faction FROM old_rows;
-    ELSIF TG_ARGV[0] = 'profile' THEN
-        INSERT INTO wc.serve_roster_profile_change (edition, region, character_id)
-        SELECT DISTINCT source_game, region, character_id FROM old_rows
-         WHERE coalesce(guild_name, '') <> '';
-        INSERT INTO wc.serve_roster_change (edition, region, realm_key, name_key, faction)
-        SELECT DISTINCT source_game, coalesce(region, ''),
-               regexp_replace(lower(coalesce(realm_slug, '')), '[^[:alnum:]]', '', 'g'),
-               lower(guild_name), coalesce(faction, '')
-          FROM old_rows
-         WHERE coalesce(guild_name, '') <> '';
-    ELSIF TG_ARGV[0] = 'forever' THEN
-        INSERT INTO wc.serve_roster_change (edition, region, realm_key, name_key, faction)
-        SELECT DISTINCT 'forever', coalesce(region, ''),
-               regexp_replace(lower(coalesce(ruleset_name, '')), '[^[:alnum:]]', '', 'g'),
-               lower(guild_name), coalesce(faction, '')
-          FROM old_rows
-         WHERE coalesce(guild_name, '') <> '';
+    IF TG_ARGV[0]='roster' THEN
+        INSERT INTO wc.serve_roster_change(edition,region,realm_key,name_key,faction)
+        SELECT source_game,region,realm_key,name_key,faction FROM old_rows;
+    ELSIF TG_ARGV[0]='profile' THEN
+        INSERT INTO wc.serve_roster_profile_change(edition,region,character_id)
+        SELECT source_game,region,character_id FROM old_rows;
+    ELSIF TG_ARGV[0]='forever' THEN
+        INSERT INTO wc.serve_roster_profile_change(edition,region,character_id)
+        SELECT 'forever',region,character_id FROM old_rows;
     END IF;
     RETURN NULL;
 END $$;
@@ -119,58 +119,24 @@ END $$;
 CREATE FUNCTION wc.serve_roster_log_upd() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, wc AS $$
 BEGIN
-    IF TG_ARGV[0] = 'roster' THEN
-        INSERT INTO wc.serve_roster_change (edition, region, realm_key, name_key, faction)
-        SELECT DISTINCT source_game, region, realm_key, name_key, faction
-          FROM (
-              SELECT n.source_game, n.region, n.realm_key, n.name_key, n.faction
-                FROM new_rows n JOIN old_rows o
-                  USING (source_game, region, realm_key, name_key, faction)
-               WHERE (n.members, n.fetched_at) IS DISTINCT FROM (o.members, o.fetched_at)
-          ) x;
-    ELSIF TG_ARGV[0] = 'profile' THEN
-        INSERT INTO wc.serve_roster_profile_change (edition, region, character_id)
-        SELECT DISTINCT n.source_game, n.region, n.character_id
-          FROM new_rows n JOIN old_rows o USING (source_game, region, character_id)
-         WHERE (n.last_login_at, n.guild_name, n.realm_slug, n.faction)
-               IS DISTINCT FROM (o.last_login_at, o.guild_name, o.realm_slug, o.faction);
-        INSERT INTO wc.serve_roster_change (edition, region, realm_key, name_key, faction)
-        SELECT DISTINCT source_game, region, realm_key, name_key, faction FROM (
-            SELECT n.source_game, coalesce(n.region, '') AS region,
-                   regexp_replace(lower(coalesce(n.realm_slug, '')), '[^[:alnum:]]', '', 'g') AS realm_key,
-                   lower(n.guild_name) AS name_key, coalesce(n.faction, '') AS faction
-              FROM new_rows n JOIN old_rows o USING (source_game, region, character_id)
-             WHERE coalesce(n.guild_name, '') <> ''
-               AND (n.last_login_at, n.guild_name, n.realm_slug, n.faction)
-                   IS DISTINCT FROM (o.last_login_at, o.guild_name, o.realm_slug, o.faction)
-            UNION ALL
-            SELECT o.source_game, coalesce(o.region, ''),
-                   regexp_replace(lower(coalesce(o.realm_slug, '')), '[^[:alnum:]]', '', 'g'),
-                   lower(o.guild_name), coalesce(o.faction, '')
-              FROM new_rows n JOIN old_rows o USING (source_game, region, character_id)
-             WHERE coalesce(o.guild_name, '') <> ''
-               AND (n.last_login_at, n.guild_name, n.realm_slug, n.faction)
-                   IS DISTINCT FROM (o.last_login_at, o.guild_name, o.realm_slug, o.faction)
-        ) x;
-    ELSIF TG_ARGV[0] = 'forever' THEN
-        INSERT INTO wc.serve_roster_change (edition, region, realm_key, name_key, faction)
-        SELECT DISTINCT 'forever', region, realm_key, name_key, faction FROM (
-            SELECT coalesce(n.region, '') AS region,
-                   regexp_replace(lower(coalesce(n.ruleset_name, '')), '[^[:alnum:]]', '', 'g') AS realm_key,
-                   lower(n.guild_name) AS name_key, coalesce(n.faction, '') AS faction
-              FROM new_rows n JOIN old_rows o USING (region, character_id)
-             WHERE coalesce(n.guild_name, '') <> ''
-               AND (n.last_login_at, n.guild_name, n.ruleset_name, n.faction)
-                   IS DISTINCT FROM (o.last_login_at, o.guild_name, o.ruleset_name, o.faction)
-            UNION ALL
-            SELECT coalesce(o.region, ''),
-                   regexp_replace(lower(coalesce(o.ruleset_name, '')), '[^[:alnum:]]', '', 'g'),
-                   lower(o.guild_name), coalesce(o.faction, '')
-              FROM new_rows n JOIN old_rows o USING (region, character_id)
-             WHERE coalesce(o.guild_name, '') <> ''
-               AND (n.last_login_at, n.guild_name, n.ruleset_name, n.faction)
-                   IS DISTINCT FROM (o.last_login_at, o.guild_name, o.ruleset_name, o.faction)
-        ) x;
+    IF TG_ARGV[0]='roster' THEN
+        INSERT INTO wc.serve_roster_change(edition,region,realm_key,name_key,faction)
+        SELECT source_game,region,realm_key,name_key,faction FROM new_rows n
+        FULL JOIN old_rows o USING(source_game,region,realm_key,name_key,faction)
+        WHERE n.region IS NULL OR o.region IS NULL OR
+         ROW(n.members,n.fetched_at) IS DISTINCT FROM ROW(o.members,o.fetched_at);
+    ELSIF TG_ARGV[0]='profile' THEN
+        INSERT INTO wc.serve_roster_profile_change(edition,region,character_id)
+        SELECT source_game,region,character_id FROM new_rows n
+        FULL JOIN old_rows o USING(source_game,region,character_id)
+        WHERE n.region IS NULL OR o.region IS NULL OR
+         ROW(n.last_login_at,n.guild_name,n.realm_slug,n.faction) IS DISTINCT FROM ROW(o.last_login_at,o.guild_name,o.realm_slug,o.faction);
+    ELSIF TG_ARGV[0]='forever' THEN
+        INSERT INTO wc.serve_roster_profile_change(edition,region,character_id)
+        SELECT 'forever',region,character_id FROM new_rows n
+        FULL JOIN old_rows o USING(region,character_id)
+        WHERE n.region IS NULL OR o.region IS NULL OR
+         ROW(n.last_login_at) IS DISTINCT FROM ROW(o.last_login_at);
     END IF;
     RETURN NULL;
 END $$;

@@ -15,6 +15,8 @@ BEGIN
 END $$;
 
 DROP FUNCTION IF EXISTS wc.serve_roster_log_ins(), wc.serve_roster_log_del(), wc.serve_roster_log_upd();
+DROP VIEW IF EXISTS wc.serve_roster_read,wc.serve_profile_read,wc.serve_meta_read;
+DROP TABLE IF EXISTS wc.serve_roster_next,wc.serve_profile_next,wc.serve_meta_next;
 DROP TABLE IF EXISTS wc.serve_roster_change, wc.serve_roster_profile_change,
     wc.serve_roster_profile_applied, wc.serve_roster_bootstrap, wc.serve_roster_bootstrap_cursor;
 
