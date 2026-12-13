@@ -12,9 +12,10 @@ import (
 )
 
 // Item names (migration 3020). Inserts maintain wc_serve.item_name in the
-// snapshot transaction. This job only copies names that already existed when
-// the migration was applied, in bounded heap pages, under the shared
-// bootstrap slot. Once done_at is set it reads that one row and returns.
+// snapshot transaction. This job only copies names that already existed, in
+// bounded heap pages, under the shared bootstrap slot. It does not mark the
+// dictionary ready or published. Once done_at is set it reads that one row
+// and returns.
 const (
 	itemNamesRun       = 20 * time.Second
 	itemNamesPages     = 128

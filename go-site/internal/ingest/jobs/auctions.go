@@ -548,6 +548,21 @@ func (r *Runner) importAuctionHouse(ctx context.Context, h auctionHouse) error {
 	return err
 }
 
+func auctionNamesPublished(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) (bool, error) {
+	var exists bool
+	if err := q.QueryRow(ctx, `SELECT to_regprocedure('wc.item_name_published()') IS NOT NULL`).Scan(&exists); err != nil {
+		return false, err
+	}
+	if !exists {
+		return false, nil
+	}
+	var pub bool
+	err := q.QueryRow(ctx, `SELECT wc.item_name_published()`).Scan(&pub)
+	return pub, err
+}
+
 // stageAuctionCapture resolves item names for the incoming ids, keeps large
 // API bodies in the document archive and writes the capture to the spool.
 func (r *Runner) stageAuctionCapture(ctx context.Context, cap *auctions.Capture) (string, error) {
@@ -568,22 +583,44 @@ func (r *Runner) stageAuctionCapture(ctx context.Context, cap *auctions.Capture)
 			}
 		}
 	}
-	// Resolve names from the canonical dictionary, by incoming ids only.
-	// Unknown names stay explicit item:<id>. Do not read auction history.
+	// Names are resolved by incoming ids only. Until the dictionary is
+	// published, this is the previous newest-snapshot lookup, so a partial
+	// dictionary cannot change what an import stores. After publication the
+	// dictionary is the only lookup. Unknown names stay explicit item:<id>.
 	itemIDs := make([]int64, 0, len(ids))
 	for id := range ids {
 		itemIDs = append(itemIDs, id)
 	}
+	published, err := auctionNamesPublished(ctx, r.Worker.Pool)
+	if err != nil {
+		return "", err
+	}
 	for start := 0; start < len(itemIDs); start += 500 {
 		end := min(start+500, len(itemIDs))
-		rows, err := r.Worker.Pool.Query(ctx, `SELECT item_id, name FROM wc_serve.item_name
-		 WHERE source_game=$1 AND locale='en_US' AND item_id = ANY($2::bigint[])`, src, itemIDs[start:end])
+		var rows pgx.Rows
+		if published {
+			rows, err = r.Worker.Pool.Query(ctx, `SELECT item_id, name FROM wc_serve.item_name
+			 WHERE source_game=$1 AND locale='en_US' AND item_id = ANY($2::bigint[])`, src, itemIDs[start:end])
+		} else {
+			rows, err = r.Worker.Pool.Query(ctx, `SELECT i.item_id,n.name
+			 FROM unnest($2::bigint[]) i(item_id) CROSS JOIN LATERAL (
+			  SELECT name FROM marketlens_import.local_auction_snapshots
+			  WHERE source_game=$1 AND item_id=i.item_id AND name NOT LIKE 'item:%'
+			  ORDER BY captured_at DESC LIMIT 1) n`, src, itemIDs[start:end])
+		}
 		if err != nil {
 			var pe *pgconn.PgError
-			if errors.As(err, &pe) && (pe.Code == "42P01" || pe.Code == "42703") {
-				break
+			if published && errors.As(err, &pe) && (pe.Code == "42P01" || pe.Code == "42703") {
+				published = false
+				rows, err = r.Worker.Pool.Query(ctx, `SELECT i.item_id,n.name
+				 FROM unnest($2::bigint[]) i(item_id) CROSS JOIN LATERAL (
+				  SELECT name FROM marketlens_import.local_auction_snapshots
+				  WHERE source_game=$1 AND item_id=i.item_id AND name NOT LIKE 'item:%'
+				  ORDER BY captured_at DESC LIMIT 1) n`, src, itemIDs[start:end])
 			}
-			return "", err
+			if err != nil {
+				return "", err
+			}
 		}
 		for rows.Next() {
 			var id int64

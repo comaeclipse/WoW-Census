@@ -16,6 +16,23 @@ func missingTable(err error) bool {
 	return errors.As(err, &pe) && (pe.Code == "42P01" || pe.Code == "42703")
 }
 
+// dictionaryAbsent is true when the publication function or its table is not installed.
+func dictionaryAbsent(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && (pe.Code == "42P01" || pe.Code == "42703" || pe.Code == "42883" || pe.Code == "3F000")
+}
+
+// itemNamesPublished is the explicit publication gate. Until it is true, callers
+// keep the queries they used before migration 3020.
+func (s *Store) itemNamesPublished(ctx context.Context) (bool, error) {
+	var pub bool
+	err := s.db.QueryRow(ctx, `SELECT wc.item_name_published()`).Scan(&pub)
+	if dictionaryAbsent(err) {
+		return false, nil
+	}
+	return pub, err
+}
+
 type AuctionScan struct {
 	Game                                  string
 	CapturedAt                            int64
@@ -41,13 +58,38 @@ func (s *Store) ItemAuctionScans(ctx context.Context, source string, id int64) (
 	return out, err
 }
 
-// RecipeTaught is the dictionary row for this exact name: what a recipe teaches.
-// Several items can share a name; the newest winning observation is the one returned.
+// RecipeTaught is the item a recipe teaches. Before publication this is the
+// newest snapshot with that name. After publication it is the dictionary row.
 func (s *Store) RecipeTaught(ctx context.Context, source, name string) (int64, string, bool, error) {
+	pub, err := s.itemNamesPublished(ctx)
+	if err != nil {
+		return 0, "", false, err
+	}
+	if !pub {
+		return s.recipeTaughtFromSnapshots(ctx, source, name)
+	}
 	var id int64
 	var crafter *string
-	err := s.db.QueryRow(ctx, `SELECT item_id, crafter FROM wc_serve.item_name
+	err = s.db.QueryRow(ctx, `SELECT item_id, crafter FROM wc_serve.item_name
 		WHERE source_game=$1 AND locale='en_US' AND name=$2
+		ORDER BY captured_at DESC LIMIT 1`, source, name).Scan(&id, &crafter)
+	if missingTable(err) {
+		return s.recipeTaughtFromSnapshots(ctx, source, name)
+	}
+	if err == pgx.ErrNoRows {
+		return 0, "", false, nil
+	}
+	c := ""
+	if crafter != nil {
+		c = *crafter
+	}
+	return id, c, err == nil, err
+}
+
+func (s *Store) recipeTaughtFromSnapshots(ctx context.Context, source, name string) (int64, string, bool, error) {
+	var id int64
+	var crafter *string
+	err := s.db.QueryRow(ctx, `SELECT item_id, crafter FROM marketlens_import.local_auction_snapshots WHERE source_game=$1 AND name=$2
 		ORDER BY captured_at DESC LIMIT 1`, source, name).Scan(&id, &crafter)
 	if err == pgx.ErrNoRows || missingTable(err) {
 		return 0, "", false, nil
@@ -59,11 +101,33 @@ func (s *Store) RecipeTaught(ctx context.Context, source, name string) (int64, s
 	return id, c, err == nil, err
 }
 
-// LatestScanName is the canonical en_US name. An absent row is unknown, not a blank item.
+// LatestScanName is one item's display name. Before publication this is the
+// newest non-placeholder snapshot. After publication it is the dictionary row,
+// which stays after snapshot retention.
 func (s *Store) LatestScanName(ctx context.Context, source string, id int64) (string, error) {
+	pub, err := s.itemNamesPublished(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !pub {
+		return s.latestScanNameFromSnapshots(ctx, source, id)
+	}
 	var n string
-	err := s.db.QueryRow(ctx, `SELECT name FROM wc_serve.item_name
+	err = s.db.QueryRow(ctx, `SELECT name FROM wc_serve.item_name
 		WHERE source_game=$1 AND locale='en_US' AND item_id=$2`, source, id).Scan(&n)
+	if missingTable(err) {
+		return s.latestScanNameFromSnapshots(ctx, source, id)
+	}
+	if err == pgx.ErrNoRows {
+		return "", nil
+	}
+	return n, err
+}
+
+func (s *Store) latestScanNameFromSnapshots(ctx context.Context, source string, id int64) (string, error) {
+	var n string
+	err := s.db.QueryRow(ctx, `SELECT name FROM marketlens_import.local_auction_snapshots WHERE source_game=$1 AND item_id=$2 AND name <> '' AND name !~ '^item:[0-9]+$'
+		ORDER BY captured_at DESC LIMIT 1`, source, id).Scan(&n)
 	if err == pgx.ErrNoRows || missingTable(err) {
 		return "", nil
 	}

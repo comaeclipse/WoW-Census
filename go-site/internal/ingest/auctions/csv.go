@@ -164,13 +164,41 @@ func PrepareCSV(_ context.Context, in staging.Submission) ([]ingest.Apply, error
 					}
 					med, mean := median(prices), int64(math.RoundToEven(float64(total)/float64(qty)))
 					var oldName, category, itemSource, crafter *string
-					e := tx.QueryRow(ctx, `SELECT name, category, item_source, crafter FROM wc_serve.item_name
-						WHERE source_game='forever' AND locale='en_US' AND item_id=$1`, id).Scan(&oldName, &category, &itemSource, &crafter)
-					if e != nil && e != pgx.ErrNoRows {
-						var pe *pgconn.PgError
-						if !errors.As(e, &pe) || (pe.Code != "42P01" && pe.Code != "42703") {
+					var published bool
+					var gate bool
+					if e := tx.QueryRow(ctx, `SELECT to_regprocedure('wc.item_name_published()') IS NOT NULL`).Scan(&gate); e != nil {
+						return 0, e
+					}
+					if gate {
+						if e := tx.QueryRow(ctx, `SELECT wc.item_name_published()`).Scan(&published); e != nil {
 							return 0, e
 						}
+					}
+					var e error
+					if published {
+						if _, e = tx.Exec(ctx, `SAVEPOINT item_name_lookup`); e != nil {
+							return 0, e
+						}
+						e = tx.QueryRow(ctx, `SELECT name, category, item_source, crafter FROM wc_serve.item_name
+							WHERE source_game='forever' AND locale='en_US' AND item_id=$1`, id).Scan(&oldName, &category, &itemSource, &crafter)
+						if e != nil && e != pgx.ErrNoRows {
+							var pe *pgconn.PgError
+							if !errors.As(e, &pe) || (pe.Code != "42P01" && pe.Code != "42703") {
+								return 0, e
+							}
+							if _, e = tx.Exec(ctx, `ROLLBACK TO SAVEPOINT item_name_lookup`); e != nil {
+								return 0, e
+							}
+							e = tx.QueryRow(ctx, `SELECT name,category,item_source,crafter FROM marketlens_import.local_auction_snapshots WHERE source_game='forever' AND item_id=$1 ORDER BY captured_at DESC LIMIT 1`, id).Scan(&oldName, &category, &itemSource, &crafter)
+						}
+						if _, rel := tx.Exec(ctx, `RELEASE SAVEPOINT item_name_lookup`); rel != nil {
+							return 0, rel
+						}
+					} else {
+						e = tx.QueryRow(ctx, `SELECT name,category,item_source,crafter FROM marketlens_import.local_auction_snapshots WHERE source_game='forever' AND item_id=$1 ORDER BY captured_at DESC LIMIT 1`, id).Scan(&oldName, &category, &itemSource, &crafter)
+					}
+					if e != nil && e != pgx.ErrNoRows {
+						return 0, e
 					}
 					if name == "" && oldName != nil {
 						name = *oldName

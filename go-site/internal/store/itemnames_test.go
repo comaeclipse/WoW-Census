@@ -15,6 +15,21 @@ import (
 	"wowcensus.io/go-site/internal/testkit"
 )
 
+func publishItemNames(t *testing.T, d *testkit.DB) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := d.Pool.Exec(ctx, `UPDATE wc.item_name_bootstrap SET done_at = coalesce(done_at, now()) WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := d.Pool.QueryRow(ctx, `SELECT wc.item_name_mark_ready(20)`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Pool.Exec(ctx, `SELECT wc.item_name_publish()`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestItemNameDictionary(t *testing.T) {
 	d := testkit.New(t)
 	ctx := context.Background()
@@ -48,6 +63,11 @@ func TestItemNameDictionary(t *testing.T) {
 	}
 	t.Cleanup(st.Close)
 
+	before, err := st.LatestScanName(ctx, "retail", 7)
+	if err != nil || before != "Newer From Later Game" {
+		t.Fatalf("unpublished name %q %v; publication must keep the newest-snapshot rule", before, err)
+	}
+	publishItemNames(t, d)
 	got, err := st.SavedItemNames(ctx, "retail")
 	if err != nil {
 		t.Fatal(err)
@@ -83,12 +103,17 @@ func TestItemNameDictionary(t *testing.T) {
 	}
 
 	var at int64
-	if err := d.Pool.QueryRow(ctx, `SELECT captured_at FROM wc_serve.item_name WHERE item_id=10`).Scan(&at); err != nil || at != 1000 {
-		t.Fatalf("unchanged name churned captured_at to %d (%v)", at, err)
+	var stored string
+	if err := d.Pool.QueryRow(ctx, `SELECT captured_at, name FROM wc_serve.item_name WHERE item_id=10`).Scan(&at, &stored); err != nil || at != 1100 || stored != "Mace" {
+		t.Fatalf("newer same-name observation stored %q at %d (%v)", stored, at, err)
+	}
+	ins("m-game", 10, 1050, "Older Correction", "", "")
+	if err := d.Pool.QueryRow(ctx, `SELECT captured_at, name FROM wc_serve.item_name WHERE item_id=10`).Scan(&at, &stored); err != nil || at != 1100 || stored != "Mace" {
+		t.Fatalf("older correction replaced a newer observation: %q at %d (%v)", stored, at, err)
 	}
 	ins("m-game", 10, 1000+21600, "Mace", "", "")
 	if err := d.Pool.QueryRow(ctx, `SELECT captured_at FROM wc_serve.item_name WHERE item_id=10`).Scan(&at); err != nil || at != 1000+21600 {
-		t.Fatalf("6h refresh captured_at %d (%v)", at, err)
+		t.Fatalf("newer capture was not stored immediately: %d (%v)", at, err)
 	}
 
 	d.Exec(t, `DELETE FROM marketlens_import.local_auction_snapshots WHERE item_id=11`)
@@ -145,7 +170,14 @@ func TestItemNameRetentionKeepsWinner(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
+	if name, err := st.LatestScanName(ctx, "retail", 1); err != nil || name != "Kept" {
+		t.Fatalf("unpublished name %q %v", name, err)
+	}
 	d.Exec(t, `DELETE FROM marketlens_import.local_auction_snapshots WHERE item_id=1`)
+	if name, err := st.LatestScanName(ctx, "retail", 1); err != nil || name != "" {
+		t.Fatalf("unpublished path kept a deleted snapshot name %q %v", name, err)
+	}
+	publishItemNames(t, d)
 	gone, err := st.savedItemNamesFromSnapshots(ctx, "retail")
 	if err != nil {
 		t.Fatal(err)
@@ -160,6 +192,12 @@ func TestItemNameRetentionKeepsWinner(t *testing.T) {
 	if unknown, err := st.LatestScanName(ctx, "retail", 99); err != nil || unknown != "" {
 		t.Fatalf("unknown item returned %q %v", unknown, err)
 	}
+	if _, err := d.Pool.Exec(ctx, `SELECT wc.item_name_unpublish()`); err != nil {
+		t.Fatal(err)
+	}
+	if name, err = st.LatestScanName(ctx, "retail", 1); err != nil || name != "" {
+		t.Fatalf("unpublish did not restore snapshot coverage, got %q %v", name, err)
+	}
 }
 
 func TestItemNameNoExtraWriteAndResume(t *testing.T) {
@@ -173,20 +211,27 @@ func TestItemNameNoExtraWriteAndResume(t *testing.T) {
 		(source_game, game, item_id, captured_at, name, source_sha256)
 		VALUES ('retail', 'a', 1, 1000, 'Sword', 'sha-1')
 		ON CONFLICT DO NOTHING`)
-	d.Exec(t, `INSERT INTO marketlens_import.local_auction_snapshots
-		(source_game, game, item_id, captured_at, name, source_sha256)
-		VALUES ('retail', 'a', 1, 2000, 'Sword', 'sha-2')`)
 	var ins, upd int64
-	var at int64
 	if err := d.Pool.QueryRow(ctx, `SELECT n_tup_ins, n_tup_upd FROM pg_stat_all_tables
 		WHERE schemaname='wc_serve' AND relname='item_name'`).Scan(&ins, &upd); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Pool.QueryRow(ctx, `SELECT captured_at FROM wc_serve.item_name WHERE item_id=1`).Scan(&at); err != nil {
+	if ins != 0 || upd != 0 {
+		t.Fatalf("duplicate snapshot wrote dictionary rows ins=%d upd=%d", ins, upd)
+	}
+	d.Exec(t, `INSERT INTO marketlens_import.local_auction_snapshots
+		(source_game, game, item_id, captured_at, name, source_sha256)
+		VALUES ('retail', 'z', 1, 9000, 'Later Game', 'sha-z')`)
+	d.Exec(t, `INSERT INTO marketlens_import.local_auction_snapshots
+		(source_game, game, item_id, captured_at, name, source_sha256)
+		VALUES ('retail', 'a', 1, 2000, 'Sword', 'sha-2')`)
+	var at int64
+	var stored string
+	if err := d.Pool.QueryRow(ctx, `SELECT captured_at, name FROM wc_serve.item_name WHERE item_id=1 AND locale='en_US'`).Scan(&at, &stored); err != nil {
 		t.Fatal(err)
 	}
-	if ins != 0 || upd != 0 || at != 1000 {
-		t.Fatalf("duplicate and same-name rescan wrote rows ins=%d upd=%d at=%d", ins, upd, at)
+	if at != 2000 || stored != "Sword" {
+		t.Fatalf("precedence after a newer same-name row and a losing game: %q at %d", stored, at)
 	}
 	d.Exec(t, `INSERT INTO marketlens_import.local_auction_snapshots
 		(source_game, game, item_id, captured_at, name, source_sha256)
@@ -268,6 +313,7 @@ func TestItemNameConcurrentImports(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
+	publishItemNames(t, d)
 	names, err := st.SavedItemNames(ctx, "retail")
 	if err != nil {
 		t.Fatal(err)
@@ -333,6 +379,16 @@ func TestItemNamesMatchLivecopySample(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
+	publishItemNames(t, d)
+	var dictBytes, heapBytes, indexBytes, dictRows int64
+	var avgWidth float64
+	if err := d.Pool.QueryRow(ctx, `SELECT pg_total_relation_size('wc_serve.item_name'),
+		pg_relation_size('wc_serve.item_name'), pg_indexes_size('wc_serve.item_name'),
+		count(*), coalesce(avg(pg_column_size(item_name.*)), 0)
+		FROM wc_serve.item_name`).Scan(&dictBytes, &heapBytes, &indexBytes, &dictRows, &avgWidth); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("dictionary total=%d heap=%d indexes=%d rows=%d avg_width=%.0f", dictBytes, heapBytes, indexBytes, dictRows, avgWidth)
 	for _, ed := range editions {
 		got, err := st.SavedItemNames(ctx, ed)
 		if err != nil {
@@ -422,6 +478,15 @@ func TestItemNamePrecedenceOnICUDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
+	if _, err := conn.Exec(ctx, `UPDATE wc.item_name_bootstrap SET done_at = coalesce(done_at, now()) WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `SELECT wc.item_name_mark_ready(20)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `SELECT wc.item_name_publish()`); err != nil {
+		t.Fatal(err)
+	}
 	got, err := st.SavedItemNames(ctx, "retail")
 	if err != nil {
 		t.Fatal(err)
@@ -430,4 +495,54 @@ func TestItemNamePrecedenceOnICUDatabase(t *testing.T) {
 		t.Fatalf("ICU database changed COLLATE C precedence: %q (collate %s)", got[7], collate)
 	}
 	t.Logf("icu provider=%s locale=%s collate=%s", provider, icuLocale, collate)
+}
+
+func TestItemNameTieBreakAndPublishGate(t *testing.T) {
+	d := testkit.New(t)
+	ctx := context.Background()
+	if _, err := d.Pool.Exec(ctx, `SELECT wc.item_name_publish()`); err == nil {
+		t.Fatal("publish ran before readiness")
+	}
+	if _, err := d.Pool.Exec(ctx, `SELECT wc.item_name_mark_ready(5)`); err == nil {
+		t.Fatal("readiness ran before bootstrap finished")
+	}
+	merge := func(first, second, crafter1, crafter2 string) {
+		t.Helper()
+		d.Exec(t, `DELETE FROM wc_serve.item_name WHERE item_id=7`)
+		if _, err := d.Pool.Exec(ctx, `SELECT wc.item_name_merge(
+			ARRAY['retail','retail'], ARRAY[7,7]::bigint[], ARRAY['same','same'], ARRAY[10,10]::bigint[],
+			ARRAY[$1,$2], ARRAY[$3,$4], ARRAY[NULL,NULL]::text[], ARRAY[NULL,NULL]::text[])`,
+			first, second, crafter1, crafter2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var name, crafter string
+	merge("Zed", "Aye", "", "")
+	if err := d.Pool.QueryRow(ctx, `SELECT name FROM wc_serve.item_name WHERE item_id=7`).Scan(&name); err != nil || name != "Aye" {
+		t.Fatalf("tie break %q %v", name, err)
+	}
+	merge("Aye", "Zed", "", "")
+	if err := d.Pool.QueryRow(ctx, `SELECT name FROM wc_serve.item_name WHERE item_id=7`).Scan(&name); err != nil || name != "Aye" {
+		t.Fatalf("reversed tie break %q %v", name, err)
+	}
+	merge("Same", "Same", "Zed", "Abe")
+	if err := d.Pool.QueryRow(ctx, `SELECT name, coalesce(crafter,'') FROM wc_serve.item_name WHERE item_id=7`).Scan(&name, &crafter); err != nil || name != "Same" || crafter != "Abe" {
+		t.Fatalf("crafter tie %q %q %v", name, crafter, err)
+	}
+	d.Exec(t, `SELECT pg_stat_reset_single_table_counters('wc_serve.item_name'::regclass)`)
+	if _, err := d.Pool.Exec(ctx, `SELECT wc.item_name_merge(
+		ARRAY['retail','retail'], ARRAY[7,7]::bigint[], ARRAY['same','same'], ARRAY[10,10]::bigint[],
+		ARRAY['Same','Same'], ARRAY['Zed','Abe'], ARRAY[NULL,NULL]::text[], ARRAY[NULL,NULL]::text[])`); err != nil {
+		t.Fatal(err)
+	}
+	var ins, upd int64
+	if err := d.Pool.QueryRow(ctx, `SELECT n_tup_ins, n_tup_upd FROM pg_stat_all_tables WHERE schemaname='wc_serve' AND relname='item_name'`).Scan(&ins, &upd); err != nil {
+		t.Fatal(err)
+	}
+	if ins != 0 || upd != 0 {
+		t.Fatalf("identical winner wrote ins=%d upd=%d", ins, upd)
+	}
+	if err := d.Pool.QueryRow(ctx, `SELECT coalesce(crafter,'') FROM wc_serve.item_name WHERE item_id=7`).Scan(&crafter); err != nil || crafter != "Abe" {
+		t.Fatalf("equal timestamp kept %q %v", crafter, err)
+	}
 }

@@ -9,10 +9,10 @@ import (
 	"wowcensus.io/go-site/internal/store"
 )
 
-// savedNames keeps each edition's canonical item names (store.SavedItemNames,
-// an indexed read of wc_serve.item_name) in memory. An edition is loaded only
-// when a route needs it and is reloaded after ten minutes. A missing name is
-// unknown; this cache never falls back to scanning auction snapshots.
+// savedNames keeps each edition's item names in memory. An edition is loaded
+// only when a route needs it and is reloaded after ten minutes. Until the
+// dictionary is published, SavedItemNames is still the snapshot query. After
+// publication the next reload reads wc_serve.item_name and does not scan history.
 type savedNames struct {
 	mu      sync.Mutex
 	entries map[string]*savedNamesEntry
