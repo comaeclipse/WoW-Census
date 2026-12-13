@@ -15,7 +15,13 @@ import (
 func (s *Store) TalentPage(ctx context.Context, source string) (*TalentPacked, error) {
 	out := &TalentPacked{}
 	err := s.readOnly(ctx, func(tx pgx.Tx) error {
-		var err error
+		keyed, lastT, err := keyedPage(ctx, tx, source, "talents")
+		if err != nil {
+			return err
+		}
+		if keyed {
+			return keyedTalentPage(ctx, tx, source, lastT, out)
+		}
 		if out.PackedSummary, err = pageSummary(ctx, tx, source, "talents"); err != nil {
 			return err
 		}
@@ -61,7 +67,13 @@ func (s *Store) TalentPage(ctx context.Context, source string) (*TalentPacked, e
 func (s *Store) GearPage(ctx context.Context, source string) (*GearPacked, error) {
 	out := &GearPacked{}
 	err := s.readOnly(ctx, func(tx pgx.Tx) error {
-		var err error
+		keyed, lastT, err := keyedPage(ctx, tx, source, "gear")
+		if err != nil {
+			return err
+		}
+		if keyed {
+			return keyedGearPage(ctx, tx, source, lastT, out)
+		}
 		if out.PackedSummary, err = pageSummary(ctx, tx, source, "gear"); err != nil {
 			return err
 		}
