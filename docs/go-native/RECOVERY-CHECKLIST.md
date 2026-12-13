@@ -422,5 +422,5 @@ jobs enabled pending coverage, validation and publication.
 See [collection replay and gear rollout](../recovery-evidence/closure-2026-12-13.md#collection-replay-and-gear-refresh).
 The collection hold cleared. Preserve the automatic v6 ordering and the
 Taiwan evidence hold. No rolling edition certified. Web 3f1f12cd uses
-bounded gear reads. Verify the next automatic Retail rebuild before
-closing that incident. No new bootstrap or change to ingestion.
+bounded gear reads. Three automatic Retail rebuilds succeeded by 12:49
+UTC, closing the gear timeout incident. No new bootstrap or change to ingestion.

@@ -473,3 +473,18 @@ Incremental guild publication complete, serve_roster_fold enabled,
 serve_guild_roster_active disabled. Do not reset the publication marker.
 See [release evidence](../recovery-evidence/closure-2026-12-13.md#december-13-utc-automatic-census-cache-handoff).
 Rolling remains gated on identity and collection coverage.
+
+### December 13 UTC, 12:53 handoff
+
+Collection reconciliation finished. The eight-edition sample replay
+passed. Rolling still awaits identity coverage. Preserve the Mists guild
+fix 88eac088, gear cursor 3f1f12cd and subsequent web changes. Three
+automatic Retail gear builds passed. The latest live web SHA-256 is in
+[the closure log](../recovery-evidence/closure-2026-12-13.md#1253-utc-automatic-rebuild-verification).
+
+For the existing web timeout work, the Forever professions model hit
+SQLSTATE 57014 at 12:39:56 and 12:47:55 in the second query in
+ForeverProfessionRows, expanding professions_json from the latest
+snapshot. Public page still served HTTP 200. The model stored again at
+12:54:58 in 13 ms. This does not establish a successful cold query.
+Watch the next cold load before considering further web changes.
