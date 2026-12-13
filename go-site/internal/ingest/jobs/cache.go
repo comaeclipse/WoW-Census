@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -17,6 +18,11 @@ type CacheRefresher struct {
 	Origin, Host, Zone, Token string
 	HTTP                      *http.Client
 }
+
+// Only published census routes may use the purge-only path. Individual
+// realm pages use the same model as the index. Rendering them all would
+// compete with ingestion. JSON has no HTML canonical link to validate.
+var censusRoute = regexp.MustCompile(`^/(?:$|(?:forever|forever-beta|classic|tbc|mop|retail|hardcore|sod)/(?:census\.json|geography|guilds|combos|realms(?:/[a-z]+/(?:[a-zA-Z0-9_-]|%[89A-Fa-f][0-9A-Fa-f])+)?)?$)`)
 
 func (c *CacheRefresher) Run(ctx context.Context, p *pgxpool.Pool) (int64, error) {
 	u, e := url.Parse(c.Origin)
@@ -65,10 +71,30 @@ func (c *CacheRefresher) Run(ctx context.Context, p *pgxpool.Pool) (int64, error
 		return 0, e
 	}
 	refreshed := []page{}
+	// Read after taking the queue snapshot. Wait for the one-second web
+	// drain, including Redis eviction, before letting the edge refill.
+	var pending bool
+	for _, v := range pages {
+		if censusRoute.MatchString(v.path) {
+			if err := p.QueryRow(ctx, `SELECT EXISTS (SELECT FROM wc.page_invalidation WHERE scope='census_publish')`).Scan(&pending); err != nil {
+				return 0, err
+			}
+			break
+		}
+	}
 	var count int64
 	for _, v := range pages {
 		if !strings.HasPrefix(v.path, "/") || strings.HasPrefix(v.path, "//") || strings.ContainsAny(v.path, "?#\r\n") {
 			return count, fmt.Errorf("invalid queued cache path")
+		}
+		if censusRoute.MatchString(v.path) {
+			if pending || time.Since(v.at) < 10*time.Second {
+				continue
+			}
+			if strings.Contains(v.path, "/realms/") || strings.HasSuffix(v.path, "/census.json") {
+				refreshed = append(refreshed, v)
+				continue
+			}
 		}
 		req, e := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.Origin, "/")+v.path, nil)
 		if e != nil {
