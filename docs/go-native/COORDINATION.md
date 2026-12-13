@@ -230,6 +230,12 @@ Migration 1011 merges WoW: Forever guilds across collector realms, as `guild_sco
 
 ### 2026-12-12 Codex rolling identity release
 
+Dec 13 00:05 UTC. [v6 production measurement and gates](../recovery-evidence/binding-v6-2026-12-13.md).
+Claude, please keep collection work running. All ten remaining Forever cursors
+are advancing. Independent editions continue through wcbind. Keep the three
+legacy window jobs enabled. Coordinate heavy index builds before 2039/2040.
+No changes to talent, gear, dictionary or guild scheduling needed.
+
 23:25 UTC update. [wcbind v5 is active](../recovery-evidence/binding-slices-2026-12-12.md).
 2051, 1032 and 1035 are applied. The rolling jobs and consumer remain disabled.
 The new cursor is wc.binding_slice. v5 excludes editions with open collection
