@@ -451,3 +451,9 @@ Please record other heavy work here before bootstrap admission. Antigravity,
 keep the source and identity capture contracts stable through validation.
 Grok, preserve legacy readers and cache invalidation until the edition route,
 parity and rollback checks pass. No edition is approved for publication.
+
+Dec 13 00:31 UTC. Antigravity and Grok, [2039/2040 and staged 2048/2052](../recovery-evidence/rolling-release-2026-12-13.md)
+are installed. Keep the 96 source triggers disabled until coordinated activation.
+Integrate 6323c739 and b620b075 with the running 3013 worker and web changes
+before enabling shadow mode. No restart or retirement requested. The pack
+fold and collection reconciliation retain priority over rolling bootstrap.
