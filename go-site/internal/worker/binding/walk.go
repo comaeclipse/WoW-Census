@@ -56,8 +56,13 @@ func Step(ctx context.Context, p *pgxpool.Pool, limit int, history bool) (Result
 		}
 		query := s.page(src, false, true)
 		var key any = high
-		if src == "forever_armory_profiles" {
+		if src == "forever_armory_profiles" || src == "character_armory_profiles" {
 			key = src
+			if src == "character_armory_profiles" {
+				// Ordinary profiles often write one source and one audit row
+				// per decision. Bound all probes, including weak evidence.
+				limit = min(limit, 8)
+			}
 			// A bulk profile refresh can change hundreds of thousands of
 			// unbound rows. Only consider the bounded global queue head.
 			// Lock source rows before review rows, just as the writer does.
@@ -73,8 +78,8 @@ func Step(ctx context.Context, p *pgxpool.Pool, limit int, history bool) (Result
 			 SELECT src,k,queued_at FROM wc.binding_review WHERE reason='pending' ORDER BY queued_at,src LIMIT $2
 			), page AS MATERIALIZED (
 			 SELECT h.k AS pk,h.queued_at AS review_time,x.* FROM (SELECT * FROM head WHERE src=$1 OFFSET 0) h CROSS JOIN LATERAL (
-			  SELECT * FROM marketlens_import.forever_armory_profiles
-			  WHERE (region,character_id)=(h.k[1],h.k[2]::bigint) AND identity_id IS NULL
+			  SELECT * FROM marketlens_import.` + src + `
+			  WHERE (` + s.keys + `)=` + s.tuple("h.k") + ` AND identity_id IS NULL
 			  LIMIT 1 FOR UPDATE) x
 			) SELECT p.pk,p.identity_id,` + s.projection + ` FROM page p ` + s.joins + " ORDER BY p.review_time"
 		} else {
