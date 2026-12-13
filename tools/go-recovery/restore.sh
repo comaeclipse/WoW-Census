@@ -15,6 +15,18 @@ test "$(head -1 "$src/source.txt" | tr -d '\r')" = "$system|16|f|$oid|/mnt/pgdat
 test "$(id -u)" = 0
 exec 9>/run/wc-restore.lock
 flock -n 9
+# Keep the read cache of this private drill within the PC memory budget.
+if test -d /sys/fs/cgroup/memory; then
+  group=/sys/fs/cgroup/memory/wc-drill
+  mkdir -p "$group"
+  echo 1610612736 >"$group/memory.limit_in_bytes"
+else
+  group=/sys/fs/cgroup/wc-drill
+  mkdir -p "$group"
+  test -e "$group/memory.max"
+  echo 1610612736 >"$group/memory.max"
+fi
+echo $$ >"$group/cgroup.procs"
 bash "$scripts/volume.sh" open
 root=/mnt/wc-restore/$stamp
 data=$root/data
@@ -40,7 +52,13 @@ test "$2" = verify
 test -s "$src/SHA256SUMS"
 test ! -e "$src/VERIFIED"
 cd "$src"
-tr -d '\r' <SHA256SUMS | sha256sum --strict -c -
+if [[ $# = 3 ]]; then
+  # backup.py has already read and checked every byte natively on Windows.
+  [[ $3 =~ ^[a-f0-9]{64}$ ]]
+  echo "$3  SHA256SUMS" | sha256sum --strict -c -
+else
+  tr -d '\r' <SHA256SUMS | sha256sum --strict -c -
+fi
 tar tzf config.tgz >config-list.txt
 for f in postgresql.conf pg_hba.conf pg_ident.conf; do
   grep -qx "etc/postgresql/16/replica/$f" config-list.txt
@@ -94,6 +112,7 @@ for i in $(seq 1 100); do mountpoint -q "$scratch/lower" && break; sleep 0.2; do
 mountpoint -q "$scratch/lower"
 mount -t overlay overlay -o "lowerdir=$scratch/lower,upperdir=$scratch/upper,workdir=$scratch/work" "$data/pg_wal"
 aspg mkdir -p "$data/pg_wal/archive_status"
+echo "Starting PostgreSQL 16 manifest and WAL checks at $(date -u +%FT%TZ)"
 aspg pg_verifybackup -m "$scratch/manifest" "$data"
 echo "Manifest and WAL checked through $end"
 touch "$root/started"

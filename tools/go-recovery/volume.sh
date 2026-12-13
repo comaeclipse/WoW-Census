@@ -43,6 +43,11 @@ case "$1" in
  *) exit 2 ;;
 esac
 test "$(cryptsetup status "$dev" | awk '/loop:|loop backing/{print $NF}')" = "$vault"
+if [[ $name = local-v2 ]] && ! mountpoint -q /mnt/wc-restore; then
+  loop=$(cryptsetup status "$dev" | awk '/device:/{print $NF}')
+  [[ $loop =~ ^/dev/loop[0-9]+$ ]]
+  losetup --direct-io=on "$loop"
+fi
 mountpoint -q /mnt/wc-restore || mount -t btrfs -o noatime,compress-force=zstd:8,space_cache=v2 "/dev/mapper/$dev" /mnt/wc-restore
 test "$(findmnt -no FSTYPE /mnt/wc-restore)" = btrfs
 test "$(findmnt -no SOURCE /mnt/wc-restore)" = "/dev/mapper/$dev"

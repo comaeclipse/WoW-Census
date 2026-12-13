@@ -9,7 +9,6 @@ from pathlib import Path
 import secrets
 import shutil
 import subprocess
-import sys
 import time
 import re
 import urllib.error
@@ -93,10 +92,11 @@ def capture():
         if check.decode().split('|')[0]!=SYSTEM:
             raise RuntimeError('forward not pointing at production')
         print('source verified, starting spread checkpoint',flush=True)
-        proc=subprocess.Popen([BIN/'pg_basebackup.exe',*args,'-D',dest/'pg','-Ft','-Xstream',
-            '-Z','server-zstd:1','--manifest-checksums=SHA256','--max-rate=24M',
-            '--checkpoint=spread','--label=wc-go-'+stamp,'--verbose'],env=env,
-            stdout=sys.stdout,stderr=sys.stderr)
+        with (dest/'capture.log').open('xb') as log:
+            proc=subprocess.Popen([BIN/'pg_basebackup.exe',*args,'-D',dest/'pg','-Ft','-Xstream',
+                '-Z','server-zstd:1','--manifest-checksums=SHA256','--max-rate=24M',
+                '--checkpoint=spread','--label=wc-go-'+stamp,'--verbose'],env=env,
+                stdout=log,stderr=subprocess.STDOUT)
         while proc.poll() is None:
             try:
                 proc.wait(30)

@@ -66,6 +66,11 @@ To finish a completed capture that has no prior drill, use backup.py
 archives and partial scratch for diagnosis. Stop any remaining private
 server, check mount paths and use fresh scratch before retrying.
 
+The PC runner checks each SHA-256 natively before passing the digest of
+SHA256SUMS to WSL. Direct two-argument restore.sh runs check all six files
+inside Linux. The private drill cgroup limits memory including file cache
+to 1.5 GiB. Direct I/O on the backing loop device avoids double caching.
+Check the per-generation capture.log for native client errors.
 The drill checks SHA256SUMS, configuration inventory, cluster identifier,
 the manifest, tablespace map and WAL range. It uses read-only WAL tar
 access beneath a private writable overlay. It rewrites only the scratch

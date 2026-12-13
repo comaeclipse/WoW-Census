@@ -57,8 +57,31 @@ def alert():
         traceback.print_exc()
 
 def wsl(*args):
-    subprocess.run(['wsl.exe','-d','WoWCensus-Recovery','-u','root','--cd',str(HERE),
-                    '--','bash',*args],stdout=sys.stdout,stderr=sys.stderr,check=True)
+    # Keep one writer for the append-only log. Native Windows subprocesses
+    # can seek an inherited handle back to the beginning of the file.
+    with subprocess.Popen(['wsl.exe','-d','WoWCensus-Recovery','-u','root','--cd',str(HERE),
+                          '--','bash',*args],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                          text=True,encoding='utf-8',errors='replace') as child:
+        for line in child.stdout:
+            print(line.rstrip(),flush=True)
+        if child.wait():
+            raise subprocess.CalledProcessError(child.returncode,child.args)
+
+def verify_files(dest):
+    checks=(dest/'SHA256SUMS').read_bytes()
+    entries=checks.decode('ascii').splitlines()
+    if len(entries)!=len(FILES) or {line[66:] for line in entries}!=FILES:
+        raise RuntimeError('unexpected archive inventory')
+    for line in entries:
+        name=line[66:]
+        path=dest/name
+        if path.resolve()!=path or not path.is_file() or not path.stat().st_size:
+            raise RuntimeError('missing or redirected archive')
+        with path.open('rb') as f:
+            if line[:66]!=hashlib.file_digest(f,'sha256').hexdigest()+'  ':
+                raise RuntimeError('checksum mismatch '+name)
+        print(name,'SHA-256 OK',flush=True)
+    return hashlib.sha256(checks).hexdigest()
 
 def run():
     if len(sys.argv)==1:
@@ -68,11 +91,13 @@ def run():
     else:
         raise ValueError('use --verify YYYYMMDDTHHMMSSZ or no arguments')
     dest=ROOT/stamp
-    wsl('restore.sh',stamp,'verify')
+    digest=verify_files(dest)
+    wsl('restore.sh',stamp,'verify',digest)
     if not checked_generation(dest):
         raise RuntimeError('no complete verification evidence')
     (dest/'managed').write_text(SYSTEM+' '+stamp)
-    digest=hashlib.sha256((dest/'SHA256SUMS').read_bytes()).hexdigest()
+    if digest!=hashlib.sha256((dest/'SHA256SUMS').read_bytes()).hexdigest():
+        raise RuntimeError('checksum inventory changed')
     when=dt.datetime.strptime(stamp,'%Y%m%dT%H%M%SZ').replace(tzinfo=dt.timezone.utc).isoformat()
     if sql('SELECT system_identifier FROM pg_control_system();')!=SYSTEM:
         raise RuntimeError('unexpected receipt host')

@@ -34,6 +34,18 @@ class Rotation(unittest.TestCase):
             backup.rotate(new)
         self.assertTrue(backup.checked_generation(old))
 
+    def test_corrupt_wal_fails(self):
+        import hashlib
+        d=self.generation(1)
+        sums=''.join(hashlib.sha256((d/n).read_bytes()).hexdigest()+'  '+n+'\n'
+                     for n in sorted(backup.FILES))
+        (d/'SHA256SUMS').write_text(sums)
+        self.assertEqual(backup.verify_files(d),
+                         hashlib.sha256((d/'SHA256SUMS').read_bytes()).hexdigest())
+        (d/'pg/pg_wal.tar').write_bytes(b'corrupt')
+        with self.assertRaisesRegex(RuntimeError,'checksum mismatch'):
+            backup.verify_files(d)
+
     def test_incomplete_tablespace(self):
         old,new=self.generation(1),self.generation(2)
         (new/'pg'/(backup.OID+'.tar.zst')).unlink()
