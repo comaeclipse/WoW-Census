@@ -89,7 +89,12 @@ func Decode(payload []byte, edition string) ([]Bucket, error) {
 		for name, value := range pop {
 			// Census.lua saves resumable query state here. WhoScan.lua writes
 			// transport diagnostics. Neither is observation or region evidence.
-			if name == "census" || name == "whoDiagnostic" {
+			switch name {
+			case "channelRoster":
+				if s(identity["game"]) == "retail" && edition == "retail" {
+					continue
+				}
+			case "census", "whoDiagnostic", "whoEvents", "censusLearned", "censusSeen", "censusRunTotals", "censusLast":
 				delete(pop, name)
 				continue
 			}
@@ -134,6 +139,36 @@ func Decode(payload []byte, edition string) ([]Bucket, error) {
 			chars, err = unpack(t(pop["charactersPacked"]))
 			if err != nil {
 				return nil, err
+			}
+		}
+		// ChannelRoster.lua mirrors channel members into characters with
+		// seenCount=0 and can widen a real sighting's timestamps. Retain this
+		// evidence in the source file. Only dated census facts enter identity.
+		if roster := t(pop["channelRoster"]); len(roster) > 0 {
+			listed := t(roster["characters"])
+			for id, v := range chars {
+				c := t(v)
+				if n(c["seenCount"]) == 0 && len(t(c["days"])) == 0 {
+					delete(chars, id)
+					continue
+				}
+				if _, ok := listed[id]; !ok {
+					continue
+				}
+				var first, last int64
+				for _, d := range t(c["days"]) {
+					_, lo, hi := dayValues(d)
+					if lo > 0 && hi >= lo {
+						if first == 0 || first > lo {
+							first = lo
+						}
+						last = max(last, hi)
+					}
+				}
+				if first == 0 {
+					return nil, fmt.Errorf("channel overlap lacks dated census evidence")
+				}
+				c["firstSeen"], c["lastSeen"] = first, last
 			}
 		}
 		source := map[string]string{"retail": "retail", "mop-classic": "mop-classic", "tbc-anniversary": "classic-progression", "classic-era": "classic", "sod": "sod", "hardcore": "hardcore", "forever": "forever", "classic-beta": "classic-beta"}[game]

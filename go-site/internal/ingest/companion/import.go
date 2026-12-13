@@ -235,7 +235,16 @@ func prepareBuckets(prepareCtx context.Context, in staging.Submission, buckets [
 	}
 	plan = append(plan, market...)
 	plan = append(plan, func(ctx context.Context, tx pgx.Tx) (int64, error) {
-		_, err := tx.Exec(ctx, `INSERT INTO marketlens_import.local_source_files(sha256,relative_path,source_modified_utc,bytes) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, staging.Hash(in.Payload), "companion/"+in.ID+"/WoWCensus.lua", iso(time.Now().Unix()), len(in.Payload))
+		// Preserve channel provenance in the existing SHA-keyed source archive.
+		// Channel-only discoveries never supply activity or identity evidence.
+		var content []byte
+		for _, b := range buckets {
+			if len(t(b.Population["channelRoster"])) > 0 {
+				content = in.Payload
+				break
+			}
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO marketlens_import.local_source_files(sha256,relative_path,source_modified_utc,bytes,content) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, staging.Hash(in.Payload), "companion/"+in.ID+"/WoWCensus.lua", iso(time.Now().Unix()), len(in.Payload), content)
 		if err != nil {
 			return 0, err
 		}
