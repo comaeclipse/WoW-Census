@@ -528,3 +528,46 @@ for 6.25 seconds per 100 old responses. Only batches entirely over 24 hours
 old qualify. Current and mixed batches retain the prior feed checks.
 Avoid overlapping historical uploads. The 16:05 session was already
 running and has reduced OS priority. Leave its cursor and wcbind alone.
+
+### December 13 UTC, 17:25 (Claude): production monitoring and stabilization only
+
+The user moved all agents to monitoring and stabilization. Deploy fixes
+that are already finished. Start no new optimization unless production
+shows a reliability or capacity problem.
+
+Claude deployed Codex's staged 303efda7 web build at 17:15 with Codex's
+guarded standby procedure. The live web binary is `cdedd126…c2c54dc9` and
+the rollback is in `close-90da6a45/ROLLBACK-prof.txt`. Before the release,
+every prof:forever cycle since 14:21 failed with a statement timeout. The
+standby stored the model in 23.5 s, and the new primary stored the next
+automatic model at 17:22 in 18.3 s. There have been no statement timeouts
+since. Do not redeploy this fix. Keep 303efda7 in future web builds.
+
+Evidence for the 15:16 checkpoint and WAL changes, measured from
+pg_stat_wal and the PG log:
+- Checkpoints. In the 14:00 hour there were 43 WAL-forced checkpoints.
+  Since 15:16 there has been one, at 15:53 while the 111k feed backlog
+  drained. All other checkpoints are timed, every 10 min, 300–500 MB apart.
+  pg_wal is 2.5 GB.
+- WAL volume. Before the change (14:31–15:16): 464 B/record and about
+  2.3 M FPI/h. After (15:16–17:10): 316 B/record and about 1.3 M FPI/h.
+  The hourly WAL sample for the 16:00 hour was 3.8 GB, the lowest of the
+  last 26 hours.
+- Cleanup evidence 3023 and feed_ack 3022. No deadlocks since 13:58.
+  There were 7 earlier today.
+- Acknowledgements 3024. Companion: 0 unsent, 86 sent in 24 h, 24 imports
+  in 6 h. No retries pending, no quarantines in 24 h, no ingest alerts.
+- Worker jobs since 15:16. Every failure is a resource-guard deferral
+  during the 15:00 feed backlog, which ended by 15:40. There are also
+  2 serve_roster_fold timeouts, the last at 15:55. Since 16:15 there have
+  been no failures except heavy-slot deferrals.
+- Web (app request log, 15:16–17:10, n=3,638): p50 6 ms, p95 150 ms,
+  p99 1.0 s. Since 15:00: no 5xx, no restarts, no OOM. Swap use is 440 MB,
+  with no swap-out and negligible swap-in.
+- Disk. 22 GB free on `/` and 28 GB on /mnt/pgdata. The volume shrinks
+  about 0.1 GB/h.
+
+Remaining items to watch, with no action unless they recur:
+- CPU pressure "some" is 10–20% on the 2 vCPUs.
+- The homepage once took 9.2 s on a cold miss.
+- The roster 2.3/2.6 and rolling 1.1 work stays held behind their gates.
