@@ -1050,6 +1050,8 @@ func bootstrapPackStep(ctx context.Context, tx pgx.Tx, edition string) (int64, b
 		return bootstrapGearP0Step(ctx, tx, edition, cur)
 	case "gear_p1":
 		return bootstrapGearP1Step(ctx, tx, edition, cur)
+	case "prune":
+		return bootstrapPruneStep(ctx, tx, edition, cur)
 	case "finalize":
 		return bootstrapFinalizeStep(ctx, tx, edition, cur)
 	default:
@@ -1259,7 +1261,64 @@ func bootstrapGearP1Step(ctx context.Context, tx pgx.Tx, edition string, cur boo
 	if len(batch) == packBootstrapBatch {
 		return wrote, false, advanceCursor(ctx, tx, edition, "gear_p1", batch[len(batch)-1])
 	}
-	return wrote, false, advanceCursor(ctx, tx, edition, "finalize", "")
+	return wrote, false, advanceCursor(ctx, tx, edition, "prune", "")
+}
+
+// bootstrapPruneStep deletes obsolete rows in bounded batches of
+// packBootstrapBatch per transaction when rebuilding an already-published
+// edition across a mode transition (unpublished initial bootstraps already
+// cleared serve_pack_row in init). Uses EXCEPT so PG plans a linear hash/merge
+// diff even before autovacuum ANALYZE runs.
+func bootstrapPruneStep(ctx context.Context, tx pgx.Tx, edition string, cur bootstrapCursor) (int64, bool, error) {
+	var wasPublished bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wc.serve_pack_state WHERE source_game = $1 AND published = true)`, edition).Scan(&wasPublished); err != nil {
+		return 0, false, err
+	}
+	if !wasPublished {
+		return 0, false, advanceCursor(ctx, tx, edition, "finalize", "")
+	}
+	type spec struct {
+		page    string
+		part    int16
+		keepSQL string
+	}
+	var specs []spec
+	if cur.tmode == modeSeen {
+		specs = append(specs,
+			spec{"talents", 1, `SELECT ''::text WHERE false`},
+			spec{"talents", 0, `SELECT key FROM wc_serve.profile_seen WHERE edition = $1`},
+		)
+	} else {
+		specs = append(specs,
+			spec{"talents", 0, `SELECT key FROM wc.serve_pack_member WHERE edition = $1 AND seg = 'armory'`},
+			spec{"talents", 1, `SELECT key FROM wc.serve_pack_member WHERE edition = $1 AND seg = 'inspect_all'`},
+		)
+	}
+	if cur.gmode == modeApplied {
+		specs = append(specs, spec{"gear", 0, `SELECT identity FROM wc.serve_item_applied WHERE edition = $1`})
+	} else {
+		specs = append(specs, spec{"gear", 0, `SELECT key FROM wc.serve_pack_member WHERE edition = $1 AND seg = 'armory'`})
+	}
+	specs = append(specs, spec{"gear", 1, `SELECT key FROM wc.serve_pack_member WHERE edition = $1 AND seg = 'inspect_gear'`})
+
+	for _, s := range specs {
+		tag, err := tx.Exec(ctx, `WITH dead AS (
+			SELECT src_key FROM (
+				SELECT src_key FROM wc.serve_pack_row WHERE source_game = $1 AND page = $2 AND part = $3
+				EXCEPT `+s.keepSQL+`
+			) x LIMIT $4
+		) DELETE FROM wc.serve_pack_row r USING dead d
+		WHERE r.source_game = $1 AND r.page = $2 AND r.part = $3 AND r.src_key = d.src_key`,
+			edition, s.page, s.part, packBootstrapBatch)
+		if err != nil {
+			return 0, false, err
+		}
+		if tag.RowsAffected() > 0 {
+			// Stay in 'prune' so the next short transaction deletes the next bounded slice.
+			return tag.RowsAffected(), false, advanceCursor(ctx, tx, edition, "prune", "")
+		}
+	}
+	return 0, false, advanceCursor(ctx, tx, edition, "finalize", "")
 }
 
 func bootstrapFinalizeStep(ctx context.Context, tx pgx.Tx, edition string, cur bootstrapCursor) (int64, bool, error) {
@@ -1290,51 +1349,6 @@ func bootstrapFinalizeStep(ctx context.Context, tx pgx.Tx, edition string, cur b
 					SET gmode = $2, phase = 'gear_p0', cursor_key = '', updated_at = now() WHERE edition = $1`, edition, modeApplied)
 				return 0, false, err
 			}
-		}
-	}
-	// Prune obsolete rows only when rebuilding an already-published edition
-	// across a mode transition (unpublished initial bootstraps already cleared
-	// serve_pack_row in init). Use EXCEPT so PG plans a linear hash/merge diff
-	// even before autovacuum ANALYZE runs.
-	var wasPublished bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wc.serve_pack_state WHERE source_game = $1 AND published = true)`, edition).Scan(&wasPublished); err != nil {
-		return 0, false, err
-	}
-	if wasPublished {
-		prune := func(page string, part int16, keepSQL string) error {
-			_, err := tx.Exec(ctx, `WITH dead AS (
-				SELECT src_key FROM wc.serve_pack_row WHERE source_game = $1 AND page = $2 AND part = $3
-				EXCEPT `+keepSQL+`
-			) DELETE FROM wc.serve_pack_row r USING dead d
-			WHERE r.source_game = $1 AND r.page = $2 AND r.part = $3 AND r.src_key = d.src_key`, edition, page, part)
-			return err
-		}
-		if cur.tmode == modeSeen {
-			if _, err := tx.Exec(ctx, `DELETE FROM wc.serve_pack_row WHERE source_game = $1 AND page = 'talents' AND part = 1`, edition); err != nil {
-				return 0, false, err
-			}
-			if err := prune("talents", 0, `SELECT key FROM wc_serve.profile_seen WHERE edition = $1`); err != nil {
-				return 0, false, err
-			}
-		} else {
-			if err := prune("talents", 0, `SELECT key FROM wc.serve_pack_member WHERE edition = $1 AND seg = 'armory'`); err != nil {
-				return 0, false, err
-			}
-			if err := prune("talents", 1, `SELECT key FROM wc.serve_pack_member WHERE edition = $1 AND seg = 'inspect_all'`); err != nil {
-				return 0, false, err
-			}
-		}
-		if cur.gmode == modeApplied {
-			if err := prune("gear", 0, `SELECT identity FROM wc.serve_item_applied WHERE edition = $1`); err != nil {
-				return 0, false, err
-			}
-		} else {
-			if err := prune("gear", 0, `SELECT key FROM wc.serve_pack_member WHERE edition = $1 AND seg = 'armory'`); err != nil {
-				return 0, false, err
-			}
-		}
-		if err := prune("gear", 1, `SELECT key FROM wc.serve_pack_member WHERE edition = $1 AND seg = 'inspect_gear'`); err != nil {
-			return 0, false, err
 		}
 	}
 

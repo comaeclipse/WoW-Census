@@ -42,7 +42,7 @@ CREATE TABLE wc.serve_pack_bootstrap (
 
 CREATE TABLE wc.serve_pack_bootstrap_cursor (
     edition    text PRIMARY KEY,
-    phase      text NOT NULL CHECK (phase IN ('init', 'inspect_ranks', 'armory_window', 'talents_p0', 'talents_p1', 'gear_p0', 'gear_p1', 'finalize')),
+    phase      text NOT NULL CHECK (phase IN ('init', 'inspect_ranks', 'armory_window', 'talents_p0', 'talents_p1', 'gear_p0', 'gear_p1', 'prune', 'finalize')),
     cursor_key text COLLATE "C" NOT NULL DEFAULT '',
     tmode      text NOT NULL DEFAULT '',
     gmode      text NOT NULL DEFAULT '',
