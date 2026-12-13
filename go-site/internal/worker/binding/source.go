@@ -50,6 +50,9 @@ var sources = map[string]source{
 
 // Compare the native PK types (including bigint), never their text encoding.
 func (s source) tuple(arg string) string {
+	return s.tupleFrom(arg, 0)
+}
+func (s source) tupleFrom(arg string, offset int) string {
 	a := strings.Split(s.keys, ",")
 	for i, k := range a {
 		cast := ""
@@ -58,7 +61,7 @@ func (s source) tuple(arg string) string {
 		}
 		a[i] = fmt.Sprintf("(%s::text[])[%d]%s", arg, i+1, cast)
 	}
-	return "(" + strings.Join(a, ",") + ")"
+	return "(" + strings.Join(a[offset:], ",") + ")"
 }
 func (s source) key() string {
 	return "ARRAY[" + strings.ReplaceAll(s.keys, ",", "::text,") + "::text]"

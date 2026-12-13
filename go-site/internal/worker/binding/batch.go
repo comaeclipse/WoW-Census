@@ -37,15 +37,22 @@ func batchSQL(src string, after bool) string {
 	cand := strings.NewReplacer("$12", "f.pk", "$11", "$4::text", "$10", "$5::boolean",
 		"$1", "$1::text", "$2", "f.nm", "$3", "f.rg", "$4", "f.rl", "$5", "f.cls", "$6", "f.race",
 		"$7", "f.game", "$8", "f.raw", "$9", "f.stamp").Replace(candidates)
+	// PG16 can walk the whole edition prefix on every page if the
+	// equality-constrained leading column also occurs in the row bounds.
+	// Keep full keys in checkpoints and in all point lookups.
+	keys, offset := s.keys, 0
+	if strings.HasPrefix(keys, "source_game,") {
+		keys, offset = strings.TrimPrefix(keys, "source_game,"), 1
+	}
 	cursor := ""
 	if after {
-		cursor = " AND (" + s.keys + ")>" + s.tuple("$6")
+		cursor = " AND (" + keys + ")>" + s.tupleFrom("$6", offset)
 	}
 	return `WITH rawkeys AS MATERIALIZED (
  SELECT ` + s.key() + ` pk, identity_id IS NULL AND (` + activity[src] + `) BETWEEN l.asof-59 AND l.asof eligible,
  row_number() OVER(ORDER BY ` + s.keys + `) seq
  FROM marketlens_import.` + src + ` x CROSS JOIN (SELECT asof FROM wc.binding_slice WHERE src=$4 AND edition=$1) l
- WHERE ` + scopeFilter(src) + ` AND (` + s.keys + `)<=` + s.tuple("$2") + cursor + `
+ WHERE ` + scopeFilter(src) + ` AND (` + keys + `)<=` + s.tupleFrom("$2", offset) + cursor + `
  ORDER BY ` + s.keys + ` LIMIT 1024
  ), picked AS MATERIALIZED (
  SELECT pk,seq FROM rawkeys r WHERE eligible AND NOT EXISTS(

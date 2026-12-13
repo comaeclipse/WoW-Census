@@ -2,10 +2,29 @@ package binding
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"wowcensus.io/go-site/internal/testkit"
 )
+
+func TestSliceSeekRetainsEditionAndFullPointKeys(t *testing.T) {
+	for src, s := range sources {
+		sql := batchSQL(src, true)
+		keys, offset := s.keys, 0
+		if strings.HasPrefix(keys, "source_game,") {
+			keys, offset = strings.TrimPrefix(keys, "source_game,"), 1
+			if !strings.Contains(sql, "WHERE source_game=$1 AND ("+keys+")") {
+				t.Fatal(src)
+			}
+		}
+		for _, part := range []string{"(" + keys + ")<=" + s.tupleFrom("$2", offset), "(" + keys + ")>" + s.tupleFrom("$6", offset), "(" + s.keys + ")=" + s.tuple("k.pk")} {
+			if !strings.Contains(sql, part) {
+				t.Fatal(src, part)
+			}
+		}
+	}
+}
 
 func TestAllSlicePlans(t *testing.T) {
 	db := testkit.New(t)
