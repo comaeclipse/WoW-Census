@@ -521,6 +521,169 @@ func parseJSON(raw []byte) any {
 	return v
 }
 
+func sortedCounts(c *store.OrderedCounts) []string {
+	keys := append([]string(nil), c.Keys...)
+	sort.SliceStable(keys, func(i, j int) bool { return c.N[keys[i]] > c.N[keys[j]] })
+	return keys
+}
+
+// armoryWearers is forever_armory_wearers() / armory_item_wearers() from the wear rows and the pool.
+func (s *Server) armoryWearers(ctx context.Context, source string, w *store.ArmoryWear, pool map[string]map[string]int, itemLevel *int) (*armoryWearView, error) {
+	n := w.N
+	factions := sortedCounts(w.Faction)
+	classPool := map[string]int{}
+	poolChars := 0
+	for _, f := range factions {
+		for cid, c := range pool[f] {
+			classPool[cid] += c
+			poolChars += c
+		}
+	}
+	if poolChars < n {
+		return nil, nil
+	}
+	total := 0
+	for _, classes := range pool {
+		for _, cnt := range classes {
+			total += cnt
+		}
+	}
+	out := &armoryWearView{Players: n, Chars: total, Pool: poolChars}
+	sf := &store.OrderedCounts{N: w.Faction.N, Keys: factions}
+	out.Factions = sf
+	for _, k := range sortedCounts(w.Class) {
+		cid := k
+		if classPool[cid] < w.Class.N[k] {
+			return nil, nil
+		}
+		c := awClass{N: w.Class.N[k], Pool: classPool[cid], Color: "#c8b898", Name: k}
+		if m, ok := classMeta[k]; ok {
+			c.Name, c.Color, c.File = m[0], "#"+m[1], strings.ToLower(k)
+		}
+		if classPool[cid] > 0 {
+			of := phpRound(100*float64(c.N)/float64(classPool[cid]), 0)
+			c.Of = &of
+		}
+		out.Classes = append(out.Classes, c)
+	}
+	for i := range out.Classes {
+		c := out.Classes[i]
+		if c.Of != nil && float64(c.N) >= math.Max(5, float64(n)*.05) && (out.Top == nil || *c.Of > *out.Top.Of) {
+			out.Top = &out.Classes[i]
+		}
+	}
+	for _, k := range sortedCounts(w.Race) {
+		out.Races = append(out.Races, [2]any{k, w.Race.N[k]})
+	}
+	regionNames := map[string]string{"eu": "Europe", "us": "Americas", "kr": "Korea", "tw": "Taiwan"}
+	for _, k := range sortedCounts(w.Region) {
+		name := regionNames[k]
+		if name == "" {
+			name = strings.ToUpper(k)
+		}
+		out.Regions = append(out.Regions, [2]any{name, w.Region.N[k]})
+	}
+	for i, k := range sortedCounts(w.Level) {
+		if i >= 3 {
+			break
+		}
+		lv, _ := strconv.Atoi(k)
+		out.Levels = append(out.Levels, [2]int{lv, w.Level.N[k]})
+	}
+	if len(w.Ilvl.Keys) > 0 {
+		lo, hi := math.MaxInt, math.MinInt
+		total := 0
+		for _, k := range w.Ilvl.Keys {
+			lv, _ := strconv.Atoi(k)
+			lo, hi = min(lo, lv), max(hi, lv)
+			total += w.Ilvl.N[k]
+		}
+		bw := max(1, int(math.Ceil(float64(hi-lo+1)/10)))
+		h := &awHist{W: bw, Buckets: map[int]int{}, Min: lo, Max: hi, Own: itemLevel}
+		for b := lo; b <= hi; b += bw {
+			h.Keys = append(h.Keys, b)
+			h.Buckets[b] = 0
+		}
+		sum := 0
+		above := 0
+		for _, k := range w.Ilvl.Keys {
+			lv, _ := strconv.Atoi(k)
+			c := w.Ilvl.N[k]
+			h.Buckets[lo+(lv-lo)/bw*bw] += c
+			sum += lv * c
+			if itemLevel != nil && lv > *itemLevel {
+				above += c
+			}
+		}
+		h.Avg = phpRound(float64(sum)/float64(total), 0)
+		if itemLevel != nil {
+			h.Above = &above
+		}
+		out.Hist = h
+	}
+	top := w.Slots["TRINKET_1"] + w.Slots["FINGER_1"]
+	bottom := w.Slots["TRINKET_2"] + w.Slots["FINGER_2"]
+	if top > 0 {
+		out.Slots = append(out.Slots, [2]any{"Top", top})
+	}
+	if bottom > 0 {
+		out.Slots = append(out.Slots, [2]any{"Bottom", bottom})
+	}
+	if len(out.Slots) == 0 {
+		if v := w.Slots["MAIN_HAND"]; v > 0 {
+			out.Slots = append(out.Slots, [2]any{"Main hand", v})
+		}
+		if v := w.Slots["OFF_HAND"]; v > 0 {
+			out.Slots = append(out.Slots, [2]any{"Off hand", v})
+		}
+	}
+	pairKeys := sortedCounts(w.Pairs)
+	if len(pairKeys) > 8 {
+		pairKeys = pairKeys[:8]
+	}
+	var ids []int
+	for _, k := range pairKeys {
+		id, _ := strconv.Atoi(k)
+		ids = append(ids, id)
+	}
+	names, err := s.store.ArmoryItemNames(ctx, source, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i, k := range pairKeys {
+		p := struct {
+			ID, Quality, N int
+			Name           string
+		}{ID: ids[i], Quality: 1, N: w.Pairs.N[k], Name: "Item " + k}
+		if nm, ok := names[ids[i]]; ok {
+			if nm[0] != "" {
+				p.Name = nm[0]
+			}
+			if q, ok := foreverQuality[nm[1]]; ok {
+				p.Quality = q
+			}
+		}
+		out.Pairs = append(out.Pairs, p)
+	}
+	return out, nil
+}
+
+func (s *Server) addComparison(ctx context.Context, m *itemModel) error {
+	if m.Wearers == nil {
+		return nil
+	}
+	w, pool, err := s.store.ItemComparison(ctx, m.Source, m.ID, m.Wearers.Players)
+	if err != nil || w == nil {
+		return err
+	}
+	var level *int
+	if m.Tip != nil {
+		level = m.Tip.Ilvl
+	}
+	m.ArmoryWearers, err = s.armoryWearers(ctx, m.Source, w, pool, level)
+	return err
+}
+
 func wearFromStored(x *store.ItemWearers) *wearView {
 	if x == nil {
 		return nil
@@ -633,6 +796,9 @@ func (s *Server) foreverItemModel(ctx context.Context, id int64) (*itemModel, er
 			armoryIconURL = "https://render.worldofwarcraft.com/forever-eu/icons/56/" + media + ".jpg"
 		}
 		m.Tip = itemTipFrom(armory, false)
+	}
+	if err = s.addComparison(ctx, m); err != nil {
+		return nil, err
 	}
 	// Wearer statistics come from the serving rows. A missing row is pending
 	// or unavailable; HTTP never recounts every equipped character as a fallback.
@@ -750,6 +916,9 @@ func (s *Server) armoryItemModel(ctx context.Context, source string, id int64) (
 	m := &itemModel{Source: source, ID: id, Wearers: wearers, Sales: sales, LocalOnly: len(market) == 0, ArmoryOnly: len(market) == 0 && raw != nil}
 	if raw != nil {
 		m.Tip = itemTipFrom(it, true)
+	}
+	if err = s.addComparison(ctx, m); err != nil {
+		return nil, err
 	}
 	branch := editionBranch[source]
 	if branch == "" {
@@ -1363,7 +1532,7 @@ func (s *Server) itemHTML(ctx context.Context, ed *store.Edition, m *itemModel, 
 	}
 	w("\n")
 
-	if wv := m.Wearers; wv != nil {
+	if wv := m.Wearers; wv != nil && aw == nil {
 		maxClass := 0
 		for _, c := range wv.Classes {
 			maxClass = max(maxClass, c[2].(int))
@@ -1540,7 +1709,7 @@ func (s *Server) itemHTML(ctx context.Context, ed *store.Edition, m *itemModel, 
 		for _, c := range aw.Classes {
 			maxClass = max(maxClass, c.N)
 		}
-		w("    ", string(sectionOpen(map[string]any{"title": "Who Wears It", "icon": "p", "sub": fmtI(aw.Players) + " of " + fmtI(aw.Chars) + " Armory characters with gear on file"})), "\n")
+		w("    ", string(sectionOpen(map[string]any{"title": "Who Wears It", "icon": "p", "sub": fmtI(aw.Players) + " of " + fmtI(aw.Chars) + " matched Armory characters with gear on file"})), "\n")
 		w(`        <div class="it-wear">`, "\n", `          <div class="it-bars"><h3>By class</h3>`, "\n")
 		w(`            <div class="hd"><span></span><span>Class</span><span></span><span>Wearers</span><span>Of class</span></div>`, "\n")
 		for _, c := range aw.Classes {
@@ -1588,15 +1757,17 @@ func (s *Server) itemHTML(ctx context.Context, ed *store.Edition, m *itemModel, 
 			w(`            <div class="it-bar"><span>`, esc(race), `</span><span class="tr"><i data-w="`, phpNum(phpRound(100*float64(n)/float64(maxRace), 1)), `%" style="background:linear-gradient(#ffd75a,#b07a00)"></i></span><span class="v">`,
 				strconv.Itoa(pctInt(n, aw.Players)), "%</span></div>\n")
 		}
-		w(`            <h3 style="margin-top:8px">By region</h3>`, "\n")
-		maxReg := 1
 		if len(aw.Regions) > 0 {
-			maxReg = aw.Regions[0][1].(int)
-		}
-		for _, rr := range aw.Regions {
-			reg, n := rr[0].(string), rr[1].(int)
-			w(`            <div class="it-bar"><span>`, esc(reg), `</span><span class="tr"><i data-w="`, phpNum(phpRound(100*float64(n)/float64(maxReg), 1)), `%" style="background:linear-gradient(#9cc8ff,#2f6ad0)"></i></span><span class="v">`,
-				strconv.Itoa(pctInt(n, aw.Players)), "%</span></div>\n")
+			w(`            <h3 style="margin-top:8px">By region</h3>`, "\n")
+			maxReg := 1
+			if len(aw.Regions) > 0 {
+				maxReg = aw.Regions[0][1].(int)
+			}
+			for _, rr := range aw.Regions {
+				reg, n := rr[0].(string), rr[1].(int)
+				w(`            <div class="it-bar"><span>`, esc(reg), `</span><span class="tr"><i data-w="`, phpNum(phpRound(100*float64(n)/float64(maxReg), 1)), `%" style="background:linear-gradient(#9cc8ff,#2f6ad0)"></i></span><span class="v">`,
+					strconv.Itoa(pctInt(n, aw.Players)), "%</span></div>\n")
+			}
 		}
 		w("          </div>\n        </div>\n\n", `        <div class="it-three">`, "\n")
 		if h := aw.Hist; h != nil {
