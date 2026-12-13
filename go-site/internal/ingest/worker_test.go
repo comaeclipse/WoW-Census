@@ -31,7 +31,7 @@ func setup(t *testing.T) (*testkit.DB, *ingest.Worker, staging.Submission) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := staging.Submission{Source: "fixture", ID: "receipt-1", Edition: "test", Kind: "fixture", Payload: []byte("value")}
+	in := staging.Submission{Source: "companion", ID: "receipt-1", Edition: "test", Kind: "fixture", Payload: []byte("value")}
 	if _, err = s.Put(in); err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +67,34 @@ func TestCompressedArchivePreservesCommittedReceiptAndAcknowledgement(t *testing
 	count(t, d, "marketlens_import.ingest_receipts", 1)
 	count(t, d, "marketlens_import.ingest_acknowledgements", 1)
 	count(t, d, "import_fixture", 1)
+}
+
+func TestInternalSourceKeepsReceiptWithoutRemoteAcknowledgement(t *testing.T) {
+	d, w, in := setup(t)
+	in.Source, in.ID = "hourly-armory", "internal-1"
+	if _, err := w.Spool.Put(in); err != nil {
+		t.Fatal(err)
+	}
+	w.Adapters[in.Kind] = adapter(nil)
+	ctx := context.Background()
+	if err := w.Process(ctx, in.Key()); err != nil {
+		t.Fatal(err)
+	}
+	count(t, d, "marketlens_import.ingest_receipts", 1)
+	count(t, d, "marketlens_import.ingest_acknowledgements", 0)
+	count(t, d, "import_fixture", 1)
+	if _, err := w.Spool.Put(in); err != nil {
+		t.Fatal("committed duplicate", err)
+	}
+	w.Adapters[in.Kind] = func(context.Context, staging.Submission) (ingest.Apply, error) {
+		t.Error("duplicate reparsed")
+		return nil, errors.New("unexpected replay")
+	}
+	if err := w.Process(ctx, in.Key()); err != nil {
+		t.Fatal(err)
+	}
+	count(t, d, "marketlens_import.ingest_receipts", 1)
+	count(t, d, "marketlens_import.ingest_acknowledgements", 0)
 }
 
 func TestHTTPAcceptanceThenAsynchronousImportAsIngestRole(t *testing.T) {

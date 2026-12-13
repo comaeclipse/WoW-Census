@@ -238,7 +238,11 @@ func rebalance(ctx context.Context, tx pgx.Tx, sample, edition string) ([]string
 	if err := tx.QueryRow(ctx, `SELECT lim FROM wc_serve.sample_edge WHERE sample = $1 AND edition = $2`, sample, edition).Scan(&lim); err != nil {
 		return nil, err
 	}
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM wc_serve.sample_seen WHERE sample = $1 AND edition = $2`, sample, edition).Scan(&n); err != nil {
+	// Only n < lim matters: count at most lim rows instead of the whole edition.
+	// The ORDER BY keeps this a bounded index-only scan of sample_seen_order.
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM wc_serve.sample_seen
+		WHERE sample = $1 AND edition = $2
+		ORDER BY seen_at DESC NULLS LAST, key COLLATE "C" DESC LIMIT $3) s`, sample, edition, lim).Scan(&n); err != nil {
 		return nil, err
 	}
 	var nthAt *time.Time

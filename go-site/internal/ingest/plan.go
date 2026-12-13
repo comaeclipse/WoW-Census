@@ -79,7 +79,7 @@ func (w *Worker) processPlan(ctx context.Context, key string, in staging.Submiss
 				if err != nil {
 					return err
 				}
-				if _, err = tx.Exec(txctx, `INSERT INTO marketlens_import.ingest_acknowledgements(submission_key,source,source_receipt_id) VALUES($1,$2,$3)`, key, in.Source, in.ID); err != nil {
+				if err = queueAcknowledgement(txctx, tx, key, in); err != nil {
 					return err
 				}
 				_, err = tx.Exec(txctx, `DELETE FROM marketlens_import.ingest_retry WHERE submission_key=$1`, key)

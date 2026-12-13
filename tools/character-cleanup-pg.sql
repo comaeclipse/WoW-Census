@@ -91,13 +91,17 @@ ALTER VIEW marketlens_import.character_cleanup_review OWNER TO wowcensus;
 
 -- Keep existing watch records current even when another importer writes profiles
 -- or new census sightings. No extra local copy of census/history is required.
+-- Rows are written only when the merged evidence changes (migration 3023).
 CREATE OR REPLACE FUNCTION marketlens_import.character_cleanup_profile_observation()
 RETURNS trigger LANGUAGE plpgsql SET search_path TO marketlens_import,public AS $$
+DECLARE login bigint := floor(extract(epoch FROM NEW.last_login_at))::bigint;
+        checked bigint := floor(extract(epoch FROM NEW.fetched_at))::bigint;
 BEGIN
-  UPDATE character_cleanup_evidence SET evidence=character_cleanup_observe(evidence,NEW.level,NEW.character_id,
-    floor(extract(epoch FROM NEW.last_login_at))::bigint,floor(extract(epoch FROM NEW.fetched_at))::bigint),
-    updated_at=clock_timestamp()
-  WHERE region=NEW.region AND lower(name)=lower(NEW.full_name);
+  UPDATE character_cleanup_evidence
+     SET evidence=character_cleanup_observe(evidence,NEW.level,NEW.character_id,login,checked),
+         updated_at=clock_timestamp()
+   WHERE region=NEW.region AND lower(name)=lower(NEW.full_name)
+     AND evidence IS DISTINCT FROM character_cleanup_observe(evidence,NEW.level,NEW.character_id,login,checked);
   RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS character_cleanup_profile_observation ON marketlens_import.forever_armory_profiles;
@@ -107,11 +111,19 @@ FOR EACH ROW EXECUTE FUNCTION marketlens_import.character_cleanup_profile_observ
 CREATE OR REPLACE FUNCTION marketlens_import.character_cleanup_census_observation()
 RETURNS trigger LANGUAGE plpgsql SET search_path TO marketlens_import,public AS $$
 BEGIN
-  IF NEW.source_game='forever' THEN
-    UPDATE character_cleanup_evidence SET evidence=character_cleanup_observe(evidence,NEW.level::integer,NULL::bigint,NEW.last_seen::bigint,NULL::bigint),
-      updated_at=clock_timestamp()
-    WHERE region=collection_region_at(NEW.game,NEW.last_seen) AND lower(name)=lower(NEW.name);
+  IF NEW.source_game<>'forever' THEN
+    RETURN NEW;
   END IF;
+  IF TG_OP='UPDATE' AND NEW.level IS NOT DISTINCT FROM OLD.level
+      AND NEW.last_seen IS NOT DISTINCT FROM OLD.last_seen THEN
+    RETURN NEW;
+  END IF;
+  UPDATE character_cleanup_evidence
+     SET evidence=character_cleanup_observe(evidence,NEW.level::integer,NULL::bigint,NEW.last_seen::bigint,NULL::bigint),
+         updated_at=clock_timestamp()
+   WHERE region=collection_region_at(NEW.game,NEW.last_seen) AND lower(name)=lower(NEW.name)
+     AND evidence IS DISTINCT FROM
+         character_cleanup_observe(evidence,NEW.level::integer,NULL::bigint,NEW.last_seen::bigint,NULL::bigint);
   RETURN NEW;
 END $$;
 DO $$ BEGIN

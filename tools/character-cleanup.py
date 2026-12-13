@@ -192,10 +192,11 @@ def remote_record(cur,result):
     key=('forever',result['region'],'',result['name'].casefold())
     # Serialize merges for this identity even when the evidence row is new.
     cur.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',('\t'.join(key),))
-    cur.execute('SELECT evidence FROM marketlens_import.character_cleanup_evidence WHERE (source_game,region,realm_key,name_key)=(%s,%s,%s,%s) FOR UPDATE',key)
+    cur.execute('SELECT evidence,name FROM marketlens_import.character_cleanup_evidence WHERE (source_game,region,realm_key,name_key)=(%s,%s,%s,%s) FOR UPDATE',key)
     row=cur.fetchone();data=row[0] if row else {}
     data=merge(data,result.get('cleanup_evidence'))
     if result.get('kind')!='cleanup_evidence':data=merge(data,response(result))
+    if row and row[0]==data and row[1]==result['name']:return
     cur.execute('''INSERT INTO marketlens_import.character_cleanup_evidence
       (source_game,region,realm_key,name_key,name,evidence) VALUES (%s,%s,%s,%s,%s,%s)
       ON CONFLICT(source_game,region,realm_key,name_key) DO UPDATE SET
