@@ -104,7 +104,11 @@ func TestProductionSchemaSample(t *testing.T) {
 	if err != nil {
 		t.Fatal("source restore", err)
 	}
-	d.Exec(t, `UPDATE wc.feed_consumer SET enabled=(name='census'); CREATE TABLE public.sample_reference AS SELECT * FROM wc.census_member WHERE false`)
+	// A post-cutover capture contains the consumer that 1034 creates.
+	// Restore the pre-migration registry in this isolated test only.
+	d.Exec(t, `DELETE FROM wc.feed_consumer WHERE name='census_collections';
+ UPDATE wc.feed_consumer SET enabled=(name='census');
+ CREATE TABLE public.sample_reference AS SELECT * FROM wc.census_member WHERE false`)
 	data, _ := json.Marshal(sample.Reference)
 	d.Exec(t, `INSERT INTO public.sample_reference SELECT * FROM json_populate_recordset(NULL::public.sample_reference,$1::json)`, string(data))
 	for _, name := range []string{"1034_collection_reconcile.sql", "2041_collection_scope_feed.sql"} {
@@ -135,13 +139,18 @@ func TestProductionSchemaSample(t *testing.T) {
 	}
 	drain(Consumer)
 	var differences int
-	if err = d.Pool.QueryRow(ctx, `SELECT count(*) FROM (
+	checkParity := func() {
+		t.Helper()
+		if err = d.Pool.QueryRow(ctx, `SELECT count(*) FROM (
   (SELECT * FROM public.sample_reference EXCEPT ALL SELECT * FROM wc.census_member)
   UNION ALL (SELECT * FROM wc.census_member EXCEPT ALL SELECT * FROM public.sample_reference)) diff`).Scan(&differences); err != nil || differences != 0 {
-		t.Fatal("production-reference parity", differences, err)
+			t.Fatal("production-reference parity", differences, err)
+		}
 	}
+	checkParity()
 	d.Exec(t, `SELECT wc.feed_emit('collection',source_game,array_agg(DISTINCT game)) FROM marketlens_import.characters GROUP BY source_game`)
 	drain(CollectionConsumer)
+	checkParity()
 	// A timestamp-only change must not invoke any member/aggregate recomputation.
 	d.Exec(t, `ALTER FUNCTION wc.census_apply(text,bigint[]) RENAME TO census_apply_sample_original;
  CREATE FUNCTION wc.census_apply(text,bigint[]) RETURNS integer LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'timestamp-only event recomputed members';END$$;

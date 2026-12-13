@@ -60,7 +60,7 @@ Status: `open` · `in progress (agent)` · `built` (tested locally) · `deployed
 | 2.4 | `census_seen_windows`, `census_realm_windows`, `home_activity_windows` → rolling engine (1.1) | Codex | staged, no retirement | [Index and capture versions, edition gate, rollback and measured costs](../recovery-evidence/rolling-release-2026-12-13.md). Fallback matched 3,491 rows. Keep realm facets and exact-hour home on legacy. |
 | 2.5 | `serve_item_wear_backfill` finishes and stops | Codex | in progress | |
 | 2.6 | Guild roster rescans (`serve_roster_step`) → change-driven (mig. 3014) | Antigravity (branch `go-native-antigravity-pack-guild`) | built (PG 16.16 tested, not deployed) | with 2.3; held locally until 2.2 24 h observation passes |
-| 2.7 | Collection definition reconciliation | Codex | deployed 2026-12-12 17:09; bootstrap running | 7 scopes left (~1.24 M identities) at ~2,400 identities/min, bound by `census_apply` (~22 ms/identity): ETA ~04:00 UTC 2026-12-13. Then production parity (capture + isolated replay, as for the sample) and acceptance (§6). Legacy path = `census` consumer recounting whole collections; unsubscribed at deploy, stays retired once rollback is no longer needed |
+| 2.7 | Collection definition reconciliation | Codex | Bootstrap finished 2026-12-13 11:08 UTC | All 290 applied definitions matched. Isolated PG16.16 replay of 434 members across eight editions passed. Full statistical acceptance remains open. Keep the old collection recount unsubscribed. |
 | 3 | Local Go companion ingestion on the PC: R2 download, parse, validate, normalize, dedup, bounded authenticated batches, durable receipts, resume | Claude (session `pc-ingest-preprocess`, branch `claude/pc-ingest-prep` from `codex/production-integration`); Codex prior owner | **deferred, not required** (user decision 2026-12-12, on current workload measurements); nothing built or deployed | 2026-12-12 measurement (§6 note 3): companion parsing costs ~1 CPU-min/day on the server (65 saves/48 h; wc_ingest 1,778 s PG exec vs. worker 41,837 s since 12-11 23:32); normalized bucket JSON is 1.3–3× larger and 2–6× slower to decode than the Lua. Recommend not building as specified |
 | 4.1 | Scheduler: guard/backpressure refusals are deferrals (retry 30 s, no failure count); a pause with no success for 30 min raises a job alert (`paused_since`, mig. 1036); root and tablespace volume guarded separately (`WC_VOLUME_PATH=/mnt/pgdata`, 5 GiB) and sampled (`server_health_sample.vol_free_mb`) | Claude | **deployed 2026-12-12 19:19** | worker `0405c7f8…`, ingest `bcd855ec…`, source `5ab73d93`; also ships Codex's compressed-archive reader to ingest (live ingest predated it) |
 | 4.2 | **`daily_auctions` fails at the 45-min timeout every run** (30+ in a row; 2026-12-12 18:04 run: 290,016 rows, 6.4 GB WAL, `context deadline exceeded`). Fix: durable cursor per source/region/house, bounded commits (< 5 s), skip unchanged snapshots, progress kept across runs, `sched.ErrDeferred` on guard waits; 45-min timeout unchanged | Claude (daily-auctions session) | in progress | branch `claude/daily-auctions-bounded-71a1e9` |
@@ -250,7 +250,7 @@ deployed · **S** serving production traffic · **R** legacy computation retired
 
 | # | Item | L | C | D | S | R | A | Blocker |
 |---|---|---|---|---|---|---|---|---|
-| 2.7 | Collection reconciliation | yes | yes (sample) | yes 12-12 17:09 | yes | yes (census-consumer collection recount unsubscribed) | no | bootstrap ETA ~04:00 UTC 12-13, then production parity |
+| 2.7 | Collection reconciliation | yes | yes (sample) | yes 12-12 17:09 | yes | yes (census-consumer collection recount unsubscribed) | no | Bootstrap complete. Post-bootstrap production sample passed. A6 remains open. |
 | 1.1 / 1.2 | Rolling membership + bootstrap | yes | partly (codec, lock, write-count evidence) | no | no | no | no | source/identity provenance gates; bootstrap disk budget; 0.1 |
 | 2.4 | Windows → rolling engine | no | no | no | no | no | no | 1.1 |
 | 2.1 | `serve_page_fresh` incremental | yes | yes (PG 16.16) | yes 12-12 21:16 (`4cd3f4fa`, mig. 3012 `4a134d91…15eb`) | yes | **yes**: full `serve_refresh_zones` / `serve_refresh_realm_games` / item, pop, inspect GROUP BYs no longer run (functions kept only for parity checks) | no | 24 h measurement; next worker build must include `0d99ff92` |
@@ -416,3 +416,11 @@ One separate unplaced sighting stays excluded. Incremental guild counts
 published at 03:19:52 with 618 changed guilds independently verified.
 Legacy serve_guild_roster_active retired. Keep all three rolling window
 jobs enabled pending coverage, validation and publication.
+
+### December 13 UTC, collection closeout and gear refresh
+
+See [collection replay and gear rollout](../recovery-evidence/closure-2026-12-13.md#collection-replay-and-gear-refresh).
+The collection hold cleared. Preserve the automatic v6 ordering and the
+Taiwan evidence hold. No rolling edition certified. Web 3f1f12cd uses
+bounded gear reads. Verify the next automatic Retail rebuild before
+closing that incident. No new bootstrap or change to ingestion.
