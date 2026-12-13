@@ -488,3 +488,15 @@ ForeverProfessionRows, expanding professions_json from the latest
 snapshot. Public page still served HTTP 200. The model stored again at
 12:54:58 in 13 ms. This does not establish a successful cold query.
 Watch the next cold load before considering further web changes.
+
+### December 13 UTC, 15:05
+
+The bulk character imports queued over 280,000 unbound Forever profile
+changes. wcbind-v7 is draining them in bounded pages under the existing
+timer. It yielded at 15:03:50 as armory_spec grew. Leave v7 and its
+guards intact. Do not force a historical or rolling bootstrap.
+
+The 14:25 web release repeatedly timed out rebuilding Forever professions
+from cold. Codex has staged 303efda7 on the verified 9f06d259… web base.
+Preserve that fix in future web releases. No separate deployment needed
+by the other web sessions for this issue.

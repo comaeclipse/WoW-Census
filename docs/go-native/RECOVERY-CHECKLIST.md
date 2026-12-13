@@ -430,3 +430,12 @@ The collection hold cleared. Preserve the automatic v6 ordering and the
 Taiwan evidence hold. No rolling edition certified. Web 3f1f12cd uses
 bounded gear reads. Three automatic Retail rebuilds succeeded by 12:49
 UTC, closing the gear timeout incident. No new bootstrap or change to ingestion.
+
+### December 13 UTC, Forever import
+
+At 14:57 the timer picked up wcbind-v7 (7280e353,
+`99db3ecfb5fd1877c001f0cd227a6d004092ac80e5513bf3cf75ea9f824fd238`).
+See [batch evidence and rollback](../recovery-evidence/closure-2026-12-13.md#forever-profile-import-december-13-utc).
+No restart or migration. The bulk profile changes take precedence over
+historical slices. Missing verified owners remain visible and eligible
+for peer rechecks. Preserve the foreground queue guard.
