@@ -29,7 +29,7 @@ import (
 var (
 	rosterCutoff = time.Date(2026, 9, 23, 5, 0, 0, 0, time.UTC)
 	// Cold Retail rosters can require hundreds of random profile reads each.
-	rosterFoldBatch    = 16
+	rosterFoldBatch    = 4
 	rosterProfileBatch = 500
 	rosterBootBatch    = 1000
 	rosterBudget       = 30 * time.Second
@@ -676,18 +676,17 @@ func recomputeRosters(ctx context.Context, tx pgx.Tx, keys []rosterKey) (int64, 
 	// Upsert existing rosters only where (fetched_at, members, member_ids) changed.
 	rows, err := tx.Query(ctx, `WITH target AS (
 		SELECT r.source_game, r.region, r.realm_key, r.name_key, r.faction, r.fetched_at,
-		       (SELECT count(DISTINCT (m->'character'->>'id')::bigint)::int
-		          FROM jsonb_array_elements(
-		                 CASE WHEN jsonb_typeof(r.members) = 'array' THEN r.members ELSE '[]'::jsonb END) m
-		          LEFT JOIN marketlens_import.character_armory_profiles p
-		            ON r.source_game <> 'forever' AND p.source_game = r.source_game AND p.region = r.region
-		           AND p.character_id = (m->'character'->>'id')::bigint
-		          LEFT JOIN marketlens_import.forever_armory_profiles fp
-		            ON r.source_game = 'forever' AND fp.region = r.region
-		           AND fp.character_id = (m->'character'->>'id')::bigint
-		         WHERE (m->'character'->>'id') ~ '^[0-9]{1,18}$'
-		           AND (m->'character'->>'id')::bigint <> 0
-		           AND coalesce(p.last_login_at, fp.last_login_at) >= $6) AS members,
+		       (SELECT count(*)::int FROM (
+                   SELECT DISTINCT (m->'character'->>'id')::bigint AS id
+                   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.members)='array' THEN r.members ELSE '[]'::jsonb END) m
+                   WHERE (m->'character'->>'id') ~ '^[0-9]{1,18}$'
+                 ) u WHERE id<>0 AND CASE WHEN r.source_game='forever' THEN
+                   (SELECT p.last_login_at FROM marketlens_import.forever_armory_profiles p
+                     WHERE p.region=r.region AND p.character_id=u.id)
+                 ELSE
+                   (SELECT p.last_login_at FROM marketlens_import.character_armory_profiles p
+                     WHERE p.source_game=r.source_game AND p.region=r.region AND p.character_id=u.id)
+                 END >= $6) AS members,
          ARRAY(SELECT DISTINCT (m->'character'->>'id')::bigint
                FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.members)='array' THEN r.members ELSE '[]'::jsonb END) m
                WHERE (m->'character'->>'id') ~ '^[0-9]{1,18}$' ORDER BY 1) AS member_ids
