@@ -197,28 +197,31 @@ type SeenCohort struct {
 	Day, N int64
 }
 
-// SeenActivity reads wc.census_seen_spans and wc.census_seen_window for one edition.
+// SeenActivity chooses one edition route and reads both projections from the
+// same statement snapshot. A legacy summary may have no cohort rows.
 func (s *Store) SeenActivity(ctx context.Context, source string) (*SeenSpan, []SeenCohort, error) {
-	var sp SeenSpan
-	err := s.db.QueryRow(ctx, `SELECT last_day, n7, p7, n30, p30, nall, pall
-		FROM wc.census_seen_spans WHERE edition = $1`, source).
-		Scan(&sp.LastDay, &sp.N7, &sp.P7, &sp.N30, &sp.P30, &sp.Nall, &sp.Pall)
-	if err == pgx.ErrNoRows || missingTable(err) {
-		return nil, nil, nil
-	}
+	rows, err := s.db.Query(ctx, "SELECT * FROM wc.read_seen($1)", source)
 	if err != nil {
 		return nil, nil, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT span, day, n FROM wc.census_seen_window
-		WHERE edition = $1 ORDER BY span, day`, source)
-	cohorts, err := collect(rows, err, func(r pgx.Rows) (SeenCohort, error) {
-		var c SeenCohort
-		return c, r.Scan(&c.Span, &c.Day, &c.N)
-	})
-	if err != nil {
-		return nil, nil, err
+	defer rows.Close()
+	var span *SeenSpan
+	var cohorts []SeenCohort
+	for rows.Next() {
+		var sp SeenSpan
+		var label *string
+		var day, n *int64
+		if err := rows.Scan(&sp.LastDay, &sp.N7, &sp.P7, &sp.N30, &sp.P30, &sp.Nall, &sp.Pall, &label, &day, &n); err != nil {
+			return nil, nil, err
+		}
+		if span == nil {
+			span = &sp
+		}
+		if label != nil && day != nil && n != nil {
+			cohorts = append(cohorts, SeenCohort{Span: *label, Day: *day, N: *n})
+		}
 	}
-	return &sp, cohorts, nil
+	return span, cohorts, rows.Err()
 }
 
 // RetailSpecs is retail_database_specs(): armory_spec_meta and armory_spec_counts.

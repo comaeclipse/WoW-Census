@@ -15,13 +15,33 @@ import (
 // window recounts that spill temp files): disk guard and server budget apply.
 func Jobs() []sched.Job {
 	return []sched.Job{
-		sched.OnlyChanged(perEdition("census_seen_windows", `SELECT DISTINCT edition FROM wc.census_seen_daily
-			UNION SELECT edition FROM wc.census_seen_spans`, `SELECT wc.census_seen_windows($1)`)),
+		seenJob(),
 		sched.OnlyChanged(perEdition("census_realm_windows", `SELECT DISTINCT edition FROM wc.census_cnt_realm
 			UNION SELECT DISTINCT edition FROM wc.census_realm_recent`, `SELECT wc.census_realm_windows($1)`)),
 		perEdition("home_activity_windows", `SELECT edition FROM wc.activity_tracked
 			UNION SELECT edition FROM wc.home_activity_stats`, `SELECT wc.home_activity_windows($1)`),
 	}
+}
+
+func seenJob() sched.Job {
+	const name = "census_seen_windows"
+	const call = "SELECT wc.run_seen($1)"
+	j := sched.OnlyChanged(perEdition(name, `SELECT DISTINCT edition FROM wc.census_seen_daily
+		UNION SELECT edition FROM wc.census_seen_spans`, call))
+	run := j.Run
+	// A certificate can lapse on a quiet day without another input event.
+	// Rebuild only skipped editions that lost their route.
+	catchup := perEdition(name, `SELECT edition FROM wc.rolling_catchup c
+		WHERE NOT EXISTS(SELECT FROM wc.rolling_ready r WHERE r.edition=c.edition AND r.published)`, call)
+	j.Run = func(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+		n, err := run(ctx, pool)
+		if err != nil {
+			return n, err
+		}
+		m, err := catchup.Run(ctx, pool)
+		return n + m, err
+	}
+	return j
 }
 
 func perEdition(name, editionsSQL, fn string) sched.Job {
