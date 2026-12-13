@@ -18,6 +18,10 @@ func (w *Worker) processPlan(ctx context.Context, key string, in staging.Submiss
 	if len(plan) == 0 {
 		return fmt.Errorf("empty import plan")
 	}
+	// The staged envelope is immutable for this attempt. Its digest includes
+	// the entire payload. Recompute once on each resume and compare every
+	// checkpoint, without serializing the file inside each transaction.
+	expected := in.Digest()
 	for index, apply := range plan {
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < 4*time.Second {
 			return ErrYield
@@ -43,7 +47,7 @@ func (w *Worker) processPlan(ctx context.Context, key string, in staging.Submiss
 			var digest string
 			err := tx.QueryRow(txctx, `SELECT content_sha256 FROM marketlens_import.ingest_receipts WHERE submission_key=$1`, key).Scan(&digest)
 			if err == nil {
-				if digest != in.Digest() {
+				if digest != expected {
 					return staging.ErrConflict
 				}
 				finished = true
@@ -54,7 +58,7 @@ func (w *Worker) processPlan(ctx context.Context, key string, in staging.Submiss
 			}
 			err = tx.QueryRow(txctx, `SELECT content_sha256 FROM marketlens_import.ingest_chunks WHERE submission_key=$1 AND chunk_index=$2 AND plan_version=2`, key, index).Scan(&digest)
 			if err == nil {
-				if digest != in.Digest() {
+				if digest != expected {
 					return staging.ErrConflict
 				}
 				return nil
@@ -66,12 +70,12 @@ func (w *Worker) processPlan(ctx context.Context, key string, in staging.Submiss
 			if err != nil {
 				return err
 			}
-			if _, err = tx.Exec(txctx, `INSERT INTO marketlens_import.ingest_chunks(submission_key,chunk_index,content_sha256,rows_changed,committed_at,plan_version) VALUES($1,$2,$3,$4,now(),2)`, key, index, in.Digest(), changed); err != nil {
+			if _, err = tx.Exec(txctx, `INSERT INTO marketlens_import.ingest_chunks(submission_key,chunk_index,content_sha256,rows_changed,committed_at,plan_version) VALUES($1,$2,$3,$4,now(),2)`, key, index, expected, changed); err != nil {
 				return err
 			}
 			if index == len(plan)-1 {
 				_, err = tx.Exec(txctx, `INSERT INTO marketlens_import.ingest_receipts(submission_key,source,source_receipt_id,source_game,adapter,content_sha256,rows_changed)
-				 SELECT $1,$2,$3,$4,$5,$6,sum(rows_changed) FROM marketlens_import.ingest_chunks WHERE submission_key=$1`, key, in.Source, in.ID, in.Edition, in.Kind, in.Digest())
+				 SELECT $1,$2,$3,$4,$5,$6,sum(rows_changed) FROM marketlens_import.ingest_chunks WHERE submission_key=$1`, key, in.Source, in.ID, in.Edition, in.Kind, expected)
 				if err != nil {
 					return err
 				}

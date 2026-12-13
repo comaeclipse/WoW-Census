@@ -321,3 +321,41 @@ func TestCommittedReceiptSurvivesMissingSpoolFinish(t *testing.T) {
 	}
 	count(t, d, "marketlens_import.ingest_receipts", 1)
 }
+
+func TestResumeLargeSaveChecksCommittedChunks(t *testing.T) {
+	d, w, in := setup(t)
+	in.ID = "resume-large"
+	in.Payload = bytes.Repeat([]byte("x"), 13243507)
+	if _, err := w.Spool.Put(in); err != nil {
+		t.Fatal(err)
+	}
+	d.Exec(t, `INSERT INTO marketlens_import.ingest_chunks(submission_key,chunk_index,content_sha256,rows_changed,committed_at,plan_version)
+ SELECT $1,i,$2,1,now(),2 FROM generate_series(0,153)i`, in.Key(), in.Digest())
+	w.Plans = map[string]ingest.PreparePlan{in.Kind: func(context.Context, staging.Submission) ([]ingest.Apply, error) {
+		p := make([]ingest.Apply, 155)
+		for i := range p {
+			p[i] = func(context.Context, pgx.Tx) (int64, error) {
+				if i != 154 {
+					t.Fatalf("replayed committed chunk %d", i)
+				}
+				return 1, nil
+			}
+		}
+		return p, nil
+	}}
+	d.Exec(t, `UPDATE marketlens_import.ingest_chunks SET content_sha256=repeat('f',64) WHERE submission_key=$1 AND chunk_index=1`, in.Key())
+	if err := w.Process(context.Background(), in.Key()); !errors.Is(err, staging.ErrConflict) {
+		t.Fatal("accepted conflicting hash", err)
+	}
+	count(t, d, "marketlens_import.ingest_receipts", 0)
+	d.Exec(t, `UPDATE marketlens_import.ingest_chunks SET content_sha256=$2 WHERE submission_key=$1 AND chunk_index=1`, in.Key(), in.Digest())
+	d.Exec(t, `DELETE FROM marketlens_import.ingest_retry WHERE submission_key=$1`, in.Key())
+	start := time.Now()
+	if err := w.Process(context.Background(), in.Key()); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("154 prior checkpoints plus one new chunk: %s", time.Since(start))
+	count(t, d, "marketlens_import.ingest_chunks", 155)
+	count(t, d, "marketlens_import.ingest_receipts", 1)
+	count(t, d, "marketlens_import.ingest_acknowledgements", 1)
+}
