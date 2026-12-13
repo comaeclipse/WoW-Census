@@ -42,3 +42,33 @@ BEGIN
     RAISE EXCEPTION 'unexpected edition or reconciliation statistics';
   END IF;
 END $$;
+
+-- Check visibility maps implicated during replay, only in this private
+-- drill. Discard the diagnostic extension and its schema on completion.
+BEGIN READ WRITE;
+SET LOCAL statement_timeout='15min';
+SET LOCAL search_path=pg_catalog;
+SELECT 1 / (current_setting('data_directory') =
+  current_setting('unix_socket_directories')||'/data' AND
+  current_setting('data_directory') ~ '^/mnt/wc-restore/[0-9]{8}T[0-9]{6}Z/data$')::int;
+CREATE SCHEMA wc_restore_check;
+CREATE EXTENSION pg_visibility WITH SCHEMA wc_restore_check;
+CREATE TEMP TABLE vm_check ON COMMIT DROP AS
+WITH logs AS (
+  SELECT pg_read_file(current_setting('unix_socket_directories')||'/recovery.log') AS body
+), paths AS (
+  SELECT DISTINCT m[1] AS path FROM logs,
+    regexp_matches(body,'writing block [0-9]+ of relation ([^[:space:]]+_vm)','g') m
+), objects AS (
+  SELECT path,pg_filenode_relation(
+    coalesce(substring(path FROM '^pg_tblspc/([0-9]+)/')::oid,0::oid),
+    substring(path FROM '/([0-9]+)_vm$')::oid) AS tbl
+  FROM paths WHERE path LIKE '%/'||(SELECT oid FROM pg_database WHERE datname=current_database())||'/%'
+)
+SELECT path,tbl,
+ (SELECT count(*) FROM wc_restore_check.pg_check_visible(tbl)) AS bad_visible,
+ (SELECT count(*) FROM wc_restore_check.pg_check_frozen(tbl)) AS bad_frozen
+FROM objects;
+TABLE vm_check;
+SELECT 1 / (NOT EXISTS(SELECT FROM vm_check WHERE tbl IS NULL OR bad_visible<>0 OR bad_frozen<>0))::int;
+ROLLBACK;

@@ -140,10 +140,14 @@ max_parallel_workers_per_gather=0
 CONF
 chown postgres:postgres "$data"/{postgresql.conf,postgresql.auto.conf,pg_hba.conf,pg_ident.conf,tablespace_map}
 aspg pg_ctl -D "$data" -l "$root/recovery.log" -t 14400 -w start
+{
+  grep -E 'LOG:  (completed backup recovery|consistent recovery state|redo done|database system is ready)' "$root/recovery.log" || :
+  awk '/WARNING:  xlog min recovery/{n++} END{print "Visibility warning count to review", n+0}' "$root/recovery.log"
+} >"$src/replay-evidence.txt"
 check() {
   aspg psql -X -h "$root" -p55917 -d marketlens -v ON_ERROR_STOP=1 -v end="$end" -v vol="$root/vol" "$@"
 }
-check <"$scripts/check.sql" | tee "$src/check.log"
+check <"$scripts/check.sql" 2>&1 | tee "$src/check.log"
 sed -n '/^WITH sample AS MATERIALIZED/,/FROM facts f LEFT JOIN/p' "$scripts/../rolling-binding-status.sql" >"$scratch/audit.sql"
 result=$(check -At <"$scratch/audit.sql")
 echo "$result" | tee -a "$src/check.log"

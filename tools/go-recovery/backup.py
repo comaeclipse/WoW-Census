@@ -92,6 +92,10 @@ def run():
         raise ValueError('use --verify YYYYMMDDTHHMMSSZ or no arguments')
     dest=ROOT/stamp
     digest=verify_files(dest)
+    # PostgreSQL startup fsync can copy the full WAL into the writable
+    # overlay in the WSL disk image. Keep the PC reserve during recovery.
+    if shutil.disk_usage(ROOT).free < (dest/'pg/pg_wal.tar').stat().st_size + 6*GIB:
+        raise RuntimeError('insufficient reserve for restore WAL overlay')
     wsl('restore.sh',stamp,'verify',digest)
     if not checked_generation(dest):
         raise RuntimeError('no complete verification evidence')

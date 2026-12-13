@@ -73,10 +73,16 @@ to 1.5 GiB. Direct I/O on the backing loop device avoids double caching.
 Check the per-generation capture.log for native client errors.
 The drill checks SHA256SUMS, configuration inventory, cluster identifier,
 the manifest, tablespace map and WAL range. It uses read-only WAL tar
-access beneath a private writable overlay. It rewrites only the scratch
+access beneath a private writable overlay. Startup fsync can copy the
+whole WAL to that overlay on the local WSL disk. Allow that much free
+space plus 6 GiB after capture, and account for scratch image growth.
+The runner checks this reserve before starting the drill. It rewrites only the scratch
 map and scratch configuration, listens on a private Unix socket only,
 checks representative primary keys, statistical bounds and 128 identity
-owners, then stops cleanly. VERIFIED is created after clean shutdown.
+owners, then stops cleanly. For marketlens visibility maps reported during
+replay, the private copy checks visible and frozen tuples via pg_visibility
+in a rolled-back diagnostic transaction. Review any warnings, missing
+relations or failed checks before retrying. VERIFIED follows clean shutdown.
 The test cluster is disposable. Never use the scratch directory as a
 running service. Native PostgreSQL page checksums were off at enrollment.
 Archive and manifest SHA-256 checks do not detect pre-existing logical

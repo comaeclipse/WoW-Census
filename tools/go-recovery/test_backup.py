@@ -46,6 +46,18 @@ class Rotation(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'checksum mismatch'):
             backup.verify_files(d)
 
+    def test_overlay_reserve(self):
+        d=self.generation(1)
+        with patch.object(backup,'capture',return_value=d.name), \
+             patch.object(backup.sys,'argv',['backup.py']), \
+             patch.object(backup,'verify_files'),patch.object(backup,'wsl') as wsl, \
+             patch.object(backup.shutil,'disk_usage') as disk:
+            disk.return_value.free=6*backup.GIB
+            with self.assertRaisesRegex(RuntimeError,'WAL overlay'):
+                backup.run()
+            wsl.assert_not_called()
+            self.assertTrue((d/'pg/pg_wal.tar').exists())
+
     def test_incomplete_tablespace(self):
         old,new=self.generation(1),self.generation(2)
         (new/'pg'/(backup.OID+'.tar.zst')).unlink()
