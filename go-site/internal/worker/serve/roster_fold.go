@@ -27,8 +27,9 @@ import (
 //   priority.
 
 var (
-	rosterCutoff       = time.Date(2026, 9, 23, 5, 0, 0, 0, time.UTC)
-	rosterFoldBatch    = 100
+	rosterCutoff = time.Date(2026, 9, 23, 5, 0, 0, 0, time.UTC)
+	// Cold Retail rosters can require hundreds of random profile reads each.
+	rosterFoldBatch    = 16
 	rosterProfileBatch = 500
 	rosterBootBatch    = 1000
 	rosterBudget       = 30 * time.Second

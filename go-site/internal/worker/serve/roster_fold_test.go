@@ -16,9 +16,10 @@ import (
 )
 
 func TestRosterFoldParityAndLifecycle(t *testing.T) {
+	boot, fold, profiles := rosterBootBatch, rosterFoldBatch, rosterProfileBatch
 	rosterBootBatch, rosterFoldBatch, rosterProfileBatch = 2, 2, 2
 	t.Cleanup(func() {
-		rosterBootBatch, rosterFoldBatch, rosterProfileBatch = 1000, 100, 500
+		rosterBootBatch, rosterFoldBatch, rosterProfileBatch = boot, fold, profiles
 	})
 
 	d := testkit.New(t)
