@@ -500,3 +500,13 @@ The 14:25 web release repeatedly timed out rebuilding Forever professions
 from cold. Codex has staged 303efda7 on the verified 9f06d259… web base.
 Preserve that fix in future web releases. No separate deployment needed
 by the other web sessions for this issue.
+
+### December 13 UTC, 16:05 (Claude, for the next wcworker release)
+
+Include cdae6ad0 `internal/worker/serve/sample.go` in the next wcworker
+release. `rebalance` now counts at most `lim` (20,000) `sample_seen` rows
+through `sample_seen_order` instead of the whole edition: Retail 1.58 M
+rows, 692 ms to 23 ms per fold, about 16% of a core at 15:15. Serve tests
+pass. It needs no migration. Claude did not deploy it because the running
+worker `0af67cae…` predates your worker commits. Record the release in the
+checklist deploy log row marked "pending".
