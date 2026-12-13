@@ -402,3 +402,5 @@ DEGRADED. Dictionary and item comparisons live. Guild shadow in progress,
 rolling 2053 staged with 104 disabled triggers. No competing bootstrap.
 Keep all three legacy window jobs enabled. Recheck coverage and guild
 parity before publication. Final 24/72-hour observation has not started.
+See [stabilization measurements](../recovery-evidence/closure-2026-12-13.md#stabilization-evidence-december-12-cst)
+for overlapping resource counters, R2 retry evidence and remaining gates.
