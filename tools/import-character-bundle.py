@@ -14,10 +14,27 @@ import psycopg2
 from psycopg2.extras import Json
 
 
-def wait_for_ingestion(conn, progress):
+def wait_for_ingestion(conn, progress, batch=()):
     """Yield between committed historical batches on Go. Hold no row locks."""
     if str(conn.info.port) != '5433':
         return
+    # Throttle only historical bursts when arrivals have outrun the change
+    # worker for an hour. The indexed oldest ticket avoids counting the queue.
+    # Leave live API work, R2, and mixed batches on their normal schedule.
+    now = datetime.now(timezone.utc)
+    historical = batch and all(
+        (now - datetime.fromisoformat(row['fetched_at'])).total_seconds() >= 86400
+        for _, row in batch)
+    if historical:
+        with conn, conn.cursor() as cur:
+            cur.execute("""SELECT coalesce((SELECT queued_at<now()-interval '1 hour'
+                FROM wc.binding_review WHERE reason='pending'
+                ORDER BY queued_at,src LIMIT 1),false)""")
+            behind = cur.fetchone()[0]
+        if behind:
+            # Eight-key pages sustained about 20 decisions/s including timer
+            # waits. Cap each historical uploader at 16 responses/s under pressure.
+            time.sleep(len(batch)/16)
     while True:
         with conn, conn.cursor() as cur:
             cur.execute("""SELECT EXISTS (SELECT 1 FROM wc.feed_pending OFFSET 511 LIMIT 1)
@@ -73,7 +90,7 @@ def main():
                     if datetime.fromisoformat(result['fetched_at']).tzinfo is None:raise ValueError('Timestamp requires a timezone')
                     batch.append((item['sha256'],result))
                 if not batch:break
-                wait_for_ingestion(conn,progress)
+                wait_for_ingestion(conn,progress,batch)
                 for attempt in range(10):
                     local_counts=Counter();local_regions=Counter();local_sources=set()
                     batch_forever_run=forever_run
