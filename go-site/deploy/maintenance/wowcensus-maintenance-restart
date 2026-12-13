@@ -1,10 +1,17 @@
 #!/bin/bash
 # Controlled restart of services that security updates left on old libraries.
 # Runs from wowcensus-maintenance-restart.timer. Does nothing when needrestart
-# reports no pending service. Defers (exit 0) when an agent deploy or data
-# job holds its lock; the next window retries.
+# reports no pending service.
+#
+# Postponement is bounded. On the first two windows a held deploy or
+# data-refresh lock defers the restart to the next day. From the third
+# window on, it waits up to three hours for both locks; if it still cannot
+# take them, the unit fails so the pending restart is visible.
 set -euo pipefail
 log(){ echo "maintenance-restart: $*"; }
+STATE=${WC_RESTART_STATE:-/var/lib/wowcensus-maintenance/restart-pending-since}
+ESCALATE_DAYS=${WC_RESTART_ESCALATE_DAYS:-2}
+WAIT_SECONDS=${WC_RESTART_WAIT_SECONDS:-10800}
 
 pending=$(needrestart -b -r l 2>/dev/null | sed -n 's/^NEEDRESTART-SVC: //p' | sort -u)
 want=()
@@ -12,16 +19,37 @@ for s in postgresql@16-replica.service postgresql@18-main.service redis-server.s
   grep -qx "$s" <<<"$pending" && want+=("$s")
 done
 if [ ${#want[@]} -eq 0 ]; then
+  rm -f "$STATE"
   log "nothing pending${pending:+ (others: $(echo $pending))}"
   exit 0
 fi
-log "pending: ${want[*]}"
+[ -s "$STATE" ] || date -u +%s > "$STATE"
+days=$(( ($(date -u +%s) - $(cat "$STATE")) / 86400 ))
+log "pending: ${want[*]} (first seen $(date -u -d @"$(cat "$STATE")" '+%F %H:%M') UTC, ${days}d ago)"
 
-exec 8>/run/lock/wowcensus-mcp-web-deploy.lock
-exec 9>/run/wowcensus-data-refresh.lock
-if ! flock -n 8 || ! flock -n 9; then
-  log "deferred: a deploy or data job holds its lock"
-  exit 0
+exec 8>"${WC_LOCK_DEPLOY:-/run/lock/wowcensus-mcp-web-deploy.lock}"
+exec 9>"${WC_LOCK_DATA:-/run/wowcensus-data-refresh.lock}"
+take_locks(){
+  if flock -n 8; then
+    flock -n 9 && return 0
+    flock -u 8
+  fi
+  return 1
+}
+if ! take_locks; then
+  if [ "$days" -lt "$ESCALATE_DAYS" ]; then
+    log "deferred to the next window: a deploy or data job holds its lock"
+    exit 0
+  fi
+  log "deferred ${days}d already: waiting up to $((WAIT_SECONDS / 60))min for the locks"
+  end=$((SECONDS + WAIT_SECONDS))
+  until take_locks; do
+    if [ $SECONDS -ge $end ]; then
+      log "FAILED: locks still held after $((WAIT_SECONDS / 60))min; restart pending ${days}d"
+      exit 1
+    fi
+    sleep 60
+  done
 fi
 
 pg=0
@@ -57,5 +85,7 @@ started=()
 
 sleep 5
 code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H 'Host: wowcensus.io' http://127.0.0.1:8090/ || true)
-log "site probe $code; after: $(needrestart -b -r l 2>/dev/null | sed -n 's/^NEEDRESTART-SVC: //p' | tr '\n' ' ')"
+after=$(needrestart -b -r l 2>/dev/null | sed -n 's/^NEEDRESTART-SVC: //p' | tr '\n' ' ')
+log "site probe $code; still pending: ${after:-none}"
+rm -f "$STATE"
 [ "$code" = 200 ]

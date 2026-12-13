@@ -5,4 +5,4 @@ After=apt-daily-upgrade.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/wowcensus-maintenance-restart
-TimeoutStartSec=15min
+TimeoutStartSec=3h30min

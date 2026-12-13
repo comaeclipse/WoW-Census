@@ -363,6 +363,8 @@ func scanGuildSpec(r pgx.Rows) (GuildSpec, error) {
 }
 
 // ClassicGuildArmorySpecs is classic_guild_armory_specs()'s query: class id (as text), active spec or top tree, members.
+// public_id is char(12): every branch compares as bpchar so the (source_game,
+// public_id) index is used, and keeps the exact text check for malformed IDs.
 func (s *Store) ClassicGuildArmorySpecs(ctx context.Context, source string, ids []string) ([]GuildSpec, bool, error) {
 	var q string
 	switch source {
@@ -373,7 +375,8 @@ func (s *Store) ClassicGuildArmorySpecs(ctx context.Context, source string, ids 
 			FROM marketlens_import.character_armory_slim s LEFT JOIN marketlens_import.character_armory_builds b USING (source_game,region,character_id,snapshot_at)
 			WHERE (s.source_game,s.region,s.character_id)=(p.source_game,p.region,p.character_id)
 				AND (s.specializations IS NOT NULL OR b.source_game IS NOT NULL) ORDER BY s.snapshot_at DESC LIMIT 1) spec
-		WHERE p.source_game=$1 AND p.public_id=ANY($2::text[]) AND spec.name IS NOT NULL
+		WHERE p.source_game=$1 AND p.public_id=ANY($2::text[]::bpchar[])
+			AND p.public_id::text=ANY($2::text[]) AND spec.name IS NOT NULL
 		GROUP BY p.class_id,spec.name ORDER BY n DESC,p.class_id,spec.name`
 	case "mop-classic":
 		// public_id is char(12). Compare as bpchar to use the compound
@@ -406,7 +409,8 @@ func (s *Store) ClassicGuildArmorySpecs(ctx context.Context, source string, ids 
 			WHERE (value->>'spent_points')::int > 0
 			ORDER BY (value->>'spent_points')::int DESC, position LIMIT 1
 		) tree ON true
-		WHERE p.source_game=$1 AND p.public_id=ANY($2::text[]) AND tree.name IS NOT NULL
+		WHERE p.source_game=$1 AND p.public_id=ANY($2::text[]::bpchar[])
+			AND p.public_id::text=ANY($2::text[]) AND tree.name IS NOT NULL
 		GROUP BY p.class_id,tree.name ORDER BY n DESC,p.class_id,tree.name`
 	}
 	rows, err := s.db.Query(ctx, q, source, ids)
