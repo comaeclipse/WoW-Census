@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // AuctionGame is one collection of Data.php api_games(): auction items and/or population samples.
@@ -209,57 +211,60 @@ type ForeverProfTrade struct {
 }
 
 func (s *Store) ForeverProfessionRows(ctx context.Context) ([]ForeverProfProfile, []ForeverProfTrade, error) {
-	var through *time.Time
-	if err := s.db.QueryRow(ctx, `SELECT max(snapshot_at) FROM marketlens_import.forever_armory_snapshots WHERE professions_json IS NOT NULL`).Scan(&through); err != nil {
-		return nil, nil, err
-	}
-	if through == nil {
-		return nil, nil, nil
-	}
-	rows, err := s.db.Query(ctx, `WITH latest AS (
-			SELECT DISTINCT ON (region,character_id) region,character_id,snapshot_at
-			FROM marketlens_import.forever_armory_snapshots WHERE professions_json IS NOT NULL AND snapshot_at<=$1 ORDER BY region,character_id,snapshot_at DESC)
-		SELECT p.region||':'||p.character_id, coalesce(p.class_name,''), coalesce(p.level,0)::int, l.snapshot_at
-		FROM latest l JOIN marketlens_import.forever_armory_profiles p USING(region,character_id)`, *through)
-	if err != nil {
-		return nil, nil, err
-	}
 	var profiles []ForeverProfProfile
-	for rows.Next() {
-		var p ForeverProfProfile
-		if err := rows.Scan(&p.Key, &p.ClassName, &p.Level, &p.SnapshotAt); err != nil {
-			rows.Close()
-			return nil, nil, err
-		}
-		profiles = append(profiles, p)
-	}
-	rows.Close()
-	rows, err = s.db.Query(ctx, `WITH latest AS (
+	var trades []ForeverProfTrade
+	err := s.readOnly(ctx, func(tx pgx.Tx) error {
+		// Select the latest non-null snapshot once. Keep profiles without
+		// named professions in the denominator and bound each network fetch.
+		_, err := tx.Exec(ctx, `DECLARE prof_rows NO SCROLL CURSOR FOR WITH latest AS (
 			SELECT DISTINCT ON (region,character_id) region,character_id,snapshot_at,professions_json
-			FROM marketlens_import.forever_armory_snapshots WHERE professions_json IS NOT NULL AND snapshot_at<=$1 ORDER BY region,character_id,snapshot_at DESC), expanded AS (
-			SELECT l.region,l.character_id,x.kind,x.prof
-			FROM latest l CROSS JOIN LATERAL (
+			FROM marketlens_import.forever_armory_snapshots WHERE professions_json IS NOT NULL ORDER BY region,character_id,snapshot_at DESC)
+		SELECT p.region||':'||p.character_id, coalesce(p.class_name,''), coalesce(p.level,0)::int, l.snapshot_at,
+			coalesce(x.kind,''), coalesce(prof->'profession'->>'name',prof->'tiers'->0->'tier'->>'name',''),
+			COALESCE((prof->'tiers'->0->>'skill_points')::int,0),
+			COALESCE((prof->'tiers'->0->>'max_skill_points')::int,0),
+			jsonb_array_length(COALESCE(prof->'tiers'->0->'known_recipes','[]'::jsonb))
+		FROM latest l JOIN marketlens_import.forever_armory_profiles p USING(region,character_id)
+		LEFT JOIN LATERAL (
 				SELECT 'primary' kind,j prof FROM jsonb_array_elements(COALESCE(l.professions_json->'primaries','[]'::jsonb)) j
-				UNION ALL SELECT 'secondary',j FROM jsonb_array_elements(COALESCE(l.professions_json->'secondaries','[]'::jsonb)) j) x)
-		SELECT region||':'||character_id,kind,
-			COALESCE(prof->'profession'->>'name',prof->'tiers'->0->'tier'->>'name') name,
-			COALESCE((prof->'tiers'->0->>'skill_points')::int,0) skill,
-			COALESCE((prof->'tiers'->0->>'max_skill_points')::int,0) max_skill,
-			jsonb_array_length(COALESCE(prof->'tiers'->0->'known_recipes','[]'::jsonb)) recipes
-		FROM expanded WHERE COALESCE(prof->'profession'->>'name',prof->'tiers'->0->'tier'->>'name') IS NOT NULL`, *through)
+				UNION ALL SELECT 'secondary',j FROM jsonb_array_elements(COALESCE(l.professions_json->'secondaries','[]'::jsonb)) j) x
+		ON COALESCE(prof->'profession'->>'name',prof->'tiers'->0->'tier'->>'name') IS NOT NULL`)
+		if err != nil {
+			return err
+		}
+		seen := make(map[string]bool)
+		for {
+			rows, err := tx.Query(ctx, "FETCH FORWARD 4096 FROM prof_rows")
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var p ForeverProfProfile
+				var t ForeverProfTrade
+				if err := rows.Scan(&p.Key, &p.ClassName, &p.Level, &p.SnapshotAt, &t.Kind, &t.Name, &t.Skill, &t.MaxSkill, &t.Recipes); err != nil {
+					return err
+				}
+				if !seen[p.Key] {
+					seen[p.Key] = true
+					profiles = append(profiles, p)
+				}
+				if t.Kind != "" {
+					t.Key = p.Key
+					trades = append(trades, t)
+				}
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			if rows.CommandTag().RowsAffected() < 4096 {
+				return nil
+			}
+		}
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
-	var trades []ForeverProfTrade
-	for rows.Next() {
-		var t ForeverProfTrade
-		if err := rows.Scan(&t.Key, &t.Kind, &t.Name, &t.Skill, &t.MaxSkill, &t.Recipes); err != nil {
-			return nil, nil, err
-		}
-		trades = append(trades, t)
-	}
-	return profiles, trades, rows.Err()
+	return profiles, trades, nil
 }
 
 // ArmoryProfCensus is what Professions.php retail_armory_profession_census() reads for one edition.
