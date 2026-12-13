@@ -465,3 +465,11 @@ DEGRADED. Dictionary and item comparisons live. Guild shadow in progress,
 rolling 2053 staged with 104 disabled triggers. No competing bootstrap.
 Keep all three legacy window jobs enabled. Recheck coverage and guild
 parity before publication. Final 24/72-hour observation has not started.
+
+### December 13 UTC, 03:20 update
+
+Cache publication 3021 live. Preserve the ingester change in 9aa1fe7d.
+Incremental guild publication complete, serve_roster_fold enabled,
+serve_guild_roster_active disabled. Do not reset the publication marker.
+See [release evidence](../recovery-evidence/closure-2026-12-13.md#december-13-utc-automatic-census-cache-handoff).
+Rolling remains gated on identity and collection coverage.

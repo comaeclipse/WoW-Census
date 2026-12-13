@@ -407,3 +407,12 @@ for overlapping resource counters, R2 retry evidence and remaining gates.
 The [five queued R2 census saves](../recovery-evidence/closure-2026-12-13.md#r2-census-follow-up-december-13-utc)
 were committed, acknowledged and verified on public pages. Retain the
 older realm coverage exceptions separately. No change to cutover gates.
+
+### December 13 UTC, cache and guild release
+
+See [automatic invalidation evidence and rollback](../recovery-evidence/closure-2026-12-13.md#december-13-utc-automatic-census-cache-handoff).
+3021 and 9aa1fe7d live. All 1,765 older candidate days accounted for.
+One separate unplaced sighting stays excluded. Incremental guild counts
+published at 03:19:52 with 618 changed guilds independently verified.
+Legacy serve_guild_roster_active retired. Keep all three rolling window
+jobs enabled pending coverage, validation and publication.
