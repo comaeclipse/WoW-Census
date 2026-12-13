@@ -27,7 +27,7 @@ func setting(key string, min int) (int, error) {
 }
 
 func run() error {
-	history := flag.Bool("history", false, "allow bounded historical pages when collection bootstrap is finished")
+	history := flag.Bool("history", false, "allow enabled recent scopes outside active collection editions")
 	pages := flag.Int("pages", 8, "maximum commits")
 	size := flag.Int("size", 32, "historical page size")
 	flag.Parse()
@@ -71,6 +71,7 @@ func run() error {
 	b := &sched.Budget{Pool: pool, Slots: slots, TempBudget: uint64(temp) << 30, Background: []string{"census_collections", "rolling_activity"}, ProbeEvery: time.Second}
 	ctx = sched.WithBudget(ctx, b)
 	started := time.Now()
+	batch := *size
 	for i := 0; i < *pages && time.Since(started) < 25*time.Second; i++ {
 		for path, minimum := range map[string]int{"WC_DATA_PATH": root, "WC_VOLUME_PATH": volume} {
 			free, err := disk.Free(os.Getenv(path))
@@ -81,17 +82,35 @@ func run() error {
 				return fmt.Errorf("%w: disk guard %s", sched.ErrDeferred, path)
 			}
 		}
-		r, err := binding.Step(ctx, pool, *size, *history)
+		t0 := time.Now()
+		r, err := binding.Step(ctx, pool, batch, *history)
+		elapsed := time.Since(t0)
 		if err != nil {
 			return err
 		}
 		if r.Source == "" {
 			return nil
 		}
-		log.Printf("page=%d elapsed_ms=%d %+v", i+1, time.Since(started).Milliseconds(), r)
-		time.Sleep(100 * time.Millisecond)
+		log.Printf("page=%d size=%d db_ms=%d elapsed_ms=%d %+v", i+1, batch, elapsed.Milliseconds(), time.Since(started).Milliseconds(), r)
+		delay := 100 * time.Millisecond
+		if r.Lane != "change" {
+			batch, delay = pace(batch, elapsed)
+		}
+		time.Sleep(delay)
 	}
 	return nil
+}
+
+// Keep page latency well below the transaction cap. Slow pages give
+// foreground work extra time before the next budget and disk probes.
+func pace(size int, elapsed time.Duration) (int, time.Duration) {
+	if elapsed > 500*time.Millisecond {
+		return max(1, size/2), min(2*time.Second, elapsed*2)
+	}
+	if elapsed < 180*time.Millisecond {
+		size = min(128, size*2)
+	}
+	return size, max(100*time.Millisecond, elapsed)
 }
 func main() {
 	if err := run(); errors.Is(err, sched.ErrDeferred) {

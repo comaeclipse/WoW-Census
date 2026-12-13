@@ -26,11 +26,19 @@ func TestBackfill(t *testing.T) {
  INSERT INTO marketlens_import.character_inspects(source_game,guid,captured_at,raw_name,name,realm,class_file,schema_version,match_status,collector,nodes_json,raw_json,game,character_key)
  SELECT 'retail','x',i,'Test','Test','Realm','MAGE',1,'context-name','test','[]','{}','g','key' FROM unnest(ARRAY[2,10,101]) i;
  DELETE FROM wc.binding_review;
+ INSERT INTO wc.binding_slice(src,edition,asof,total,initial_bound,need7,need30,need60,enabled)
+ VALUES('character_inspects','retail','1970-01-01',3,0,3,3,3,true);
  INSERT INTO wc.census_collection_cursor(edition,game) VALUES('retail','g')`)
 	if _, err := Step(ctx, db.Pool, 1, true); !errors.Is(err, sched.ErrDeferred) {
 		t.Fatal(err)
 	}
-	db.Exec(t, "DELETE FROM wc.census_collection_cursor")
+	db.Exec(t, "UPDATE wc.census_collection_cursor SET edition='forever'")
+	db.Exec(t, `INSERT INTO wc.feed_pending(consumer,kind,edition,key)
+	  SELECT 'census','character','test',i::text FROM generate_series(1,512) i`)
+	if _, err := Step(ctx, db.Pool, 1, true); !errors.Is(err, sched.ErrDeferred) {
+		t.Fatal(err)
+	}
+	db.Exec(t, "DELETE FROM wc.feed_pending WHERE consumer='census' AND edition='test'")
 	step := func() Result {
 		t.Helper()
 		r, e := Step(ctx, db.Pool, 1, true)
@@ -114,5 +122,53 @@ func TestLegacyCannotClaimCurrentName(t *testing.T) {
  (SELECT count(*) FROM wc.character_name WHERE id=1 AND name_key='test')`).Scan(&pending, &matched, &holders)
 	if err != nil || pending != 1 || matched != 1 || holders != 1 {
 		t.Fatal(pending, matched, holders, err)
+	}
+}
+
+func TestIncrementalExternalEvidence(t *testing.T) {
+	d := testkit.New(t)
+	ctx := context.Background()
+	d.Exec(t, `INSERT INTO wc.character_identity(edition,region) VALUES('forever','us');
+ INSERT INTO marketlens_import.census_collection_realms(game,source_game,realm_name,region,realm_id)
+ VALUES('g-Horde','forever','Realm','us',123);
+ INSERT INTO marketlens_import.characters(game,source_game,character_key,name,full_name,realm,class_file,race,first_seen,last_seen)
+ VALUES('g-Horde','forever','k','Test','Test','Realm','MAGE','Orc',86400,86400);
+ INSERT INTO wc.legacy_identity VALUES('forever','g-Horde','k',1);
+ INSERT INTO marketlens_import.local_source_files(sha256,relative_path,source_modified_utc,bytes) VALUES('s','fixture','1970',1);
+ INSERT INTO marketlens_import.external_classicplus_sources(sha256,version,data_format,saved_at,region,realm_id,realm_name,ruleset,faction,character_rows,first_day,last_day,scan_passes,scan_times,archive_path)
+ VALUES('s','1','test',now(),'us',123,'Realm','PvP','Horde',1,'1970-01-02','1970-01-02',1,1,'fixture');
+ INSERT INTO marketlens_import.external_classicplus_characters(source_sha256,name,race_raw,class_raw,level,guild,last_seen_day,source_character_id,seen_count,surname)
+ VALUES('s','Test','Orc','Mage',50,'','1970-01-02',12,1,'');
+ INSERT INTO marketlens_import.external_who_sources(sha256,addon,addon_version,scope_id,realm_id,realm_name,region,faction,row_count,batch_count)
+ VALUES('w','fixture','1','scope',123,'Realm','us','Horde',1,1);
+ INSERT INTO marketlens_import.external_who_batches(scope_id,batch_id,first_observed_at,last_observed_at,close_reason,source_sha256)
+ VALUES('scope','b',to_timestamp(86400),to_timestamp(86400),'test','w');
+ INSERT INTO marketlens_import.external_who_sightings(scope_id,batch_id,name,class,race,level,guild,player_zone,source_sha256)
+ VALUES('scope','b','Test','Mage','Orc',50,'','zone','w');
+ INSERT INTO marketlens_import.external_verified_sources VALUES('v','source','method',1,now(),now(),now());
+ INSERT INTO marketlens_import.external_verified_characters(region,name,ruleset,faction,race,class,level,blizzard_character_id,last_login_at,realm_id_observed,forever_pulse_id,verified_at,source_sha256)
+ VALUES('us','Test','PvP','Horde','Orc','Mage',50,77,to_timestamp(86400),123,gen_random_uuid(),now(),'v');
+ INSERT INTO marketlens_import.external_tw_characters(slug,name,source_sha256) VALUES('test','Test','s');`)
+	seen := map[string]bool{}
+	for i := 0; i < 4; i++ {
+		r, err := Step(ctx, d.Pool, 8, false)
+		if err != nil || r.Lane != "change" || seen[r.Source] {
+			t.Fatal(r, err)
+		}
+		seen[r.Source] = true
+		if r.Source == "external_tw_characters" {
+			if r.Unresolved != 1 {
+				t.Fatal(r)
+			}
+		} else if r.Bound != 1 {
+			t.Fatal(r)
+		}
+	}
+	if r, err := Step(ctx, d.Pool, 8, false); err != nil || r.Source != "" {
+		t.Fatal(r, err)
+	}
+	var n, a int
+	if err := d.Pool.QueryRow(ctx, `SELECT count(*) FILTER(WHERE identity_id=1),(SELECT count(*) FROM wc.binding_arrival WHERE inserted=1 AND unbound=1) FROM wc.binding_applied`).Scan(&n, &a); err != nil || n != 3 || a != 4 {
+		t.Fatal(n, a, err)
 	}
 }

@@ -1,8 +1,20 @@
 -- Read-only, private operational report. Source keys and names never leave PostgreSQL.
 -- History counts are decisions at traversal time. Change retries count as attempts.
-SELECT src,coverage,scanned,estimated_total,touched FROM wc.binding_coverage b
- JOIN LATERAL (SELECT greatest(reltuples,0)::bigint estimated_total FROM pg_class
- WHERE oid=to_regclass('marketlens_import.'||b.src)) s ON true ORDER BY src;
+-- Initial targets are frozen. Concurrent corrections, pre-existing
+-- quarantines and deletes can reduce how many targets history will see.
+SELECT src,edition,asof,total,initial_bound,total-initial_bound AS initial_missing,
+ need7,need30,need60,examined,bound,ambiguous,unresolved,
+ CASE WHEN done THEN 0 ELSE greatest(0,need60-examined) END AS planned_remaining,
+ CASE WHEN need60=0 THEN 'no recent missing' WHEN done THEN 'walked'
+ WHEN NOT enabled THEN 'held' WHEN EXISTS(SELECT FROM wc.census_collection_cursor c
+ WHERE c.edition=s.edition) THEN 'collection active'
+ WHEN src='forever_armory_profiles' AND EXISTS(SELECT FROM wc.binding_slice v
+ WHERE v.src='external_verified_characters' AND v.enabled AND NOT v.done AND v.need60>0)
+ THEN 'waiting for verified' ELSE 'eligible' END AS state,touched FROM wc.binding_slice s ORDER BY 1,2;
+SELECT src,edition,sum(inserted) AS new_rows,sum(inserted-unbound) AS initially_bound,
+ sum(unbound) AS initially_unbound FROM wc.binding_arrival
+ WHERE arrived>=now()-interval '24 hours' GROUP BY 1,2 ORDER BY 1,2;
+SELECT count(*) pending,min(queued_at) oldest FROM wc.binding_review WHERE reason='pending';
 SELECT src,edition,lane,examined,already_bound,newly_bound,ambiguous,unresolved
  FROM wc.binding_stat ORDER BY 1,2,3;
 -- Bounded audit. Restrict before joining the ledger to source PKs. A stale
