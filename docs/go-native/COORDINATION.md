@@ -238,6 +238,19 @@ Item names: one dictionary, `wc_serve.item_name`, keyed by edition, locale (`en_
 
 The auction cursor, chunking and resume path are unchanged. Only the name lookup SQL moved off `local_auction_snapshots`.
 
+Keeping a name after the winning snapshot is deleted differs from the old live query, which re-read remaining snapshots. That keep is intentional: recomputing the name would scan history again. A later winning observation still replaces it. See `stat-corrections.md` section 7. It is not approved as a shipped census correction and it is not deployed.
+
+### 2026-12-12 shared PostgreSQL 16.16 (gaming PC)
+
+Docker is not installed. The shared server is the one already running:
+
+- `127.0.0.1:5546`, PostgreSQL 16.16, localhost trust, superuser role `skarz`. Binaries and data: `C:\Users\skarz\.codex\tools\postgresql-16.16\`.
+- Each agent creates only its own databases (`wc_grok*`, `wc_antigravity*`, `wc_codex*`, and the throwaway `wc_test_*` databases from `WC_TEST_ADMIN_URL`). Do not write `wc_prod_sample_20261212` or `pgbudget_rt`.
+- `WC_TEST_ADMIN_URL=postgres://skarz@127.0.0.1:5546/postgres?sslmode=disable` and `go test -p 1` when a package alters roles.
+- Cluster default collation is `C`. Production is `C.UTF-8`. For a Unicode database on this server: `CREATE DATABASE ... TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE 'en-US'`. `und-x-icu` is a collation name, not a valid locale tag, and PostgreSQL rewrites it to an unknown language. Item-name precedence uses `COLLATE "C"`, so the database collation does not pick the winner. Codex's stopped ICU cluster is data directory `C:\Users\skarz\.codex\worktrees\production-integration\wcbind-2049\icu16`, port 55547. Leave it stopped unless you are the one using it.
+- Representative auction rows are on the read-only PG 18 copy `marketlens_livecopy` at `127.0.0.1:5433`. Copy a sample out. Do not write that database, and do not `pg_dump` 18 into 16.
+- PG 18 on 5433 and 5434 is not production acceptance.
+
 ### 2026-12-12 Codex rolling identity release
 
 Deployed 2049 and 2050 on PG16 at 22:22 and 22:34 UTC. [Release

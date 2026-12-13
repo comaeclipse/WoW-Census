@@ -202,6 +202,8 @@ func (s *Store) CensusZones(ctx context.Context, source string) ([]ZoneRow, erro
 // them with IS NOT DISTINCT FROM, which PostgreSQL plans as a merge join over
 // the edition's rows plus a collation sort. Both tables are read by edition
 // and joined here. NULL matches only NULL. Byte order is COLLATE "C".
+// The slices are the rows the page renders. The sort does not load the old
+// multi-million-row join.
 func (s *Store) RealmRows(ctx context.Context, source string) ([]RealmRow, error) {
 	type key struct {
 		game, realm      string
