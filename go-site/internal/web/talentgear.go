@@ -161,7 +161,7 @@ func (s *Server) talentsModel(ctx context.Context, ed *store.Edition) (talentsPa
 		}
 	}
 	inspect, armory := talentCounts(p)
-	data, classes := talentsData(foreverTalentRecords(p), ed.Key, icons)
+	data, classes := talentsDataPacked(p, ed.Key, icons)
 	return talentsPageModel{
 		Body: talentsBody{Subtitle: editionSubtitle(ed), Generated: utcStamp(time.Now()), InspectedAt: inspectTime(p.LastT),
 			InspectBuilds: inspect, ArmoryBuilds: armory},
@@ -192,54 +192,102 @@ func (s *Server) talents(w http.ResponseWriter, r *http.Request) {
 		script: "talents", vars: map[string]string{"data": m.Data, "classes": m.Classes}})
 }
 
+// talentPickKey is one class's talent node: a packed name index, or a
+// record's node string when ref is -1.
+type talentPickKey struct {
+	classFile string
+	ref       int32
+	node      string
+}
+
+type talentPick struct {
+	cls, name string
+	n         int
+}
+
+// talentAgg accumulates talents_page() counts in record order.
+type talentAgg struct {
+	builds     map[string]map[string]int
+	buildOrder map[string][]string
+	totals     map[string]int
+	at         map[talentPickKey]int
+	picks      []talentPick
+}
+
+func newTalentAgg() *talentAgg {
+	return &talentAgg{builds: map[string]map[string]int{"A": {}, "H": {}}, buildOrder: map[string][]string{},
+		totals: map[string]int{}, at: map[talentPickKey]int{}}
+}
+
+// pick counts one talent; name is only read the first time the node is seen.
+func (a *talentAgg) pick(cls string, key talentPickKey, name func() string) {
+	i, ok := a.at[key]
+	if !ok {
+		i = len(a.picks)
+		a.at[key] = i
+		a.picks = append(a.picks, talentPick{cls: cls, name: name()})
+	}
+	a.picks[i].n++
+}
+
+func (a *talentAgg) build(cls, faction, classification string, hybrid bool) {
+	k := "N"
+	switch faction {
+	case "Alliance":
+		k = "A"
+	case "Horde":
+		k = "H"
+	}
+	c := classification
+	if k == "N" || c == "" || c == "Unknown build" {
+		return
+	}
+	if hybrid {
+		c += " Hybrid"
+	}
+	key := cls + "|" + c
+	if a.builds[k][key] == 0 {
+		a.buildOrder[k] = append(a.buildOrder[k], key)
+	}
+	a.builds[k][key]++
+}
+
+// talentsDataPacked is talentsData(foreverTalentRecords(p)) without
+// expanding every talent of every row into strings.
+func talentsDataPacked(p *store.TalentPacked, source string, icons map[string]map[string]string) (map[string]any, []string) {
+	a := newTalentAgg()
+	for _, row := range p.Rows {
+		cf := refVal(p.Values, "classFile", row.Refs, 0)
+		cls := className(cf)
+		if len(row.Talents) > 0 {
+			a.totals[cls]++
+			for _, ref := range row.Talents {
+				a.pick(cls, talentPickKey{classFile: cf, ref: ref}, func() string { return p.Names[ref] })
+			}
+		}
+		a.build(cls, refVal(p.Values, "faction", row.Refs, 3), refVal(p.Values, "classification", row.Refs, 4), row.Hybrid)
+	}
+	return a.finish(source, icons)
+}
+
 // talentsData is talents_page()'s TALENT_DATA and class list.
 func talentsData(records []sampleRecord, source string, icons map[string]map[string]string) (map[string]any, []string) {
-	builds := map[string]map[string]int{"A": {}, "H": {}}
-	buildOrder := map[string][]string{}
-	totals := map[string]int{}
-	type pick struct {
-		cls, name string
-		n         int
-	}
-	names := map[string]string{}
-	picks := map[string]*pick{}
-	var pickOrder []string
+	a := newTalentAgg()
 	for _, row := range records {
 		cls := className(row.ClassFile)
 		if len(row.Talents) > 0 {
-			totals[cls]++
+			a.totals[cls]++
 			for _, t := range row.Talents {
-				key := row.ClassFile + "\t" + t.Node
-				if _, ok := names[key]; !ok {
-					names[key] = t.Name
-				}
-				if picks[key] == nil {
-					picks[key] = &pick{cls: cls, name: names[key]}
-					pickOrder = append(pickOrder, key)
-				}
-				picks[key].n++
+				a.pick(cls, talentPickKey{classFile: row.ClassFile, ref: -1, node: t.Node}, func() string { return t.Name })
 			}
 		}
-		k := "N"
-		switch row.Faction {
-		case "Alliance":
-			k = "A"
-		case "Horde":
-			k = "H"
-		}
-		c := row.Classification
-		if k == "N" || c == "" || c == "Unknown build" {
-			continue
-		}
-		if row.Hybrid {
-			c += " Hybrid"
-		}
-		key := cls + "|" + c
-		if builds[k][key] == 0 {
-			buildOrder[k] = append(buildOrder[k], key)
-		}
-		builds[k][key]++
+		a.build(cls, row.Faction, row.Classification, row.Hybrid)
 	}
+	return a.finish(source, icons)
+}
+
+func (a *talentAgg) finish(source string, icons map[string]map[string]string) (map[string]any, []string) {
+	builds, buildOrder, totals := a.builds, a.buildOrder, a.totals
 	outBuilds := map[string][][3]any{}
 	for _, k := range []string{"A", "H"} {
 		keys := buildOrder[k]
@@ -257,8 +305,7 @@ func talentsData(records []sampleRecord, source string, icons map[string]map[str
 	}
 	var fallback map[string]map[string]map[string]string
 	talents := [][4]any{}
-	for _, key := range pickOrder {
-		pk := picks[key]
+	for _, pk := range a.picks {
 		var icon any
 		if icons != nil && icons[pk.cls] != nil && icons[pk.cls][pk.name] != "" {
 			icon = icons[pk.cls][pk.name]
@@ -315,7 +362,7 @@ func (s *Server) gearModel(ctx context.Context, ed *store.Edition) (gearPageMode
 		return gearPageModel{}, err
 	}
 	inspect, armory := gearCounts(p)
-	data := jobj{{"latest", inspectTime(p.LastT)}, {"generated", utcStamp(time.Now())}, {"slots", gearSlots(foreverGearRecords(p))},
+	data := jobj{{"latest", inspectTime(p.LastT)}, {"generated", utcStamp(time.Now())}, {"slots", gearSlotsPacked(p)},
 		{"inspectBuilds", inspect}, {"armoryBuilds", armory}, {"itemBase", "/" + ed.Dir + "/item/"}}
 	return gearPageModel{Body: gearBody{Subtitle: editionSubtitle(ed), InspectBuilds: inspect, ArmoryBuilds: armory}, Data: jsData(data)}, nil
 }
@@ -341,6 +388,126 @@ func (s *Server) gear(w http.ResponseWriter, r *http.Request) {
 		desc:      seoLabel(ed.Label) + " gear from in-game inspections and last-logout Armory profiles: the most equipped items in every slot for each class and spec.",
 		canonical: "/" + ed.Dir + "/gear", markdown: "/" + ed.Dir + "/gear.md",
 		script: "gear", vars: map[string]string{"data": m.Data}})
+}
+
+// gearSlotsPacked is gearSlots(foreverGearRecords(p)) in one pass over the
+// packed rows, without expanding them into records.
+func gearSlotsPacked(p *store.GearPacked) []jobj {
+	var groupOf [256]int8
+	for i := range groupOf {
+		groupOf[i] = -1
+	}
+	for gi, grp := range gearGroups {
+		for _, id := range grp.ids {
+			groupOf[id] = int8(gi)
+		}
+	}
+	n := len(gearGroups)
+	// dense numbers item ids; dictionary entries may share one.
+	dense := make([]int32, len(p.Items))
+	var ids []int64
+	at := map[int64]int32{}
+	for i, it := range p.Items {
+		d, ok := at[it.ID]
+		if !ok {
+			d = int32(len(ids))
+			at[it.ID] = d
+			ids = append(ids, it.ID)
+		}
+		dense[i] = d
+	}
+	filled := make([]int, n)
+	enchanted := make([]int, n)
+	counts := make([][]int32, n)
+	for i := range counts {
+		counts[i] = make([]int32, len(ids))
+	}
+	// first is each item id's first appearance in row order, as gearSlots keeps it.
+	first := make([]int32, len(ids))
+	for i := range first {
+		first[i] = -1
+	}
+	worn := make([]bool, n)
+	ench := make([]bool, n)
+	type hit struct {
+		g  int8
+		id int32
+	}
+	var seen []hit
+	for _, row := range p.Rows {
+		clear(worn)
+		clear(ench)
+		seen = seen[:0]
+		for i, slot := range row.Slots {
+			d := dense[row.Items[i]]
+			if first[d] < 0 {
+				first[d] = row.Items[i]
+			}
+			if slot < 0 || slot >= int32(len(groupOf)) || groupOf[slot] < 0 {
+				continue
+			}
+			g := groupOf[slot]
+			worn[g] = true
+			if i < len(row.Enchants) && row.Enchants[i] == 1 {
+				ench[g] = true
+			}
+			dup := false
+			for _, h := range seen {
+				if h.g == g && h.id == d {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				seen = append(seen, hit{g, d})
+				counts[g][d]++
+			}
+		}
+		for g := 0; g < n; g++ {
+			if worn[g] {
+				filled[g]++
+				if ench[g] {
+					enchanted[g]++
+				}
+			}
+		}
+	}
+	slots := []jobj{}
+	for gi, grp := range gearGroups {
+		if filled[gi] == 0 {
+			continue
+		}
+		c := counts[gi]
+		var keys []int32
+		for d, k := range c {
+			if k > 0 {
+				keys = append(keys, int32(d))
+			}
+		}
+		name := func(d int32) string { return p.Items[first[d]].Name }
+		sort.Slice(keys, func(i, j int) bool {
+			if c[keys[i]] != c[keys[j]] {
+				return c[keys[i]] > c[keys[j]]
+			}
+			return name(keys[i]) < name(keys[j])
+		})
+		top := [][6]any{}
+		for _, k := range keys[:min(10, len(keys))] {
+			it := p.Items[first[k]]
+			q := it.Quality
+			if q < 0 {
+				q = 1
+			}
+			var icon any
+			if it.Icon != "" {
+				icon = it.Icon
+			}
+			top = append(top, [6]any{it.Name, q, it.ID, int(c[k]), math.Round(1000*float64(c[k])/float64(filled[gi])) / 10, icon})
+		}
+		slots = append(slots, jobj{{"slot", grp.label}, {"filled", filled[gi]}, {"of", len(p.Rows)},
+			{"ench", int(math.Round(100 * float64(enchanted[gi]) / float64(filled[gi])))}, {"distinct", len(keys)}, {"items", top}})
+	}
+	return slots
 }
 
 // gearSlots is gear_page()'s per-slot counts over the records that wore anything.

@@ -1,0 +1,61 @@
+#!/bin/bash
+# Controlled restart of services that security updates left on old libraries.
+# Runs from wowcensus-maintenance-restart.timer. Does nothing when needrestart
+# reports no pending service. Defers (exit 0) when an agent deploy or data
+# job holds its lock; the next window retries.
+set -euo pipefail
+log(){ echo "maintenance-restart: $*"; }
+
+pending=$(needrestart -b -r l 2>/dev/null | sed -n 's/^NEEDRESTART-SVC: //p' | sort -u)
+want=()
+for s in postgresql@16-replica.service postgresql@18-main.service redis-server.service nginx.service pg-live-tunnel.service; do
+  grep -qx "$s" <<<"$pending" && want+=("$s")
+done
+if [ ${#want[@]} -eq 0 ]; then
+  log "nothing pending${pending:+ (others: $(echo $pending))}"
+  exit 0
+fi
+log "pending: ${want[*]}"
+
+exec 8>/run/lock/wowcensus-mcp-web-deploy.lock
+exec 9>/run/wowcensus-data-refresh.lock
+if ! flock -n 8 || ! flock -n 9; then
+  log "deferred: a deploy or data job holds its lock"
+  exit 0
+fi
+
+pg=0
+for s in "${want[@]}"; do case $s in postgresql@*) pg=1 ;; esac; done
+
+started=()
+resume(){
+  for u in "${started[@]}"; do systemctl start "$u" || log "start $u failed"; done
+}
+if [ $pg = 1 ]; then
+  # Stop writers between transactions instead of killing them mid-statement.
+  # wcbind is a resumable oneshot: stop its timer and any running page.
+  for u in wcbind.timer wcstaging-worker.service wcingest.service; do
+    if systemctl is-active -q "$u"; then systemctl stop "$u"; started=("$u" "${started[@]}"); fi
+  done
+  systemctl stop wcbind.service || true
+  trap resume EXIT
+  sudo -u postgres psql -XAtq -p 5433 -c CHECKPOINT || true
+fi
+
+for s in "${want[@]}"; do
+  log "restart $s"
+  systemctl restart "$s"
+done
+
+if [ $pg = 1 ]; then
+  for i in $(seq 1 60); do pg_isready -q -p 5433 && break; sleep 1; done
+  pg_isready -p 5433
+fi
+resume
+trap - EXIT
+started=()
+
+sleep 5
+code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H 'Host: wowcensus.io' http://127.0.0.1:8090/ || true)
+log "site probe $code; after: $(needrestart -b -r l 2>/dev/null | sed -n 's/^NEEDRESTART-SVC: //p' | tr '\n' ' ')"
+[ "$code" = 200 ]

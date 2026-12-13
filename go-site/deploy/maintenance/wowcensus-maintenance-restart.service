@@ -1,0 +1,8 @@
+[Unit]
+Description=WoWCensus controlled restart of services left on old libraries by security updates
+After=apt-daily-upgrade.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wowcensus-maintenance-restart
+TimeoutStartSec=15min

@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily WoWCensus maintenance window for pending service restarts (08:30 UTC)
+
+[Timer]
+OnCalendar=*-*-* 08:30:00 UTC
+Persistent=false
+
+[Install]
+WantedBy=timers.target

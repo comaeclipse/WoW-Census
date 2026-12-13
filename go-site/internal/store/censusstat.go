@@ -95,54 +95,49 @@ func (s *Store) CensusFactionCombos(ctx context.Context, source string) ([]Facti
 }
 
 func (s *Store) RaceWindows(ctx context.Context, source string) ([]RaceWindowRow, error) {
+	// All-time counts per (collection, race) equal census_cnt_combo summed
+	// over class, so only the window's days are read from the day counters,
+	// one indexed probe per pair. Edge rows on each cut's day come from one
+	// probe per collection covering both windows.
 	rows, err := s.db.Query(ctx, `WITH m AS (
-			SELECT cgame, latest FROM wc.census_latest WHERE edition = $1
+			SELECT cgame, latest - $2 AS wcut, latest - $3 AS dcut
+			FROM wc.census_latest WHERE edition = $1
 		),
-		full_days AS (
-			SELECT r.cgame, r.race, sum(r.n) AS all_count,
-				coalesce(sum(r.n) FILTER (WHERE r.day > (m.latest - $2) / 86400), 0) AS wk,
-				coalesce(sum(r.n) FILTER (WHERE r.day > (m.latest - $3) / 86400), 0) AS dy
-			FROM wc.census_cnt_race_day r
-			JOIN m ON m.cgame = r.cgame
-			WHERE r.edition = $1
-			GROUP BY r.cgame, r.race
+		all_c AS (
+			SELECT c.cgame, c.race, sum(c.n) AS all_count
+			FROM wc.census_cnt_combo c JOIN m ON m.cgame = c.cgame
+			WHERE c.edition = $1 AND c.race IS NOT NULL
+			GROUP BY c.cgame, c.race
 		),
-		wk_edge AS (
-			SELECT w.w AS cgame, wr.w AS race, x.n FROM (
-				SELECT DISTINCT r.cgame, m.latest - $2 AS cut
-				FROM wc.census_cnt_race_day r JOIN m ON m.cgame = r.cgame
-				WHERE r.edition = $1
-			) p
-			JOIN wc.word w ON w.w = p.cgame
+		recent AS (
+			SELECT a.cgame, a.race, x.wk, x.dy FROM all_c a JOIN m ON m.cgame = a.cgame
 			CROSS JOIN LATERAL (
-				SELECT race, count(*)::bigint AS n FROM wc.census_member_s
-				WHERE edition = $1 AND cgame = w.id AND counted AND race IS NOT NULL
-				  AND last_seen >= p.cut AND last_seen < (p.cut / 86400 + 1) * 86400
-				GROUP BY race
+				SELECT sum(r.n) AS wk, sum(r.n) FILTER (WHERE r.day > m.dcut / 86400) AS dy
+				FROM wc.census_cnt_race_day r
+				WHERE r.edition = $1 AND r.cgame = a.cgame AND r.race = a.race AND r.day > m.wcut / 86400
 			) x
-			JOIN wc.word wr ON wr.id = x.race
 		),
-		dy_edge AS (
-			SELECT w.w AS cgame, wr.w AS race, x.n FROM (
-				SELECT DISTINCT r.cgame, m.latest - $3 AS cut
-				FROM wc.census_cnt_race_day r JOIN m ON m.cgame = r.cgame
-				WHERE r.edition = $1
-			) p
-			JOIN wc.word w ON w.w = p.cgame
+		edge AS (
+			SELECT w.w AS cgame, wr.w AS race, x.wk, x.dy FROM m
+			JOIN wc.word w ON w.w = m.cgame
 			CROSS JOIN LATERAL (
-				SELECT race, count(*)::bigint AS n FROM wc.census_member_s
+				SELECT race,
+					count(*) FILTER (WHERE last_seen >= m.wcut AND last_seen < (m.wcut / 86400 + 1) * 86400) AS wk,
+					count(*) FILTER (WHERE last_seen >= m.dcut AND last_seen < (m.dcut / 86400 + 1) * 86400) AS dy
+				FROM wc.census_member_s
 				WHERE edition = $1 AND cgame = w.id AND counted AND race IS NOT NULL
-				  AND last_seen >= p.cut AND last_seen < (p.cut / 86400 + 1) * 86400
+				  AND ((last_seen >= m.wcut AND last_seen < (m.wcut / 86400 + 1) * 86400)
+				    OR (last_seen >= m.dcut AND last_seen < (m.dcut / 86400 + 1) * 86400))
 				GROUP BY race
 			) x
 			JOIN wc.word wr ON wr.id = x.race
 		)
-		SELECT f.cgame, f.race, f.all_count::bigint,
-			(f.wk + coalesce(w.n, 0))::bigint, (f.dy + coalesce(e.n, 0))::bigint
-		FROM full_days f
-		LEFT JOIN wk_edge w ON w.cgame = f.cgame AND w.race = f.race
-		LEFT JOIN dy_edge e ON e.cgame = f.cgame AND e.race = f.race
-		ORDER BY f.cgame COLLATE "C", f.race COLLATE "C"`, source, censusWeek, censusDay)
+		SELECT a.cgame, a.race, a.all_count::bigint,
+			(coalesce(r.wk, 0) + coalesce(e.wk, 0))::bigint, (coalesce(r.dy, 0) + coalesce(e.dy, 0))::bigint
+		FROM all_c a
+		LEFT JOIN recent r ON r.cgame = a.cgame AND r.race = a.race
+		LEFT JOIN edge e ON e.cgame = a.cgame AND e.race = a.race
+		ORDER BY a.cgame COLLATE "C", a.race COLLATE "C"`, source, censusWeek, censusDay)
 	return collect(rows, err, func(r pgx.Rows) (RaceWindowRow, error) {
 		var x RaceWindowRow
 		return x, r.Scan(&x.CGame, &x.Race, &x.All, &x.Week, &x.Day)
