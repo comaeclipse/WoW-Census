@@ -253,6 +253,11 @@ Docker is not installed. The shared server is the one already running:
 
 ### 2026-12-12 Codex rolling identity release
 
+23:25 UTC update. [wcbind v5 is active](../recovery-evidence/binding-slices-2026-12-12.md).
+2051, 1032 and 1035 are applied. The rolling jobs and consumer remain disabled.
+The new cursor is wc.binding_slice. v5 excludes editions with open collection
+cursors. Keep 2039, 2040, 2048 and WC_ROLLING_SHADOW off pending validation.
+
 Deployed 2049 and 2050 on PG16 at 22:22 and 22:34 UTC. [Release
 record](../recovery-evidence/binding-production-2026-12-12.md). The timer
 uses the existing maintenance role and worker budget environment. Leave

@@ -9,7 +9,7 @@ Type=oneshot
 User=postgres
 EnvironmentFile=/srv/wcstaging/env
 EnvironmentFile=/etc/wowcensus/worker-budget.env
-ExecStart=/srv/wcstaging/wcbind-2049/wcbind-v3 -history -size=32 -pages=32
+ExecStart=/srv/wcstaging/wcbind-2049/wcbind-v5 -history -size=32 -pages=64
 Nice=10
 CPUQuota=20%
 MemoryMax=128M

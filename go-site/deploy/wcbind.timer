@@ -3,7 +3,7 @@ Description=Drain identity changes and resume eligible backfill pages
 
 [Timer]
 OnActiveSec=5s
-OnUnitInactiveSec=30s
+OnUnitInactiveSec=10s
 AccuracySec=1s
 
 [Install]
