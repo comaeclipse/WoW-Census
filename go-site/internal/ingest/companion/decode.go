@@ -87,6 +87,12 @@ func Decode(payload []byte, edition string) ([]Bucket, error) {
 			}
 		}
 		for name, value := range pop {
+			// Census.lua saves resumable query state here. WhoScan.lua writes
+			// transport diagnostics. Neither is observation or region evidence.
+			if name == "census" || name == "whoDiagnostic" {
+				delete(pop, name)
+				continue
+			}
 			if name != "characters" && name != "charactersPacked" && name != "samples" && name != "sweeps" && len(t(value)) > 0 {
 				return nil, fmt.Errorf("unimplemented population section %s", name)
 			}
