@@ -603,3 +603,19 @@ for peer rechecks. Preserve the foreground queue guard.
 - [ ] Verify first unattended generation, independent restore, retention,
   discovery publication, visible date and alerts. Both tasks share the
   existing 08:30 PC follow-up. Never count a manual run as unattended.
+
+### December 14, 15:18 UTC, standard rollout review
+
+- [x] Job 20261214-041855-standard-editions-rollout ended at 15:17 UTC
+  with two holds. Five rolling releases are recorded, including Classic
+  Progression and Classic Beta. This does not certify every facet.
+- [ ] MoP Classic capture is frozen. Identity 8861529 exceeds the shared
+  cutoff 8856102 (migration 2064). Retail completed private bootstrap
+  but has three gaps in character_location_observations (2160641) and
+  character_observations (2160641, 2160651). Preserve evidence and the
+  Forever datasets hold. Do not advance the cutoff or rerun admission
+  unchanged. Keep all three legacy schedules and defer A11/A12.
+- [x] 14–15 UTC hourly samples showed 280,640 fewer remaining keys
+  (1,687,041 left). Binding, pull, import and ack were active. Root
+  warning persists at 16.82 GiB free, volume 22.86 GiB. Retained WAL
+  increased 1.14 GiB in that hour with unchanged spool allocation.
