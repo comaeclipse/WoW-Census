@@ -95,6 +95,12 @@ def run():
         if row:
             alarm(c,'backup',2 if row[0] else 0,
                   'No restored Go PG16 recovery point captured within 36 hours. Check PC backup task and private logs.')
+        c.execute("SELECT to_regclass('wc.home_discovery') IS NOT NULL")
+        if c.fetchone()[0]:
+            c.execute("""SELECT NOT EXISTS (SELECT FROM wc.home_discovery
+                         WHERE as_of BETWEEN now()-interval '36 hours' AND now())""")
+            alarm(c,'discovery',int(c.fetchone()[0]),
+                  'Daily homepage discovery missing or older than 36 hours. Check PC backup and discovery logs.')
     if not mounted:
         raise RuntimeError('volume unavailable')
     if last and now.replace(minute=0,second=0,microsecond=0)<=last and '--baseline' not in sys.argv:

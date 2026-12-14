@@ -108,6 +108,7 @@ type homeNews struct {
 }
 
 type homePage struct {
+	Discovery              *discoverySnapshot
 	Slides                 []homeSlide
 	Editions, Listed       []homeEdition
 	Tracked, Seen7, Realms int64
@@ -145,6 +146,11 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return p, err
 		}
+		stamp, counts, err := s.store.HomeDiscovery(ctx)
+		if err != nil {
+			return p, err
+		}
+		p.Discovery = discoveryForHome(stamp, counts)
 		keys := make([]string, len(eds))
 		for i, e := range eds {
 			keys[i] = e.Key
@@ -275,7 +281,10 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		}
 		fixed := []homeSlide{{Art: "home-2", Title: "Volunteers needed!", Text: "Help us scan realms and grow the census. Everyone is welcome.",
 			Href: discordURL, More: "Join the Discord »", External: true}}
-		if p.Tracked >= 1000000 {
+		if d := p.Discovery; d != nil {
+			fixed = append(fixed, homeSlide{Art: "home-9", Title: commas(d.Total) + " characters discovered",
+				Text: fmt.Sprintf("Across %d editions as of %s.", len(d.Editions), d.Date), Href: "#discovery", More: "See the totals »"})
+		} else if p.Tracked >= 1000000 {
 			fixed = append(fixed, homeSlide{Art: "home-9", Title: "Over " + commas(p.Tracked/1000000*1000000) + " characters in our database",
 				Text: commas(p.Tracked) + fmt.Sprintf(" characters tracked across %d editions, and counting.", len(p.Editions)), Href: topHref, More: "See the census »"})
 		}

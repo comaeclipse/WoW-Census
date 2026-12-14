@@ -12,6 +12,17 @@
       <div class="dots">{{range $i, $s := $d.Slides}}<button type="button"{{if not $i}} class="on"{{end}} aria-label="Story {{inc $i}}">{{inc $i}}</button>{{end}}</div>
     </div>
 
+{{- with $d.Discovery}}
+    <details id="discovery" class="stat" style="margin-bottom:10px">
+      <summary style="cursor:pointer;color:#5a2a00"><b style="display:inline;font-size:19px">{{commas .Total}} characters discovered</b>
+        <small style="display:block;margin-top:3px">Across {{len .Editions}} editions · Updated <time datetime="{{.ISO}}">{{.Date}}</time> UTC · View breakdown</small></summary>
+      <p class="note" style="margin:8px">Census, guild rosters, Armory, leaderboards and other listings count once per edition, region, realm and name. Forever combines realms. A listing alone does not count as recent activity.</p>
+      <table class="dir" aria-label="Characters discovered by edition">
+        <thead><tr><th>Edition</th><th class="r">Discovered</th></tr></thead>
+        <tbody>{{range .Editions}}<tr><td>{{.Name}}</td><td class="r">{{commas .Count}}</td></tr>{{end}}</tbody>
+      </table>
+    </details>
+{{- end}}
     <div class="tiles">
       <div class="stat"><b>{{commas $d.Tracked}}</b><span>Characters tracked</span><em>across {{len $d.Editions}} editions</em></div>
       <div class="stat"><b>{{commas $d.Seen7}}</b><span>{{if $d.AllObservations}}Observed last 7 days{{else}}Seen last 7 days{{end}}</span><em>across {{$d.Seen7Editions}} editions</em></div>
