@@ -29,8 +29,17 @@ fi
 echo $$ >"$group/cgroup.procs"
 bash "$scripts/volume.sh" open
 root=/mnt/wc-restore/$stamp
-data=$root/data
 scratch=/var/lib/postgresql/wc-$stamp
+if [[ $2 = discovery ]]; then
+  test -s "$src/VERIFIED"
+  test -s "$src/check.log"
+  test "$#" = 3
+  root=/mnt/wc-restore/discovery-$stamp
+  scratch=/var/lib/postgresql/wc-discovery-$stamp
+  test ! -e "$root"
+  test ! -e "$scratch"
+fi
+data=$root/data
 aspg() { sudo -u postgres env PATH="$PATH" "$@"; }
 extract() {
   test ! -e "$2"
@@ -48,9 +57,9 @@ if test "$2" = stage; then
   touch "$root/staged"
   exit 0
 fi
-test "$2" = verify
+[[ $2 = verify || $2 = discovery ]]
 test -s "$src/SHA256SUMS"
-test ! -e "$src/VERIFIED"
+if [[ $2 = verify ]]; then test ! -e "$src/VERIFIED"; fi
 cd "$src"
 if [[ $# = 3 ]]; then
   # backup.py has already read and checked every byte natively on Windows.
@@ -59,10 +68,12 @@ if [[ $# = 3 ]]; then
 else
   tr -d '\r' <SHA256SUMS | sha256sum --strict -c -
 fi
-tar tzf config.tgz >config-list.txt
-for f in postgresql.conf pg_hba.conf pg_ident.conf; do
-  grep -qx "etc/postgresql/16/replica/$f" config-list.txt
-done
+if [[ $2 = verify ]]; then
+  tar tzf config.tgz >config-list.txt
+  for f in postgresql.conf pg_hba.conf pg_ident.conf; do
+    grep -qx "etc/postgresql/16/replica/$f" config-list.txt
+  done
+fi
 if ! test -e "$root"; then
   install -d -o postgres -g postgres -m700 "$root"
   extract "$pg/$oid.tar.zst" "$root/vol"
@@ -140,6 +151,18 @@ max_parallel_workers_per_gather=0
 CONF
 chown postgres:postgres "$data"/{postgresql.conf,postgresql.auto.conf,pg_hba.conf,pg_ident.conf,tablespace_map}
 aspg pg_ctl -D "$data" -l "$root/recovery.log" -t 14400 -w start
+if [[ $2 = discovery ]]; then
+  python3 "$scripts/snapshot_time.py" "$pg" >"$root/snapshot"
+  chmod 644 "$root/snapshot"
+  output="$base/discovery-$stamp.tsv"
+  aspg psql -XqAt -h "$root" -p55917 -d marketlens -v ON_ERROR_STOP=1 \
+    -v end="$end" -v vol="$root/vol" <"$scripts/discovery.sql" >"$output.partial"
+  cleanup
+  trap - EXIT
+  LC_ALL=C pg_controldata "$data" | grep -E '^Database cluster state: +shut down$'
+  mv -T "$output.partial" "$output"
+  exit 0
+fi
 {
   grep -E 'LOG:  (completed backup recovery|consistent recovery state|redo done|database system is ready)' "$root/recovery.log" || :
   awk '/WARNING:  xlog min recovery/{n++} END{print "Visibility warning count to review", n+0}' "$root/recovery.log"

@@ -1,5 +1,9 @@
 # Go PG16 recovery on the operator PC
 
+The separate [daily discovery task](DISCOVERY.md) consumes an already
+verified generation on this PC. It never changes archive contents,
+verification receipts or backup retention.
+
 Use only with the Go cluster on 107.170.47.7, PostgreSQL 16 port 5433,
 system identifier 7704766174289969549. The historical cluster name
 is replica. The source must be writable. A physical generation covers

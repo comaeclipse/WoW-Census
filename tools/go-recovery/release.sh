@@ -15,6 +15,12 @@ test -s "$src/pg/base.tar.zst"
 test -s "$src/pg/pg_wal.tar"
 root=/mnt/wc-restore/$1
 scratch=/var/lib/postgresql/wc-$1
+if [[ ${2:-} = discovery ]]; then
+  root=/mnt/wc-restore/discovery-$1
+  scratch=/var/lib/postgresql/wc-discovery-$1
+elif [[ $# != 1 ]]; then
+  exit 2
+fi
 test "$(realpath "$root")" = "$root"
 test "$(realpath "$scratch")" = "$scratch"
 test -f "$root/started"
