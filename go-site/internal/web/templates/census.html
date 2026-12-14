@@ -4,7 +4,6 @@
 
     {{banner (dict "art" "census" "title" "Realm Census" "subtitle" $d.Subtitle "stamp" $d.Stamp "seen" $d.Seen)}}
 
-    {{if $d.SeenCoverage}}<p class="note" data-seen-coverage>{{$d.SeenCoverage}}</p>{{end}}
     <!-- Faction balance -->
     {{section (dict "title" "Faction Balance" "icon" "g" "sub_id" "totalNote")}}
         <div class="balance">
