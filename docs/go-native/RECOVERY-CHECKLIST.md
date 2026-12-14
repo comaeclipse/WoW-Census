@@ -50,14 +50,14 @@ Status: `open` · `in progress (agent)` · `built` (tested locally) · `deployed
 
 | # | Item | Owner | Status | Evidence / next |
 |---|---|---|---|---|
-| 1.1 | Exact rolling membership, contributions and indexed expiry | Codex | two editions live | [Verified pilots](../recovery-evidence/verified-pilots-2026-12-14.md). UTC-day certificates, explicit coverage and separate facet deadlines. |
-| 1.2 | Incremental bootstrap under disk guard | Codex | two complete, Classic private | Scoped capture, edition seek and frozen high water. Preserve finished cursors. |
+| 1.1 | Exact rolling membership, contributions and indexed expiry | Codex | three editions live | [Automatic renewal and post-import comparisons](../recovery-evidence/rolling-renewal-2026-12-14.md). First live UTC boundary pending. |
+| 1.2 | Incremental bootstrap under disk guard | Codex | three complete, Classic Progression private | Guarded standard-edition rollout active. Preserve finished cursors. |
 | 1.1a | Historical identity binding and change capture | Codex | v8 active, seven walks closed | [Sustained rates, unresolved records and rolling gates](../recovery-evidence/production-review-2026-12-14.md). [Frozen baseline](../recovery-evidence/binding-slices-2026-12-12.md). Keep the old Armory seed off. |
 | 0.1 | Disk under the 12 GiB start guard refused ingest and stalled the collection bootstrap (hourly free averages 11.6–12.6 GB on 2026-12-12) | Claude | **mitigated 2026-12-12 18:46**: volume + auction table move, free 17.9 GB; all jobs ok since. Persistent fix still needs 1.1 to retire `census_seen`/members (6.3 GB) | §4, §5 |
 | 2.1 | `serve_page_fresh` → change log + per-key fold (mig. 3012) | Claude | **deployed 12-12 21:16, serving, legacy full refresh retired**; production parity exact (0 diffs, 6 outputs) | PG 16.16: parity vs full refresh (12 random rounds), resumable item bootstrap, every-game bootstrap, rollback SQL round-trip; production parity `…/serve-fresh/parity-2.txt`. Item-bootstrap bug found live and fixed (`0d99ff92`, see §4 21:30); 24 h measurement pending |
 | 2.2 | `serve_pack_pages` → incremental talent/gear page rows (mig. 3013) | Antigravity (branch `go-native-antigravity-pack-guild`, built on Claude's `d43f027d`) | **deployed 12-13 00:23, published 00:31, legacy `serve_pack_pages` retired 00:32**; production parity exact (7/8 byte-identical SHA-256 hash; retail 0/0/0/0 missing/extra outside in-flight queue) | Bounded per-phase cursor bootstrap finished in 4 min (`00:23:56`–`00:28:04 UTC`, 225 MB total storage, 15 GiB free on `/`). First 4 steady-state runs under active ingest: `79–539 ms`, `0.21–0.87 MB` cluster WAL, **`0.00 MB` temp** (vs. retired `serve_pack_pages` 24 h: 101 runs, 16.6 s avg / 93.5 s max, 7.48 GB WAL, 5.76 GB temp). Live HTTP (`X-WoWCensus-Refresh: 1`): 4.8–21.2 ms. [PG 16.16 validation report](../recovery-evidence/serve-pack-pg16-2026-12-12.md); 24 h observation pending |
 | 2.3 | `serve_guild_roster_active` → affected-guild processing, exact removals, incremental profile active deltas (mig. 3014) | Antigravity (branch `go-native-antigravity-pack-guild`) | published, legacy disabled | Migration 3014 published December 13 at 03:19:52 UTC. Incremental fold active. See December 14 evidence below. |
-| 2.4 | Seen, realm and home windows | Codex | conditional skips for Hardcore and SoD | Keep schedules for other editions, expiry and rollback. Measure sustained savings before retirement claims. |
+| 2.4 | Seen, realm and home windows | Codex | conditional skips for Hardcore, SoD and Classic | Keep schedules for other editions, expiry and rollback. Measure sustained savings before retirement claims. |
 | 2.5 | `serve_item_wear_backfill` finishes and stops | Codex | retired December 14 at 01:47 UTC | Seven completed markers retained. Live item changes continue through serve_armory_sample. |
 | 2.6 | Guild roster rescans (`serve_roster_step`) → change-driven (mig. 3014) | Antigravity (branch `go-native-antigravity-pack-guild`) | legacy idle | Old cursor stopped. Incremental roster and profile queues active. |
 | 2.7 | Collection definition reconciliation | Codex | Bootstrap finished 2026-12-13 11:08 UTC | All 290 applied definitions matched. Isolated PG16.16 replay of 434 members across eight editions passed. Full statistical acceptance remains open. Keep the old collection recount unsubscribed. |
@@ -262,8 +262,8 @@ deployed · **S** serving production traffic · **R** legacy computation retired
 | # | Item | L | C | D | S | R | A | Blocker |
 |---|---|---|---|---|---|---|---|---|
 | 2.7 | Collection reconciliation | yes | yes (sample) | yes 12-12 17:09 | yes | yes (census-consumer collection recount unsubscribed) | no | Bootstrap complete. Post-bootstrap production sample passed. A6 remains open. |
-| 1.1 / 1.2 | Rolling membership + bootstrap | yes | pilot | yes | two editions | partial | no | Classic private. Other editions await independent gates. |
-| 2.4 | Windows → rolling engine | yes | pilot | yes | two editions | partial | no | Conditional skips only. Keep fallback for other scopes and certificate lapse. |
+| 1.1 / 1.2 | Rolling membership + bootstrap | yes | pilot | yes | three editions | partial | no | Classic Progression private. Other editions await independent gates. |
+| 2.4 | Windows → rolling engine | yes | pilot | yes | three editions | partial | no | Conditional skips only. Keep fallback for other scopes and certificate lapse. |
 | 2.1 | `serve_page_fresh` incremental | yes | yes (PG 16.16) | yes 12-12 21:16 (`4cd3f4fa`, mig. 3012 `4a134d91…15eb`) | yes | **yes**: full `serve_refresh_zones` / `serve_refresh_realm_games` / item, pop, inspect GROUP BYs no longer run (functions kept only for parity checks) | no | 24 h measurement; next worker build must include `0d99ff92` |
 | 2.2 | `serve_pack_pages` → incremental pack fold (mig. 3013) | yes (`go-native-antigravity-pack-guild`) | yes (PG 16.16, 25k-profile scale + rollback) | yes 12-13 00:23 (`42730817`, mig. 3013 `88d5bc36…`) | yes 12-13 00:31 (16 pages published) | **yes** 12-13 00:32 (`serve_pack_pages` disabled + 4 pack-only 3011 triggers dropped) | no | 24 h production observation |
 | 2.3 / 2.6 | Guild roster and rescans (3014) | yes | yes | yes | yes | yes | no | Observe fold under normal ingestion. Retain publication marker. |
@@ -580,3 +580,13 @@ for peer rechecks. Preserve the foreground queue guard.
 - [x] Start Classic privately without moving the shared cutoff. Leave Forever v8 automatic. Same-evidence source updates no longer reopen settled tickets.
 - [ ] Revalidate at the UTC day boundary, confirm real incremental changes and sustained savings. Continue edition by edition. Keep Taiwan held and investigate the Forever datasets gap before its release.
 - [ ] Close only after all eligible frozen keys have decisions or documented holds, material coverage is visible, active scopes pass parity and fallback, redundant legacy work stops and A1–A12 pass. No historical perfection requirement.
+
+### December 14 UTC, automatic verification
+
+[Production release, real Armory changes, automatic expiry checks and performance](../recovery-evidence/rolling-renewal-2026-12-14.md). This supersedes the pilot's manual daily renewal instructions. The public notices were removed at the owner's request. Keep coverage evidence internally.
+
+- [x] Classic passed independent seen, home and realm comparisons. Hardcore, SoD and Classic passed the post-import comparison and public cache verification.
+- [x] Migrations 2066–2067 and the worker are live. Check one standard edition at a time on the expiry schedule, renew only prior verified routes, and roll back on failed readiness. First 96 raw probes passed.
+- [x] Start Classic Progression with automatic guarded follow-up for Classic Beta, MoP Classic and Retail. Job 20261214-041855-standard-editions-rollout. No second admission process.
+- [ ] Verify the first UTC rollover from job 20261214-042235-verify-utc-boundary. Confirm sustained per-edition cost and all remaining releases before permanently retiring recounts. Preserve pruning and rollback.
+- [ ] Forever remains on v8. Retain the dataset gap and post-cutoff keys until reconciled. A11/A12 cannot use pre-cutover history.

@@ -1,5 +1,5 @@
--- Only for small, reviewed pilots. Run under data-refresh admission with
--- -v edition=hardcore|sod -v publish=false first. No changes on mismatch.
+-- Reviewed standard editions only, under data-refresh admission. A dry
+-- run uses -v publish=false. Publication repeats all checks atomically.
 \set ON_ERROR_STOP on
 BEGIN ISOLATION LEVEL REPEATABLE READ;
 SET LOCAL lock_timeout='200ms';
@@ -12,7 +12,7 @@ DO $$
 DECLARE ed text:=current_setting('wc.target_edition'); ts bigint:=floor(extract(epoch from statement_timestamp()));
  a int:=ts/86400; home record; rr record; digest text;
 BEGIN
- IF ed NOT IN ('hardcore','sod') OR NOT EXISTS(SELECT FROM rolling_ready WHERE edition=ed AND published)
+ IF ed NOT IN ('hardcore','sod','classic','classic-progression','classic-beta','mop-classic','retail') OR NOT EXISTS(SELECT FROM rolling_ready WHERE edition=ed AND published)
  OR EXISTS(SELECT FROM rolling_home WHERE edition=ed AND due<=ts)
  OR EXISTS(SELECT FROM rolling_realm_due WHERE edition=ed)
  OR NOT (pg_try_advisory_xact_lock(30563,1) OR pg_try_advisory_xact_lock(30563,2))

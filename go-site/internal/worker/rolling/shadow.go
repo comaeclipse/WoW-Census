@@ -20,6 +20,9 @@ func Shadow() ([]sched.Job, sched.Consumer) {
 				return n, err
 			}
 			m, err := expireFacets(ctx, p)
+			if err == nil {
+				validateAfterExpiry(ctx, p)
+			}
 			return n + m, err
 		}},
 	}, sched.Consumer{Name: Consumer, Batch: 128, Background: true, Apply: e.Apply}

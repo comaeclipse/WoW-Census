@@ -56,7 +56,7 @@ SELECT r.id,array_agg(DISTINCT o.d) FILTER(WHERE o.d>0 AND o.d<=%(today)s)
 """
 
 
-def snapshot(cur, ed):
+def snapshot(cur, ed, review=False):
     cur.execute("""select current_date-date '1970-01-01',max(id),count(*),count(merged_into),
     (select done from wc.rolling_edition_bootstrap where edition=%s),
     (select count(*) from wc.rolling_gap where edition in ('*',%s)),
@@ -65,8 +65,14 @@ def snapshot(cur, ed):
     from wc.character_identity where edition=%s""", (ed,)*5)
     state = cur.fetchone()
     print('day high roots merged done gaps pending due', state,flush=True)
-    if not state[4] or state[3] or any(state[5:]):
+    if not state[4] or state[3] or any(state[6:]) or (state[5] and not review):
         raise RuntimeError('uncertified state')
+    cur.execute("""select writer from wc.rolling_gap where edition=%s and source='character_armory_snapshots'
+      order by writer""",(ed,))
+    tickets=tuple(r[0] for r in cur)
+    if len(tickets)!=state[5]:
+        raise RuntimeError('unrelated gap or concurrent change')
+    state+= (tickets,)
     cur.execute("""select n7,p7,n30,p30,n60,nall,pall from wc.rolling_totals
     where kind='edition' and key=edition and edition=%s""",(ed,))
     totals = tuple(map(int,cur.fetchone()))
@@ -76,11 +82,11 @@ def snapshot(cur, ed):
     return state,totals,{(k,d):int(n) for k,d,n in cur}
 
 
-def verify(ed):
-    if ed not in ('hardcore','sod','classic','classic-progression','classic-beta','mop-classic'):
+def verify(ed, review=False):
+    if ed not in ('hardcore','sod','classic','classic-progression','classic-beta','mop-classic','retail'):
         raise ValueError('standard pilot only')
     db,cur=connect()
-    state,actual,hist=snapshot(cur,ed)
+    state,actual,hist=snapshot(cur,ed,review)
     day,high=state[:2]
     after=examined=0
     batch=256
@@ -111,15 +117,18 @@ def verify(ed):
                     if i in (0,2):
                         bins[str(hi+1),min(match)]+=1
         time.sleep(.06)
-    if examined!=state[2] or snapshot(cur,ed)!=(state,actual,hist):
+    if examined!=state[2] or snapshot(cur,ed,review)!=(state,actual,hist):
         raise RuntimeError('source or result moved, defer certification')
     diff=sum(hist.get(k,0)!=bins[k] for k in hist.keys()|bins.keys())
     print(ed,examined,'reference',sums,'production',actual,'bins',len(bins),'diff',diff)
     if tuple(sums)!=actual or diff:
         raise RuntimeError('parity failed')
-    print('verified edition only',hashlib.sha256(repr((ed,state,sums,sorted(bins.items()))).encode()).hexdigest())
+    digest=hashlib.sha256(repr((ed,state,sums,sorted(bins.items()))).encode()).hexdigest()
+    print('verified edition only',digest)
+    print('verified snapshot writers',','.join(map(str,state[-1])))
     db.close()
+    return day,high,sums,digest,state[-1]
 
 
 if __name__=='__main__':
-    verify(sys.argv[1])
+    verify(sys.argv[1],sys.argv[2:]==['--review-snapshots'])

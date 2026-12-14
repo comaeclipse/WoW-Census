@@ -92,7 +92,13 @@ func (e *Engine) Apply(ctx context.Context, tx pgx.Tx, items []feed.Item) error 
 		return err
 	}
 	keys := make([]Key, 0, len(items))
+	var editions, profiles []string
 	for _, it := range items {
+		if it.Kind == "rolling_snapshot" {
+			editions = append(editions, it.Edition)
+			profiles = append(profiles, it.Key)
+			continue
+		}
 		if it.Kind != "character" && it.Kind != "armory_profile" && it.Kind != "inspect" && it.Kind != "rolling_identity" {
 			return fmt.Errorf("rolling: unsupported kind %s", it.Kind)
 		}
@@ -101,6 +107,28 @@ func (e *Engine) Apply(ctx context.Context, tx pgx.Tx, items []feed.Item) error 
 			return fmt.Errorf("rolling: invalid identity key %q", it.Key)
 		}
 		keys = append(keys, Key{it.Edition, id})
+	}
+	if len(profiles) > 0 {
+		if len(items) > 256 {
+			return fmt.Errorf("rolling: profile budget exceeded")
+		}
+		rows, err := tx.Query(ctx, `SELECT p.source_game,p.identity_id FROM unnest($1::text[],$2::text[]) k(ed,profile)
+		 JOIN marketlens_import.character_armory_profiles p ON p.source_game=k.ed
+		 AND p.character_id=split_part(k.profile,':',1)::bigint AND p.region=substr(k.profile,strpos(k.profile,':')+1)
+		 WHERE p.identity_id IS NOT NULL`, editions, profiles)
+		if err != nil {
+			return err
+		}
+		resolved, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Key])
+		if err != nil {
+			return err
+		}
+		keys = append(keys, resolved...)
+		// A still-unbound profile contributes no verified activity. The
+		// binding trigger queues its identity when evidence becomes available.
+		if len(keys) == 0 {
+			return nil
+		}
 	}
 	keys = sortedKeys(keys)
 	if len(keys) > 256 {
