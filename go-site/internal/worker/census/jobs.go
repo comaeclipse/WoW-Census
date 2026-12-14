@@ -16,11 +16,29 @@ import (
 func Jobs() []sched.Job {
 	return []sched.Job{
 		seenJob(),
-		sched.OnlyChanged(perEdition("census_realm_windows", `SELECT DISTINCT edition FROM wc.census_cnt_realm
-			UNION SELECT DISTINCT edition FROM wc.census_realm_recent`, `SELECT wc.census_realm_windows($1)`)),
+		realmJob(),
 		perEdition("home_activity_windows", `SELECT edition FROM wc.activity_tracked
 			UNION SELECT edition FROM wc.home_activity_stats`, `SELECT wc.home_activity_windows($1)`),
 	}
+}
+
+func realmJob() sched.Job {
+	const name = "census_realm_windows"
+	const call = "SELECT wc.census_realm_windows($1)"
+	j := sched.OnlyChanged(perEdition(name, `SELECT DISTINCT edition FROM wc.census_cnt_realm
+		UNION SELECT DISTINCT edition FROM wc.census_realm_recent`, call))
+	run := j.Run
+	catchup := perEdition(name, `SELECT edition FROM wc.rolling_facet_release f WHERE realm_skipped
+		AND NOT EXISTS(SELECT FROM wc.facets_ready r WHERE r.edition=f.edition)`, call)
+	j.Run = func(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+		n, err := run(ctx, pool)
+		if err != nil {
+			return n, err
+		}
+		m, err := catchup.Run(ctx, pool)
+		return n + m, err
+	}
+	return j
 }
 
 func seenJob() sched.Job {

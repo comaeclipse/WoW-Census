@@ -15,8 +15,11 @@ BEGIN
  OR EXISTS(SELECT FROM wc.job WHERE name='rolling_bootstrap' AND enabled)
  OR EXISTS(SELECT FROM wc.census_collection_cursor)
  OR EXISTS(SELECT FROM wc.binding_slice WHERE edition=ed AND need60>0 AND NOT done)
- OR EXISTS(SELECT FROM wc.binding_walk w CROSS JOIN LATERAL
-    (SELECT 1 FROM wc.binding_review q WHERE q.src=w.src AND q.edition=ed LIMIT 1) q)
+ -- This starts a private calculation only. Unknown owners are excluded
+ -- from verified membership. Public use requires a separate certificate.
+ OR NOT wc.rolling_accepts(ed)
+ OR EXISTS(SELECT FROM wc.binding_review WHERE edition=ed AND reason='pending')
+ OR EXISTS(SELECT FROM wc.rolling_release WHERE edition=ed)
  OR EXISTS(SELECT FROM wc.rolling_gap g WHERE g.edition IN ('*',ed))
  OR EXISTS(SELECT FROM wc.feed_pending LIMIT 1)
  THEN RAISE EXCEPTION 'edition not eligible %',ed; END IF;

@@ -26,7 +26,10 @@ func TestScopedBootstrapSparseResumeAndGlobalTail(t *testing.T) {
 			t.Fatal(n, err)
 		}
 	}
+	// Exercise fallback first, then resume through the edition index.
+	db.Exec(t, "DROP INDEX wc.rolling_edition_seek")
 	step(0)
+	db.Exec(t, "CREATE INDEX rolling_edition_seek ON wc.character_identity(edition,id)")
 	db.Exec(t, `INSERT INTO wc.character_identity(edition,region) VALUES ('classic','us')`)
 	step(1)
 	step(1)

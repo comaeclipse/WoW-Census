@@ -93,7 +93,7 @@ func TestFacetCaptureAndReaders(t *testing.T) {
 	db.Exec(t, "DELETE FROM wc.feed_pending WHERE consumer='rolling_activity'")
 	check(1, 0)
 	db.Exec(t, "UPDATE wc.rolling_home SET due=1")
-	check(9, 1)
+	check(9, 0) // Only the homepage deadline is overdue.
 	if _, err := expireFacets(ctx, db.Pool); err != nil {
 		t.Fatal(err)
 	}

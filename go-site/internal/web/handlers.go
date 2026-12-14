@@ -131,6 +131,7 @@ type censusDatabase struct {
 }
 
 type censusPage struct {
+	SeenCoverage                                       string
 	Subtitle, Stamp, ObservedAt, InspectedAt, RoleNote string
 	Seen                                               template.HTML
 	Data                                               string
@@ -538,6 +539,12 @@ func (s *Server) censusModel(ed store.Edition) func(context.Context) (censusPage
 		p.Stamp = "Page generated: " + utcStamp(time.Now())
 		p.ObservedAt, p.InspectedAt, p.InspectLastT = observed, inspectTime(ins.LastT), ins.LastT
 		p.Seen = seenBox(seen)
+		if seen != nil && seen.Unlinked != nil {
+			p.SeenCoverage = "Seen recently counts distinct verified characters through " +
+				time.Unix(seen.LastDay*86400, 0).UTC().Format("Jan 2, 2006") +
+				" UTC. Coverage is incomplete. " + commas(*seen.Unlinked) +
+				" Armory and inspection records across all dates remain unlinked. Some may describe characters already counted."
+		}
 		p.Data = jsJSON(data, "", "")
 		return p, nil
 	}

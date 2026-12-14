@@ -186,6 +186,7 @@ type RealmRow struct {
 
 // SeenSpan is one edition's seen_activity_rows() summary.
 type SeenSpan struct {
+	Unlinked                     *int64
 	LastDay                      int64
 	N7, P7, N30, P30, Nall, Pall int64
 }
@@ -200,7 +201,7 @@ type SeenCohort struct {
 // SeenActivity chooses one edition route and reads both projections from the
 // same statement snapshot. A legacy summary may have no cohort rows.
 func (s *Store) SeenActivity(ctx context.Context, source string) (*SeenSpan, []SeenCohort, error) {
-	rows, err := s.db.Query(ctx, "SELECT * FROM wc.read_seen($1)", source)
+	rows, err := s.db.Query(ctx, "SELECT s.*, (SELECT wc.seen_unlinked($1)) FROM wc.read_seen($1) s", source)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -211,7 +212,7 @@ func (s *Store) SeenActivity(ctx context.Context, source string) (*SeenSpan, []S
 		var sp SeenSpan
 		var label *string
 		var day, n *int64
-		if err := rows.Scan(&sp.LastDay, &sp.N7, &sp.P7, &sp.N30, &sp.P30, &sp.Nall, &sp.Pall, &label, &day, &n); err != nil {
+		if err := rows.Scan(&sp.LastDay, &sp.N7, &sp.P7, &sp.N30, &sp.P30, &sp.Nall, &sp.Pall, &label, &day, &n, &sp.Unlinked); err != nil {
 			return nil, nil, err
 		}
 		if span == nil {

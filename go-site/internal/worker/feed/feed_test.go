@@ -309,6 +309,9 @@ func TestConcurrentWritersAndWorkers(t *testing.T) {
 		go func(w int) {
 			defer ww.Done()
 			c := consumer(d, "census", fmt.Sprint("w", w))
+			// A concurrent emitter can keep a skipped ack leased (3022).
+			// Exercise real expiry without sleeping for the production lease.
+			c.Lease = 2 * time.Second
 			for {
 				select {
 				case <-stop:
@@ -325,6 +328,16 @@ func TestConcurrentWritersAndWorkers(t *testing.T) {
 	wg.Wait()
 	close(stop)
 	ww.Wait()
-	drain(t, consumer(d, "census", "final"), apply)
+	final := consumer(d, "census", "final")
+	deadline := time.Now().Add(5 * time.Second)
+	for pending(t, d, "census") != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("pending changes after lease expiry")
+		}
+		drain(t, final, apply)
+		if pending(t, d, "census") != 0 {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
 	check(t, d, "realm_count")
 }

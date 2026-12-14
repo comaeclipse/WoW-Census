@@ -66,6 +66,34 @@ func TestEditionReleaseAndFallback(t *testing.T) {
 	check("retail", 9)
 	route("true")
 	check("retail", 1)
+	db.Exec(t, `INSERT INTO wc.binding_review(src,k,edition,reason)
+	 VALUES ('character_inspects',ARRAY['retail','a','1'],'retail','missing_region')`)
+	check("retail", 9)
+	db.Exec(t, "UPDATE wc.rolling_release SET verified_only=true")
+	check("retail", 1)
+	var disclosed bool
+	if err := db.Pool.QueryRow(ctx, "SELECT wc.seen_unlinked('retail')=0 AND wc.seen_unlinked('classic') IS NULL").Scan(&disclosed); err != nil || !disclosed {
+		t.Fatal("missing scope notice", err)
+	}
+	db.Exec(t, "UPDATE wc.binding_review SET reason='pending'")
+	check("retail", 9)
+	db.Exec(t, "DELETE FROM wc.binding_review")
+	db.Exec(t, `INSERT INTO wc.rolling_facet_release(edition,evidence_sha256,published)
+	 VALUES('retail',repeat('b',64),true);
+	 INSERT INTO wc.rolling_home VALUES('retail',1,true,false,'{}',1);
+	 SELECT wc.census_realm_windows('retail');
+	 SELECT wc.home_activity_windows('retail')`)
+	if err := db.Pool.QueryRow(ctx, "SELECT NOT EXISTS(TABLE wc.home_ready) AND EXISTS(TABLE wc.realm_ready)").Scan(&disclosed); err != nil || !disclosed {
+		t.Fatal("mixed expiration scopes", err)
+	}
+	db.Exec(t, "DELETE FROM wc.rolling_home")
+	if err := db.Pool.QueryRow(ctx, "SELECT realm_skipped FROM wc.rolling_facet_release").Scan(&disclosed); err != nil || !disclosed {
+		t.Fatal("missed realm retirement", err)
+	}
+	db.Exec(t, "UPDATE wc.rolling_facet_release SET published=false; SELECT wc.census_realm_windows('retail')")
+	if err := db.Pool.QueryRow(ctx, "SELECT realm_skipped FROM wc.rolling_facet_release").Scan(&disclosed); err != nil || disclosed {
+		t.Fatal("failed to restore realm fallback", err)
+	}
 	check("classic", 8)
 	db.Exec(t, `SELECT wc.run_seen('retail'); INSERT INTO marketlens_import.datasets(game,source_game) VALUES('g','classic');`)
 	check("retail", 1)

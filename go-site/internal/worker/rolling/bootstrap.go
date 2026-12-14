@@ -133,14 +133,22 @@ func (e *Engine) Bootstrap(ctx context.Context, pool *pgxpool.Pool, limit int) (
 	return processed, nil
 }
 
-// Bound sparse probes by primary key even if an edition has very few members.
-// The next occupied ID skips gaps. A partial page certifies the probed interval
-// only. Empty pages are progress and the scheduler can yield after each one.
+// Seek within one edition. Keep the bounded primary-key probe for installations
+// where the concurrent edition index has not yet been validated.
 func (e *Engine) bootstrapEdition(ctx context.Context, tx pgx.Tx, edition string, after, through int64, limit int) (int64, error) {
-	var end int64
-	if err := tx.QueryRow(ctx, `SELECT least($2::bigint, (SELECT id FROM wc.character_identity
-		WHERE id>$1 AND id<=$2 ORDER BY id LIMIT 1)+4095)`, after, through).Scan(&end); err != nil {
+	var indexed bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_index
+		WHERE indexrelid=to_regclass('wc.rolling_edition_seek') AND indrelid='wc.character_identity'::regclass
+		AND indisvalid AND indisready AND indpred IS NULL AND indnkeyatts=2
+		AND pg_get_indexdef(indexrelid,1,true)='edition' AND pg_get_indexdef(indexrelid,2,true)='id')`).Scan(&indexed); err != nil {
 		return 0, err
+	}
+	end := through
+	if !indexed {
+		if err := tx.QueryRow(ctx, `SELECT least($2::bigint, (SELECT id FROM wc.character_identity
+		WHERE id>$1 AND id<=$2 ORDER BY id LIMIT 1)+4095)`, after, through).Scan(&end); err != nil {
+			return 0, err
+		}
 	}
 	rows, err := tx.Query(ctx, `SELECT id FROM wc.character_identity
 		WHERE id>$1 AND id<=$2 AND edition=$3 ORDER BY id LIMIT $4`, after, end, edition, limit)

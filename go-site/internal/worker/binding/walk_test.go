@@ -57,7 +57,11 @@ func TestBackfill(t *testing.T) {
 	if r := step(); r.Unresolved != 1 {
 		t.Fatal(r)
 	}
-	db.Exec(t, `DELETE FROM wc.identity_event;UPDATE marketlens_import.character_inspects SET level=50 WHERE captured_at=10`)
+	db.Exec(t, `UPDATE marketlens_import.character_inspects SET level=50 WHERE captured_at=10`)
+	if r := step(); r.Lane == "change" {
+		t.Fatal("level alone reopened an ownership review", r)
+	}
+	db.Exec(t, `DELETE FROM wc.identity_event;UPDATE marketlens_import.character_inspects SET class_file='Mage' WHERE captured_at=10`)
 	if r := step(); r.Lane != "change" || r.Bound != 1 {
 		t.Fatal(r)
 	}

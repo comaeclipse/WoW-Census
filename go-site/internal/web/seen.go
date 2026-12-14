@@ -17,6 +17,7 @@ type seenSpan struct {
 }
 
 type seenAct struct {
+	Unlinked     *int64
 	LastDay      int64
 	All, D30, D7 seenSpan
 	Trend        []int64 // the last 14 days, distinct characters per day
@@ -42,6 +43,10 @@ func (s *Server) seenActivity(ctx context.Context, source string) (*seenAct, err
 		first, last = min(first, d), max(last, d)
 	}
 	_, hasDay := nw["day"]
+	// A quiet day with no first-time sightings still moves the UTC window.
+	if sp.Unlinked != nil {
+		last = sp.LastDay
+	}
 	span := func(key string, from, n, p int64) seenSpan {
 		out := seenSpan{N: n, Prev: p, FirstDay: from}
 		var total int64
@@ -56,7 +61,7 @@ func (s *Server) seenActivity(ctx context.Context, source string) (*seenAct, err
 		}
 		return out
 	}
-	a := &seenAct{LastDay: last,
+	a := &seenAct{LastDay: last, Unlinked: sp.Unlinked,
 		All: span("all", first, sp.Nall, sp.Pall),
 		D30: span("30", max(first, last-29), sp.N30, sp.P30),
 		D7:  span("7", max(first, last-6), sp.N7, sp.P7)}
