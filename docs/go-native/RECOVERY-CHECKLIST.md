@@ -590,3 +590,16 @@ for peer rechecks. Preserve the foreground queue guard.
 - [x] Start Classic Progression with automatic guarded follow-up for Classic Beta, MoP Classic and Retail. Job 20261214-041855-standard-editions-rollout. No second admission process.
 - [ ] Verify the first UTC rollover from job 20261214-042235-verify-utc-boundary. Confirm sustained per-edition cost and all remaining releases before permanently retiring recounts. Preserve pruning and rollback.
 - [ ] Forever remains on v8. Retain the dataset gap and post-cutoff keys until reconciled. A11/A12 cannot use pre-cutover history.
+
+### December 14 UTC, daily discovery
+
+- [x] [PC calculation and first public result](../recovery-evidence/daily-discovery-2026-12-14.md).
+  Migration 2068 and web 1828962e, PC runner 4d6c2798. One snapshot
+  tuple, eight editions, 25,314,529 discovered as of Dec 13 15:51:22 UTC.
+  Origin and Cloudflare HIT verified. Keep live wc.read_home independent.
+  This does not certify any rolling edition or replace any source evidence.
+- [x] Discovery freshness check installed on the capacity timer. Both
+  Windows tasks enabled. Backup 02:15 and discovery 04:45 Chicago time.
+- [ ] Verify first unattended generation, independent restore, retention,
+  discovery publication, visible date and alerts. Both tasks share the
+  existing 08:30 PC follow-up. Never count a manual run as unattended.

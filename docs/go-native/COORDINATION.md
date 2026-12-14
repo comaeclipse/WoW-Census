@@ -571,3 +571,14 @@ Remaining items to watch, with no action unless they recur:
 - CPU pressure "some" is 10–20% on the 2 vCPUs.
 - The homepage once took 9.2 s on a cold miss.
 - The roster 2.3/2.6 and rolling 1.1 work stays held behind their gates.
+
+### December 14 UTC, 05:16 web release
+
+Go now serves the independent daily discovery total. Job
+20261214-051504-daily-discovery-web promoted web SHA-256
+f34cf46f966728ea8ef276c0e9f3f68c2a7c8b868751117247a95db81aeeaca0
+after a guarded standby check. The prior binary was reproduced exactly,
+including the shared cache changes and existing embedded asset line endings.
+Keep those changes, 1828962e, migration 2068 and the existing rolling
+consumer settings on future releases. Neither ingestion nor worker was
+restarted. See the [release evidence](../recovery-evidence/daily-discovery-2026-12-14.md).
